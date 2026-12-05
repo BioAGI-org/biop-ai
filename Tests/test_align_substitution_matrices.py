@@ -110,6 +110,7 @@ class TestBasics(unittest.TestCase):
         self.assertTrue(np.isscalar(np.argmax(matrix)))
         self.assertIs(type(np.unique(matrix)), np.ndarray)
 
+        self.assertIs(type(matrix[:2, :]), np.ndarray)
         self.assertIsInstance(matrix["A"], array_type)
         self.assertIsInstance(matrix[0], array_type)
         self.assertIsInstance(np.round(matrix), array_type)
