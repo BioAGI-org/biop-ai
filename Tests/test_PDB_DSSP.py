@@ -180,6 +180,25 @@ class DSSP_test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "H, E or C, not 'X'"):
             ss_to_index("X")
 
+    def test_DSSP_RSA_Ahmad(self):
+        """Normalize Ile and Leu ASA using the published Ahmad values."""
+        model = PDBParser().get_structure("2BEG", "PDB/2BEG.pdb")[0]
+        dssp = DSSP(model, "PDB/2BEG.dssp", acc_array="Ahmad", file_type="DSSP")
+        # Ahmad et al. (2004), Implementation, step 2:
+        # https://doi.org/10.1186/1471-2105-5-51
+        for position, aa, absolute_asa, reference_asa in (
+            (17, "L", 120, 183.1),
+            (31, "I", 160, 185.0),
+        ):
+            with self.subTest(position=position, aa=aa):
+                residue_id = (" ", position, " ")
+                residue = model["A"][residue_id]
+                self.assertEqual(dssp["A", residue_id][1], aa)
+                self.assertEqual(residue.xtra["EXP_DSSP_ASA"], absolute_asa)
+                expected_rsa = absolute_asa / reference_asa
+                self.assertAlmostEqual(dssp["A", residue_id][3], expected_rsa)
+                self.assertAlmostEqual(residue.xtra["EXP_DSSP_RASA"], expected_rsa)
+
     def test_DSSP_file(self):
         """Test parsing of pregenerated DSSP."""
         dssp, keys = make_dssp_dict(support.DATA / "PDB" / "2BEG.dssp")
@@ -244,7 +263,7 @@ class DSSP_test(unittest.TestCase):
 
     def test_DSSP_RSA(self):
         """Tests the usage of different ASA tables."""
-        # Tests include Sander/default, Wilke and Miller
+        # Tests include Sander/default, Wilke, Miller and Ahmad
         p = PDBParser()
         # Sander/default:
         s = p.get_structure("example", support.DATA / "PDB" / "2BEG.pdb")
