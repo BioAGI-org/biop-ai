@@ -39,6 +39,7 @@ with parsing the DTD, and the other half with the XML itself.
 """
 
 import os
+import threading
 import warnings
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -337,7 +338,7 @@ class _DTDRecording:
 
     __slots__ = (
         "gen_entities",
-        "default_attlists",
+        "attlists",
         "child_urls",
         "file_stats",
         "cacheable",
@@ -345,14 +346,15 @@ class _DTDRecording:
 
     def __init__(self):
         self.gen_entities = {}
-        self.default_attlists = {}
+        self.attlists = {}
         self.child_urls = []
         self.file_stats = []
         self.cacheable = True
 
 
-_DTD_CACHE = {}
+_DTD_CACHE: dict[tuple[tuple[str, ...], str, str | None, str], _CachedDTD] = {}
 _DTD_CACHE_MAXSIZE = 64
+_DTD_CACHE_LOCK = threading.Lock()
 
 
 def _is_dtd_cache_valid(entry, local_dtd_dir):
@@ -376,9 +378,14 @@ def _is_dtd_cache_valid(entry, local_dtd_dir):
     return True
 
 
-def _build_minimal_dtd(gen_entities, default_attlists):
-    """Build a minimal DTD bytes buffer with only general entities and default attributes."""
-    if not gen_entities and not default_attlists:
+def _build_minimal_dtd(gen_entities, attlists):
+    """Build a minimal DTD bytes buffer with only general entities and attributes.
+
+    Attribute declarations without a default value are kept unless they are
+    CDATA, because the declared type (enumerated, NMTOKENS, ID, ...) controls
+    how expat normalizes whitespace in attribute values.
+    """
+    if not gen_entities and not attlists:
         return None
     lines = []
     for name, value in gen_entities.items():
@@ -389,7 +396,19 @@ def _build_minimal_dtd(gen_entities, default_attlists):
             .replace("\r", "&#13;")
         )
         lines.append(f'<!ENTITY {name} "{escaped}">')
-    for (elname, attname), (type_, default, required) in default_attlists.items():
+    for (elname, attname), (type_, default, required) in attlists.items():
+        if type_ == "CDATA" and default is None:
+            # Its only effect is that expat ignores later declarations of the
+            # same attribute, which the recording has already dropped. The
+            # DTDs declare many thousands of these.
+            continue
+        if type_.startswith("NOTATION("):
+            # expat reports "NOTATION(a|b)", without the space XML requires
+            type_ = "NOTATION " + type_[8:]
+        if default is None:
+            keyword = "#REQUIRED" if required else "#IMPLIED"
+            lines.append(f"<!ATTLIST {elname} {attname} {type_} {keyword}>")
+            continue
         escaped = (
             default.replace("&", "&#38;")
             .replace('"', "&#34;")
@@ -477,6 +496,16 @@ class DataHandler(metaclass=DataHandlerMeta):
         self.parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_ALWAYS)
         self.parser.XmlDeclHandler = self.xmlDeclHandler
         self._dtd_recording = None
+        self._internal_subset = False
+        # URLs and file stats of the DTDs this document has loaded so far, which
+        # a later DTD (see processing-meta) is parsed on top of. None once a DTD
+        # was loaded without the cache, so its effect is unknown.
+        self._dtd_chain = ()
+        self._dtd_chain_stats = ()
+        # (element, attribute) pairs declared by those DTDs; expat ignores any
+        # later declaration of the same pair. None if some came from the cache.
+        self._dtd_chain_attlists = set()
+        self.parser.StartDoctypeDeclHandler = self._startDoctypeDeclHandler
         self.schema_namespace = None
         self.namespace_level = Counter()
         self.namespace_prefix = {}
@@ -628,6 +657,16 @@ class DataHandler(metaclass=DataHandlerMeta):
         self.parser.StartNamespaceDeclHandler = self.startNamespaceDeclHandler
         self.parser.EndNamespaceDeclHandler = self.endNamespaceDeclHandler
         self.parser.StartElementHandler = self.handleMissingDocumentDefinition
+
+    def _startDoctypeDeclHandler(self, name, sysid, pubid, has_internal_subset):
+        """Note whether the document has an internal DTD subset."""
+        self._internal_subset = has_internal_subset
+
+    def _add_to_dtd_chain(self, url, file_stats):
+        """Record that this document has loaded the DTD at url."""
+        if url not in self._dtd_chain:
+            self._dtd_chain += (url,)
+            self._dtd_chain_stats = file_stats
 
     def handleMissingDocumentDefinition(self, tag, attrs):
         """Raise an Exception if neither a DTD nor an XML Schema is found."""
@@ -1296,8 +1335,30 @@ class DataHandler(metaclass=DataHandlerMeta):
         is_top_level = not self.dtd_urls
         self.verify_security(url, verify_hostname=is_top_level)
 
-        if is_top_level:
-            cache_key = (url, DataHandler.local_dtd_dir, DataHandler.global_dtd_dir)
+        # The cache holds what DataHandler itself builds from the DTD files of
+        # an external DTD subset (context is None; an external general entity
+        # has a context). Skip it for subclasses and instances that change how
+        # DTDs are read, and for documents with an internal subset, which can
+        # change how expat reads the external DTD. The key includes the DTDs
+        # this document loaded before, as their declarations take precedence.
+        use_cache = (
+            is_top_level
+            and context is None
+            and type(self) is DataHandler
+            and "open_dtd_file" not in vars(self)
+            and "elementDecl" not in vars(self)
+            and not self._internal_subset
+            and self._dtd_chain is not None
+        )
+        if is_top_level and not use_cache:
+            self._dtd_chain = None
+        if use_cache:
+            cache_key = (
+                self._dtd_chain,
+                url,
+                DataHandler.local_dtd_dir,
+                DataHandler.global_dtd_dir,
+            )
             cached = _DTD_CACHE.get(cache_key)
             if cached is not None and _is_dtd_cache_valid(
                 cached, DataHandler.local_dtd_dir
@@ -1311,6 +1372,8 @@ class DataHandler(metaclass=DataHandlerMeta):
                 if cached.minimal_dtd is not None:
                     parser = self.parser.ExternalEntityParserCreate(context)
                     parser.Parse(cached.minimal_dtd, True)
+                self._add_to_dtd_chain(url, cached.file_stats)
+                self._dtd_chain_attlists = None
                 self.parser.StartElementHandler = self.startElementHandler
                 return 1
         elif self._dtd_recording is not None:
@@ -1322,9 +1385,17 @@ class DataHandler(metaclass=DataHandlerMeta):
         self.dtd_urls.append(url)
         recording = None
         prev_tables = None
-        if is_top_level:
+        if use_cache:
             recording = _DTDRecording()
+            recording.file_stats.extend(self._dtd_chain_stats)
             self._dtd_recording = recording
+            declared = self._dtd_chain_attlists
+            if declared is None:
+                # The attributes declared by an earlier DTD of this document
+                # are unknown, so it is unknown which of this DTD's attribute
+                # declarations expat will ignore.
+                recording.cacheable = False
+                declared = ()
             prev_tables = (
                 self.constructors,
                 self.strings,
@@ -1352,10 +1423,11 @@ class DataHandler(metaclass=DataHandlerMeta):
                         recording.gen_entities[entityName] = value
 
             def _record_attlist(elname, attname, type_, default, required):
-                if default is not None:
-                    key = (elname, attname)
-                    if key not in recording.default_attlists:
-                        recording.default_attlists[key] = (type_, default, required)
+                # expat uses the first declaration of an attribute, and reports
+                # later ones as well.
+                key = (elname, attname)
+                if key not in declared and key not in recording.attlists:
+                    recording.attlists[key] = (type_, default, required)
 
             self.parser.EntityDeclHandler = _record_entity
             self.parser.AttlistDeclHandler = _record_attlist
@@ -1409,7 +1481,7 @@ class DataHandler(metaclass=DataHandlerMeta):
             parser.ParseFile(handle)
             handle.close()
 
-            if is_top_level and recording.cacheable:
+            if use_cache and recording.cacheable:
                 local_dir_mtime = None
                 if DataHandler.local_dtd_dir is not None:
                     try:
@@ -1417,23 +1489,32 @@ class DataHandler(metaclass=DataHandlerMeta):
                     except OSError:
                         recording.cacheable = False
                 if recording.cacheable:
-                    if len(_DTD_CACHE) >= _DTD_CACHE_MAXSIZE:
-                        _DTD_CACHE.pop(next(iter(_DTD_CACHE)))
-                    _DTD_CACHE[cache_key] = _CachedDTD(
+                    entry = _CachedDTD(
                         constructors=self.constructors.copy(),
                         strings=self.strings.copy(),
                         items=frozenset(self.items),
                         errors=frozenset(self.errors),
                         minimal_dtd=_build_minimal_dtd(
-                            recording.gen_entities, recording.default_attlists
+                            recording.gen_entities, recording.attlists
                         ),
                         child_urls=tuple(recording.child_urls),
                         file_stats=tuple(recording.file_stats),
                         local_dir_mtime=local_dir_mtime,
                     )
+                    with _DTD_CACHE_LOCK:
+                        if (
+                            cache_key not in _DTD_CACHE
+                            and len(_DTD_CACHE) >= _DTD_CACHE_MAXSIZE
+                        ):
+                            del _DTD_CACHE[next(iter(_DTD_CACHE))]
+                        _DTD_CACHE[cache_key] = entry
+                    self._add_to_dtd_chain(url, entry.file_stats)
+                    self._dtd_chain_attlists.update(recording.attlists)
+            if use_cache and not recording.cacheable:
+                self._dtd_chain = None
         finally:
             self.dtd_urls.pop()
-            if is_top_level:
+            if use_cache:
                 self._dtd_recording = None
                 self.parser.EntityDeclHandler = None
                 self.parser.AttlistDeclHandler = None

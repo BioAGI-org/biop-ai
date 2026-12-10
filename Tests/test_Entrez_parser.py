@@ -8997,25 +8997,127 @@ class MalformedInputTest(unittest.TestCase):
 class DTDCacheTest(unittest.TestCase):
     """Tests for in-memory DTD caching in Bio.Entrez.Parser."""
 
-    def test_repeated_read_uses_cache(self):
-        """Repeated reads reuse cached DTD tables while preserving security checks."""
+    def setUp(self):
         from Bio.Entrez import Parser
 
         Parser._DTD_CACHE.clear()
+        self.orig_dir = Parser.DataHandler.directory
+
+    def tearDown(self):
+        from Bio.Entrez import Parser
+
+        Parser.DataHandler.directory = self.orig_dir
+        Parser._DTD_CACHE.clear()
+
+    def use_local_dtds(self, dtds):
+        """Point DataHandler at a temporary directory holding the given DTDs."""
+        import tempfile
+
+        from Bio.Entrez import Parser
+
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        Parser.DataHandler.directory = tmpdir.name
+        for name, text in dtds.items():
+            path = os.path.join(Parser.DataHandler.local_dtd_dir, name)
+            with open(path, "w") as handle:
+                handle.write(text)
+
+    @staticmethod
+    def make_doc(dtd, body, internal_subset=None):
+        subset = f" [{internal_subset}]" if internal_subset is not None else ""
+        return (
+            '<?xml version="1.0"?>\n'
+            f'<!DOCTYPE Root SYSTEM "https://www.ncbi.nlm.nih.gov/dtd/{dtd}"{subset}>\n'
+            f"{body}\n"
+        ).encode()
+
+    @classmethod
+    def describe(cls, value):
+        """Return the types, attributes and values of a parsed record."""
+        attributes = getattr(value, "attributes", None)
+        if attributes is not None:
+            attributes = dict(attributes)
+        if isinstance(value, dict):
+            content = {key: cls.describe(item) for key, item in value.items()}
+        elif isinstance(value, list):
+            content = [cls.describe(item) for item in value]
+        else:
+            content = value
+        return (type(value).__name__, attributes, content)
+
+    def read_and_describe(self, data):
+        try:
+            return self.describe(Entrez.read(BytesIO(data)))
+        except Exception as exception:  # noqa: BLE001
+            return (type(exception).__name__, str(exception))
+
+    def test_warm_read_matches_cold_read(self):
+        """Every Entrez test file parses the same with and without the cache."""
+        from Bio.Entrez import Parser
+
+        directory = support.DATA / "Entrez"
+        for filename in sorted(os.listdir(directory)):
+            if not filename.endswith(".xml"):
+                continue
+            with open(directory / filename, "rb") as stream:
+                data = stream.read()
+            with self.subTest(filename=filename):
+                Parser._DTD_CACHE.clear()
+                cold = self.read_and_describe(data)
+                warm = self.read_and_describe(data)
+                self.assertEqual(cold, warm)
+
+    def test_pmc_articleset_with_several_articles(self):
+        """A PMC article set with several articles parses the same when cached."""
+        with open(support.DATA / "Entrez" / "efetch_pmc.xml", "rb") as stream:
+            data = stream.read()
+        # The JATS DTD is loaded at the first article's processing-meta, and
+        # must not add attribute defaults that the article set DTD prevents.
+        start = data.index(b"<article ")
+        end = data.rindex(b"</article>") + len(b"</article>")
+        data = data[:end] + data[start:end] + data[end:]
+        cold = self.read_and_describe(data)
+        warm = self.read_and_describe(data)
+        self.assertEqual(cold[0], "ListElement")
+        self.assertEqual(len(cold[2]), 2)
+        self.assertEqual(cold, warm)
+
+    def test_repeated_read_uses_cache(self):
+        """Repeated reads reuse cached DTD tables while preserving security checks."""
+        from unittest import mock
+
+        from Bio.Entrez import Parser
+
         with open(support.DATA / "Entrez" / "pubmed1.xml", "rb") as stream:
             data = stream.read()
 
         first = Entrez.read(BytesIO(data))
 
-        handler = Parser.DataHandler(validate=True, escape=False, ignore_errors=False)
-        handler.elementDecl = Mock(side_effect=handler.elementDecl)
-        handler.open_dtd_file = Mock(side_effect=handler.open_dtd_file)
-        handler.verify_security = Mock(side_effect=handler.verify_security)
-        second = handler.read(BytesIO(data))
+        # Patch the class, not the instance: instance overrides disable the cache.
+        with (
+            mock.patch.object(
+                Parser.DataHandler,
+                "elementDecl",
+                autospec=True,
+                side_effect=Parser.DataHandler.elementDecl,
+            ) as elementDecl,
+            mock.patch.object(
+                Parser.DataHandler,
+                "open_dtd_file",
+                autospec=True,
+                side_effect=Parser.DataHandler.open_dtd_file,
+            ) as open_dtd_file,
+        ):
+            handler = Parser.DataHandler(
+                validate=True, escape=False, ignore_errors=False
+            )
+            handler.verify_security = Mock(side_effect=handler.verify_security)
+            second = handler.read(BytesIO(data))
 
         self.assertEqual(first, second)
-        handler.elementDecl.assert_not_called()
-        handler.open_dtd_file.assert_not_called()
+        elementDecl.assert_not_called()
+        open_dtd_file.assert_not_called()
         self.assertGreaterEqual(handler.verify_security.call_count, 1)
         self.assertEqual(
             handler.verify_security.call_args_list[0].kwargs,
@@ -9104,6 +9206,163 @@ class DTDCacheTest(unittest.TestCase):
                 self.assertEqual(rec3["Alpha"], "hello")
         finally:
             Parser.DataHandler.directory = orig_dir
+
+    def test_tokenized_attributes_on_cached_dtd(self):
+        """Whitespace in tokenized attributes collapses the same on a cache hit."""
+        self.use_local_dtds(
+            {
+                "tokens.dtd": "<!ELEMENT Root (Alpha)>\n"
+                "<!ELEMENT Alpha (#PCDATA)>\n"
+                "<!ATTLIST Alpha t NMTOKENS #IMPLIED c (x|y) #REQUIRED i ID #IMPLIED>\n"
+            }
+        )
+        data = self.make_doc(
+            "tokens.dtd", '<Root><Alpha t="  a   b " c=" x " i=" x1 ">v</Alpha></Root>'
+        )
+        for _ in range(2):
+            record = Entrez.read(BytesIO(data))
+            self.assertEqual(
+                record["Alpha"].attributes, {"t": "a b", "c": "x", "i": "x1"}
+            )
+
+    def test_notation_default_on_cached_dtd(self):
+        """A NOTATION attribute with a default value survives a cache hit."""
+        self.use_local_dtds(
+            {
+                "notation.dtd": "<!NOTATION gif SYSTEM 'image/gif'>\n"
+                "<!NOTATION png SYSTEM 'image/png'>\n"
+                "<!ELEMENT Root (Alpha)>\n"
+                "<!ELEMENT Alpha (#PCDATA)>\n"
+                "<!ATTLIST Alpha fmt NOTATION (gif|png) 'gif'>\n"
+            }
+        )
+        data = self.make_doc("notation.dtd", "<Root><Alpha>v</Alpha></Root>")
+        for _ in range(2):
+            record = Entrez.read(BytesIO(data))
+            self.assertEqual(record["Alpha"].attributes, {"fmt": "gif"})
+
+    def test_internal_subset_does_not_affect_cache(self):
+        """An entity declared in an internal subset does not leak into later reads."""
+        self.use_local_dtds(
+            {
+                "entity.dtd": "<!ELEMENT Root (Alpha)>\n"
+                "<!ELEMENT Alpha (#PCDATA)>\n"
+                '<!ENTITY foo "external">\n'
+            }
+        )
+        body = "<Root><Alpha>&foo;</Alpha></Root>"
+        internal = self.make_doc("entity.dtd", body, '<!ENTITY foo "internal">')
+        external = self.make_doc("entity.dtd", body)
+        self.assertEqual(Entrez.read(BytesIO(internal)), {"Alpha": "internal"})
+        self.assertEqual(Entrez.read(BytesIO(external)), {"Alpha": "external"})
+        self.assertEqual(Entrez.read(BytesIO(external)), {"Alpha": "external"})
+        self.assertEqual(Entrez.read(BytesIO(internal)), {"Alpha": "internal"})
+
+    def test_processing_meta_dtd_depends_on_document_dtd(self):
+        """A DTD loaded for processing-meta is cached per document DTD."""
+        jats = "JATS-archivearticle1-3-mathml3.dtd"
+        self.use_local_dtds(
+            {
+                "first.dtd": "<!ELEMENT Root (Alpha)>\n"
+                "<!ELEMENT Alpha (#PCDATA)>\n"
+                '<!ENTITY foo "first">\n',
+                "second.dtd": "<!ELEMENT Root (Alpha)>\n<!ELEMENT Alpha (#PCDATA)>\n",
+                jats: '<!ENTITY foo "jats">\n',
+            }
+        )
+        body = (
+            "<Root>"
+            '<processing-meta tagset-family="jats" base-tagset="archiving"'
+            ' mathml-version="3.0"/>'
+            "<Alpha>&foo;</Alpha>"
+            "</Root>"
+        )
+        first = self.make_doc("first.dtd", body)
+        second = self.make_doc("second.dtd", body)
+        for _ in range(2):
+            self.assertEqual(Entrez.read(BytesIO(first)), {"Alpha": "first"})
+            self.assertEqual(Entrez.read(BytesIO(second)), {"Alpha": "jats"})
+
+    def test_subclass_does_not_use_cache(self):
+        """A DataHandler subclass that overrides open_dtd_file gets its own DTD."""
+        from Bio.Entrez import Parser
+
+        class CustomHandler(Parser.DataHandler):
+            def open_dtd_file(self, filename):
+                return BytesIO(b"<!ELEMENT Root (Beta)>\n<!ELEMENT Beta (#PCDATA)>\n")
+
+        self.use_local_dtds(
+            {"base.dtd": "<!ELEMENT Root (Alpha)>\n<!ELEMENT Alpha (#PCDATA)>\n"}
+        )
+        data = self.make_doc("base.dtd", "<Root><Alpha>x</Alpha></Root>")
+        self.assertEqual(Entrez.read(BytesIO(data)), {"Alpha": "x"})
+        handler = CustomHandler(validate=True, escape=False, ignore_errors=False)
+        with self.assertRaises(Parser.ValidationError):
+            handler.read(BytesIO(data))
+
+    def test_eviction(self):
+        """The cache keeps at most _DTD_CACHE_MAXSIZE entries, dropping the oldest."""
+        from unittest import mock
+
+        from Bio.Entrez import Parser
+
+        dtd = "<!ELEMENT Root (Alpha)>\n<!ELEMENT Alpha (#PCDATA)>\n"
+        self.use_local_dtds({f"evict{i}.dtd": dtd for i in range(3)})
+        docs = [
+            self.make_doc(f"evict{i}.dtd", "<Root><Alpha>x</Alpha></Root>")
+            for i in range(3)
+        ]
+        with mock.patch.object(Parser, "_DTD_CACHE_MAXSIZE", 2):
+            for data in docs:
+                self.assertEqual(Entrez.read(BytesIO(data)), {"Alpha": "x"})
+        urls = [key[1] for key in Parser._DTD_CACHE]
+        self.assertEqual(
+            urls,
+            [
+                "https://www.ncbi.nlm.nih.gov/dtd/evict1.dtd",
+                "https://www.ncbi.nlm.nih.gov/dtd/evict2.dtd",
+            ],
+        )
+
+    def test_eviction_from_threads(self):
+        """Reads in several threads that evict cache entries do not fail."""
+        import sys
+        import threading
+        from unittest import mock
+
+        from Bio.Entrez import Parser
+
+        count = 8
+        dtd = "<!ELEMENT Root (Alpha)>\n<!ELEMENT Alpha (#PCDATA)>\n"
+        self.use_local_dtds({f"thread{i}.dtd": dtd for i in range(count)})
+        docs = [
+            self.make_doc(f"thread{i}.dtd", "<Root><Alpha>x</Alpha></Root>")
+            for i in range(count)
+        ]
+        failures = []
+
+        def work(offset):
+            for i in range(50 * count):
+                data = docs[(i + offset) % count]
+                try:
+                    self.assertEqual(Entrez.read(BytesIO(data)), {"Alpha": "x"})
+                except Exception as exception:  # noqa: BLE001
+                    failures.append(exception)
+
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        try:
+            with mock.patch.object(Parser, "_DTD_CACHE_MAXSIZE", 2):
+                threads = [
+                    threading.Thread(target=work, args=(k,)) for k in range(count)
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        finally:
+            sys.setswitchinterval(interval)
+        self.assertEqual(failures, [])
 
 
 if __name__ == "__main__":
