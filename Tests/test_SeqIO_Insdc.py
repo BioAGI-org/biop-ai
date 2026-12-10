@@ -719,6 +719,37 @@ class TestInsdcWriterWrappingAndSequence(unittest.TestCase):
                     parsed = SeqIO.read(StringIO(text), fmt)
                     self.assertEqual(str(parsed.seq).lower(), raw_seq.lower())
 
+    def test_sequence_writing_default_layout_lines(self):
+        """Default-layout sequence lines are exact across the write batch boundary."""
+        from Bio.SeqIO.InsdcIO import EmblWriter
+        from Bio.SeqIO.InsdcIO import GenBankWriter
+
+        # 60,065 bp is 1,001 full lines (writes go in batches of 1,000 lines)
+        # plus a 5 bp final line; a period of 7 shows any misplaced block
+        record = SeqRecord(
+            Seq(("ACGTNNA" * 8581)[:60065]), annotations={"molecule_type": "DNA"}
+        )
+        expected = {
+            GenBankWriter: [
+                "    59941 aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna acgtnnaacg",
+                "    60001 tnnaacgtnn aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna",
+                "    60061 acgtn",
+            ],
+            EmblWriter: [
+                "     aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna acgtnnaacg     60000",
+                "     tnnaacgtnn aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna     60060",
+                "     acgtn                                                                 60065",
+            ],
+        }
+        for writer_class, last_lines in expected.items():
+            with self.subTest(writer=writer_class.__name__):
+                handle = StringIO()
+                writer_class(handle)._write_sequence(record)
+                lines = handle.getvalue().splitlines()
+                # One header line (ORIGIN or SQ), then 1,002 sequence lines
+                self.assertEqual(len(lines), 1003)
+                self.assertEqual(lines[1000:], last_lines)
+
     def test_sequence_writing_non_default_layout(self):
         """Subclasses with a non-default sequence layout use the general path."""
         from Bio.SeqIO.InsdcIO import EmblWriter

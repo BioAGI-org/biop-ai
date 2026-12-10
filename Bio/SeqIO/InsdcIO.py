@@ -480,11 +480,11 @@ class _InsdcWriter(SequenceWriter):
             return
 
         no_space = key in _NO_SPACE_QUALIFIERS
-        lines = []
+        write = self.handle.write
         pos = 0
         while pos < text_len:
             if text_len - pos <= max_content:
-                lines.append(f"{indent_str}{text[pos:]}\n")
+                write(f"{indent_str}{text[pos:]}\n")
                 break
             # Insert line break...
             if no_space:
@@ -497,7 +497,7 @@ class _InsdcWriter(SequenceWriter):
             else:
                 space = text.rfind(" ", pos + 2, pos + max_content + 1)
                 cut = space if space != -1 else pos + max_content
-            lines.append(f"{indent_str}{text[pos:cut]}\n")
+            write(f"{indent_str}{text[pos:cut]}\n")
             pos = cut
             while pos < text_len and text[pos].isspace():
                 pos += 1
@@ -506,8 +506,7 @@ class _InsdcWriter(SequenceWriter):
             # break, EMBL and IMGT (indent "FT   ...") write one bare FT line;
             # GenBank (indent of spaces only) writes nothing.
             if indent_str.lstrip():
-                lines.append(f"{indent_str}\n")
-        self.handle.write("".join(lines))
+                write(f"{indent_str}\n")
 
     def _wrap_location(self, location):
         """Split a feature location into lines (break at commas) (PRIVATE)."""
@@ -1209,12 +1208,13 @@ class GenBankWriter(_InsdcWriter):
         handle.write("ORIGIN\n")
         letters_per_line = self.LETTERS_PER_LINE
         indent = self.SEQUENCE_INDENT
+        batch = 1000  # lines per write
+        start = 0
         if letters_per_line == 60:
-            full_len = seq_len - (seq_len % 60)
-            chunk_step = 60 * 1000
+            # Default layout: unrolled for speed, full lines only
+            start = seq_len - seq_len % 60
             line_fmt = f"%{indent}d %s %s %s %s %s %s\n"
-            for chunk_start in range(0, full_len, chunk_step):
-                chunk_end = min(chunk_start + chunk_step, full_len)
+            for chunk_start in range(0, start, 60 * batch):
                 handle.write(
                     "".join(
                         [
@@ -1228,31 +1228,36 @@ class GenBankWriter(_InsdcWriter):
                                 data[i + 40 : i + 50],
                                 data[i + 50 : i + 60],
                             )
-                            for i in range(chunk_start, chunk_end, 60)
+                            for i in range(
+                                chunk_start, min(chunk_start + 60 * batch, start), 60
+                            )
                         ]
                     )
                 )
-            if full_len < seq_len:
-                parts = [f"{full_len + 1:>{indent}}"]
-                for words in range(full_len, seq_len, 10):
-                    parts.append(f" {data[words : words + 10]}")
-                parts.append("\n")
-                handle.write("".join(parts))
-        else:
-            chunk = []
-            for line_number in range(0, seq_len, letters_per_line):
-                parts = [f"{line_number + 1:>{indent}}"]
-                for words in range(
-                    line_number, min(line_number + letters_per_line, seq_len), 10
-                ):
-                    parts.append(f" {data[words : words + 10]}")
-                parts.append("\n")
-                chunk.append("".join(parts))
-                if len(chunk) >= 1000:
-                    handle.write("".join(chunk))
-                    chunk.clear()
-            if chunk:
-                handle.write("".join(chunk))
+        # Any other layout, and the final partial line of the default one
+        step = letters_per_line * batch
+        for chunk_start in range(start, seq_len, step):
+            handle.write(
+                "".join(
+                    [
+                        f"{i + 1:>{indent}} "
+                        + " ".join(
+                            [
+                                data[word : word + 10]
+                                for word in range(
+                                    i, min(i + letters_per_line, seq_len), 10
+                                )
+                            ]
+                        )
+                        + "\n"
+                        for i in range(
+                            chunk_start,
+                            min(chunk_start + step, seq_len),
+                            letters_per_line,
+                        )
+                    ]
+                )
+            )
 
     def write_record(self, record):
         """Write a single record to the output file."""
@@ -1452,51 +1457,33 @@ class EmblWriter(_InsdcWriter):
         blocks_per_line = self.BLOCKS_PER_LINE
         letters_per_line = self.LETTERS_PER_LINE
         pos_pad = self.POSITION_PADDING
-        if letters_per_block == 10 and blocks_per_line == 6 and letters_per_line == 60:
-            full_len = seq_len - (seq_len % 60)
-            chunk_step = 60 * 1000
-            line_fmt = f"     %s %s %s %s %s %s%{pos_pad}d\n"
-            for chunk_start in range(0, full_len, chunk_step):
-                chunk_end = min(chunk_start + chunk_step, full_len)
-                handle.write(
-                    "".join(
-                        [
-                            line_fmt
-                            % (
-                                data[i : i + 10],
-                                data[i + 10 : i + 20],
-                                data[i + 20 : i + 30],
-                                data[i + 30 : i + 40],
-                                data[i + 40 : i + 50],
-                                data[i + 50 : i + 60],
-                                i + 60,
-                            )
-                            for i in range(chunk_start, chunk_end, 60)
-                        ]
-                    )
+        offsets = [letters_per_block * block for block in range(blocks_per_line)]
+        # Just four spaces, not five, then a space before each block:
+        line_fmt = "    " + " %s" * blocks_per_line + f"%{pos_pad}d\n"
+        full_len = seq_len - seq_len % letters_per_line
+        step = letters_per_line * 1000  # lines per write
+        for chunk_start in range(0, full_len, step):
+            handle.write(
+                "".join(
+                    [
+                        line_fmt
+                        % (
+                            *[data[i + o : i + o + letters_per_block] for o in offsets],
+                            i + letters_per_line,
+                        )
+                        for i in range(
+                            chunk_start,
+                            min(chunk_start + step, full_len),
+                            letters_per_line,
+                        )
+                    ]
                 )
-        else:
-            chunk = []
-            for line_number in range(seq_len // letters_per_line):
-                parts = ["    "]  # Just four, not five
-                base = letters_per_line * line_number
-                for block in range(blocks_per_line):
-                    index = base + letters_per_block * block
-                    parts.append(f" {data[index : index + letters_per_block]}")
-                parts.append(f"{(line_number + 1) * letters_per_line:>{pos_pad}}\n")
-                chunk.append("".join(parts))
-                if len(chunk) >= 1000:
-                    handle.write("".join(chunk))
-                    chunk.clear()
-            if chunk:
-                handle.write("".join(chunk))
-        if seq_len % letters_per_line:
+            )
+        if full_len < seq_len:
             # Final (partial) line
-            line_number = seq_len // letters_per_line
             parts = ["    "]  # Just four, not five
-            base = letters_per_line * line_number
-            for block in range(blocks_per_line):
-                index = base + letters_per_block * block
+            for o in offsets:
+                index = full_len + o
                 parts.append(f" {data[index : index + letters_per_block]}".ljust(11))
             parts.append(f"{seq_len:>{pos_pad}}\n")
             handle.write("".join(parts))
