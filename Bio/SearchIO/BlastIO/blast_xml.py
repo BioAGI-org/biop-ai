@@ -65,6 +65,14 @@ _ELEM_FRAG = {
     "Hsp_hseq": ("hit", str),
     "Hsp_qseq": ("query", str),
 }
+# combined dispatch table for <Hsp> child tags: tag -> (target, attr_name, caster)
+_ELEM_HSP_DISPATCH = {
+    **{
+        tag: ("coord" if tag.endswith(("-from", "-to")) else "frag", attr, caster)
+        for tag, (attr, caster) in _ELEM_FRAG.items()
+    },
+    **{tag: ("hsp", attr, caster) for tag, (attr, caster) in _ELEM_HSP.items()},
+}
 # dictionary for mapping tag name and meta key name
 _ELEM_META = {
     "BlastOutput_db": ("target", str),
@@ -217,8 +225,8 @@ def _extract_ids_and_descs(raw_id, raw_desc):
     # create a list of lists, each list containing an ID and description
     # or just an ID, if description is not present
     id_desc_pairs = [
-        re.split(_RE_ID_DESC_PATTERN, x, maxsplit=1)
-        for x in re.split(_RE_ID_DESC_PAIRS_PATTERN, id_desc_line)
+        _RE_ID_DESC_PATTERN.split(x, maxsplit=1)
+        for x in _RE_ID_DESC_PAIRS_PATTERN.split(id_desc_line)
     ]
     # make sure empty descriptions are added as empty strings
     # also, we return lists for compatibility reasons between Py2 and Py3
@@ -236,9 +244,10 @@ class BlastXmlParser:
 
     def __init__(self, handle, use_raw_query_ids=False, use_raw_hit_ids=False):
         """Initialize the class."""
-        self.xml_iter = iter(_xml.iterparse(handle, events=("start", "end")))
+        self.xml_iter = iter(_xml.iterparse(handle, events=("end",)))
         self._use_raw_query_ids = use_raw_query_ids
         self._use_raw_hit_ids = use_raw_hit_ids
+        self._first_qresult_elem = None
         self._meta, self._fallback = self._parse_preamble()
 
     def __iter__(self):
@@ -253,10 +262,11 @@ class BlastXmlParser:
         fallback = {}
 
         # parse the preamble part (anything prior to the first result)
-        for event, elem in self.xml_iter:
+        for _, elem in self.xml_iter:
+            tag = elem.tag
             # get the tag values, cast appropriately, store into meta
-            if event == "end" and elem.tag in _ELEM_META:
-                attr_name, caster = _ELEM_META[elem.tag]
+            if tag in _ELEM_META:
+                attr_name, caster = _ELEM_META[tag]
 
                 if caster is not str:
                     meta[attr_name] = caster(elem.text)
@@ -265,12 +275,11 @@ class BlastXmlParser:
 
                 # delete element after we finish parsing it
                 elem.clear()
-                continue
             # capture fallback values
             # these are used only if the first <Iteration> does not have any
             # ID, ref, or len.
-            elif event == "end" and elem.tag in _ELEM_QRESULT_FALLBACK:
-                attr_name, caster = _ELEM_QRESULT_FALLBACK[elem.tag]
+            elif tag in _ELEM_QRESULT_FALLBACK:
+                attr_name, caster = _ELEM_QRESULT_FALLBACK[tag]
 
                 if caster is not str:
                     fallback[attr_name] = caster(elem.text)
@@ -278,9 +287,13 @@ class BlastXmlParser:
                     fallback[attr_name] = elem.text
 
                 elem.clear()
-                continue
-
-            if event == "start" and elem.tag == "Iteration":
+            elif tag.startswith("Iteration_"):
+                # First child of <Iteration>; stop before parsing hits while
+                # leaving the element intact for _parse_qresult.
+                break
+            elif tag == "Iteration":
+                # Empty <Iteration/> with no Iteration_* children.
+                self._first_qresult_elem = elem
                 break
 
         # we only want the version number, sans the program name or date
@@ -294,11 +307,17 @@ class BlastXmlParser:
 
     def _parse_qresult(self):
         """Parse query results (PRIVATE)."""
+        xml_iter = self.xml_iter
+        if self._first_qresult_elem is not None:
+            first_elem = self._first_qresult_elem
+            self._first_qresult_elem = None
+            xml_iter = chain((("end", first_elem),), xml_iter)
+
         # parse the queries
-        for event, qresult_elem in self.xml_iter:
+        for _, qresult_elem in xml_iter:
             # </Iteration> marks the end of a single query
             # which means we can process it
-            if event == "end" and qresult_elem.tag == "Iteration":
+            if qresult_elem.tag == "Iteration":
                 # we'll use the following schema
                 # <!ELEMENT Iteration (
                 #        Iteration_iter-num,
@@ -337,13 +356,14 @@ class BlastXmlParser:
                     except IndexError:
                         query_desc = ""
 
-                hit_list, key_list = [], []
+                hit_list = []
+                seen_keys = set()
                 for hit in self._parse_hit(
                     qresult_elem.find("Iteration_hits"), query_id
                 ):
                     if hit:
                         # need to keep track of hit IDs, since there could be duplicates,
-                        if hit.id in key_list:
+                        if hit.id in seen_keys:
                             warnings.warn(
                                 "Renaming hit ID %r to a BLAST-generated ID "
                                 "%r since the ID was already matched "
@@ -360,7 +380,7 @@ class BlastXmlParser:
                             for hsp in hit:
                                 hsp.hit_id = hit.blast_id
                         else:
-                            key_list.append(hit.id)
+                            seen_keys.add(hit.id)
 
                         hit_list.append(hit)
 
@@ -386,15 +406,15 @@ class BlastXmlParser:
                 stat_iter_elem = qresult_elem.find("Iteration_stat")
                 if stat_iter_elem is not None:
                     stat_elem = stat_iter_elem.find("Statistics")
-
-                    for key, val_info in _ELEM_QRESULT_OPT.items():
-                        value = stat_elem.findtext(key)
-                        if value is not None:
-                            caster = val_info[1]
-                            # recast only if value is not intended to be str
-                            if value is not None and caster is not str:
-                                value = caster(value)
-                            setattr(qresult, val_info[0], value)
+                    if stat_elem is not None:
+                        for child in stat_elem:
+                            val_info = _ELEM_QRESULT_OPT.get(child.tag)
+                            if val_info is not None:
+                                attr_name, caster = val_info
+                                value = child.text or ""
+                                if caster is not str:
+                                    value = caster(value)
+                                setattr(qresult, attr_name, value)
 
                 # delete element after we finish parsing it
                 qresult_elem.clear()
@@ -424,11 +444,31 @@ class BlastXmlParser:
         if root_hit_elem is None:
             root_hit_elem = []
 
+        hit_map_get = _ELEM_HIT.get
         for hit_elem in root_hit_elem:
+            raw_hit_id = None
+            raw_hit_desc = None
+            hsps_elem = None
+            hit_attrs = []
+            for child in hit_elem:
+                tag = child.tag
+                if tag == "Hit_id":
+                    raw_hit_id = child.text or ""
+                elif tag == "Hit_def":
+                    raw_hit_desc = child.text or ""
+                elif tag == "Hit_hsps":
+                    hsps_elem = child
+                else:
+                    val_info = hit_map_get(tag)
+                    if val_info is not None:
+                        attr_name, caster = val_info
+                        value = child.text or ""
+                        if caster is not str:
+                            value = caster(value)
+                        hit_attrs.append((attr_name, value))
+
             # BLAST sometimes mangles the sequence IDs and descriptions, so we need
             # to extract the actual values.
-            raw_hit_id = hit_elem.findtext("Hit_id")
-            raw_hit_desc = hit_elem.findtext("Hit_def")
             if not self._use_raw_hit_ids:
                 ids, descs, blast_hit_id = _extract_ids_and_descs(
                     raw_hit_id, raw_hit_desc
@@ -439,7 +479,7 @@ class BlastXmlParser:
             hit_id, alt_hit_ids = ids[0], ids[1:]
             hit_desc, alt_hit_descs = descs[0], descs[1:]
 
-            hsps = list(self._parse_hsp(hit_elem.find("Hit_hsps"), query_id, hit_id))
+            hsps = list(self._parse_hsp(hsps_elem, query_id, hit_id))
 
             hit = Hit(hsps)
             hit.description = hit_desc
@@ -447,14 +487,8 @@ class BlastXmlParser:
             hit._description_alt = alt_hit_descs
             hit.blast_id = blast_hit_id
 
-            for key, val_info in _ELEM_HIT.items():
-                value = hit_elem.findtext(key)
-                if value is not None:
-                    caster = val_info[1]
-                    # recast only if value is not intended to be str
-                    if value is not None and caster is not str:
-                        value = caster(value)
-                    setattr(hit, val_info[0], value)
+            for attr_name, value in hit_attrs:
+                setattr(hit, attr_name, value)
 
             # delete element after we finish parsing it
             hit_elem.clear()
@@ -498,26 +532,42 @@ class BlastXmlParser:
         if root_hsp_frag_elem is None:
             root_hsp_frag_elem = []
 
+        # set molecule type, based on program
+        prog = self._meta.get("program")
+        if prog == "blastn":
+            molecule_type = "DNA"
+        elif prog in ("blastp", "blastx", "tblastn", "tblastx"):
+            molecule_type = "protein"
+        else:
+            molecule_type = None
+
+        dispatch_get = _ELEM_HSP_DISPATCH.get
         for hsp_frag_elem in root_hsp_frag_elem:
             coords = {}  # temporary container for coordinates
             frag = HSPFragment(hit_id, query_id)
-            for key, val_info in _ELEM_FRAG.items():
-                value = hsp_frag_elem.findtext(key)
-                caster = val_info[1]
+            hsp_attrs = []
+            midline = None
 
-                # adjust 'from' and 'to' coordinates to 0-based ones
-                if value is not None:
-                    if key.endswith(("-from", "-to")):
-                        # store coordinates for further processing
-                        coords[val_info[0]] = caster(value)
-                        continue
-                    # recast only if value is not intended to be str
-                    elif caster is not str:
+            for child in hsp_frag_elem:
+                tag = child.tag
+                entry = dispatch_get(tag)
+                if entry is not None:
+                    target, attr_name, caster = entry
+                    value = child.text or ""
+                    if caster is not str:
                         value = caster(value)
-                    setattr(frag, val_info[0], value)
+                    if target == "frag":
+                        setattr(frag, attr_name, value)
+                    elif target == "hsp":
+                        hsp_attrs.append((attr_name, value))
+                    else:
+                        # store coordinates for further processing
+                        coords[attr_name] = value
+                elif tag == "Hsp_midline":
+                    midline = child.text or ""
 
             # set the similarity characters into aln_annotation dict
-            frag.aln_annotation["similarity"] = hsp_frag_elem.findtext("Hsp_midline")
+            frag.aln_annotation["similarity"] = midline
 
             # process coordinates
             # since 'x-from' could be bigger than 'x-to', we need to figure
@@ -536,21 +586,12 @@ class BlastXmlParser:
                     setattr(frag, start_type, min(start, end) - 1)
                     setattr(frag, end_type, max(start, end))
 
-            # set molecule type, based on program
-            prog = self._meta.get("program")
-            if prog == "blastn":
-                frag.molecule_type = "DNA"
-            elif prog in ["blastp", "blastx", "tblastn", "tblastx"]:
-                frag.molecule_type = "protein"
+            if molecule_type is not None:
+                frag.molecule_type = molecule_type
 
             hsp = HSP([frag])
-            for key, val_info in _ELEM_HSP.items():
-                value = hsp_frag_elem.findtext(key)
-                caster = val_info[1]
-                if value is not None:
-                    if caster is not str:
-                        value = caster(value)
-                    setattr(hsp, val_info[0], value)
+            for attr_name, value in hsp_attrs:
+                setattr(hsp, attr_name, value)
             # delete element after we finish parsing it
             hsp_frag_elem.clear()
             yield hsp

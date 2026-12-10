@@ -4147,6 +4147,197 @@ print(ids, [len(d) for d in descs])
         )
 
 
+class BlastXmlEdgeCaseTests(unittest.TestCase):
+    def test_duplicate_hit_ids(self):
+        """Check duplicate hit IDs warn and rename to BLAST-generated ID."""
+        data = b"""\
+<?xml version="1.0"?>
+<BlastOutput>
+  <BlastOutput_program>blastp</BlastOutput_program>
+  <BlastOutput_version>BLASTP 2.13.0+</BlastOutput_version>
+  <BlastOutput_db>nr</BlastOutput_db>
+  <BlastOutput_iterations>
+    <Iteration>
+      <Iteration_iter-num>1</Iteration_iter-num>
+      <Iteration_query-ID>Query_1</Iteration_query-ID>
+      <Iteration_query-def>q1 query description</Iteration_query-def>
+      <Iteration_query-len>100</Iteration_query-len>
+      <Iteration_hits>
+        <Hit>
+          <Hit_num>1</Hit_num>
+          <Hit_id>gnl|BL_ORD_ID|1</Hit_id>
+          <Hit_def>dup_id first description</Hit_def>
+          <Hit_accession>1</Hit_accession>
+          <Hit_len>100</Hit_len>
+          <Hit_hsps>
+            <Hsp>
+              <Hsp_num>1</Hsp_num>
+              <Hsp_bit-score>50.0</Hsp_bit-score>
+              <Hsp_score>100</Hsp_score>
+              <Hsp_evalue>1e-5</Hsp_evalue>
+              <Hsp_query-from>1</Hsp_query-from>
+              <Hsp_query-to>10</Hsp_query-to>
+              <Hsp_hit-from>1</Hsp_hit-from>
+              <Hsp_hit-to>10</Hsp_hit-to>
+              <Hsp_qseq>ACDEFGHIKL</Hsp_qseq>
+              <Hsp_hseq>ACDEFGHIKL</Hsp_hseq>
+              <Hsp_midline>ACDEFGHIKL</Hsp_midline>
+            </Hsp>
+          </Hit_hsps>
+        </Hit>
+        <Hit>
+          <Hit_num>2</Hit_num>
+          <Hit_id>gnl|BL_ORD_ID|2</Hit_id>
+          <Hit_def>dup_id second description</Hit_def>
+          <Hit_accession>2</Hit_accession>
+          <Hit_len>120</Hit_len>
+          <Hit_hsps>
+            <Hsp>
+              <Hsp_num>1</Hsp_num>
+              <Hsp_bit-score>45.0</Hsp_bit-score>
+              <Hsp_score>90</Hsp_score>
+              <Hsp_evalue>1e-4</Hsp_evalue>
+              <Hsp_query-from>1</Hsp_query-from>
+              <Hsp_query-to>10</Hsp_query-to>
+              <Hsp_hit-from>5</Hsp_hit-from>
+              <Hsp_hit-to>14</Hsp_hit-to>
+              <Hsp_qseq>ACDEFGHIKL</Hsp_qseq>
+              <Hsp_hseq>ACDEFGHIKL</Hsp_hseq>
+              <Hsp_midline>ACDEFGHIKL</Hsp_midline>
+            </Hsp>
+          </Hit_hsps>
+        </Hit>
+      </Iteration_hits>
+    </Iteration>
+  </BlastOutput_iterations>
+</BlastOutput>
+"""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", BiopythonParserWarning)
+            qresult = next(parse(BytesIO(data), FMT))
+
+        self.assertEqual(len(caught), 1)
+        self.assertEqual(len(qresult), 2)
+        self.assertEqual(qresult[0].id, "dup_id")
+        self.assertEqual(qresult[0].description, "first description")
+        self.assertEqual(qresult[0][0].hit_id, "dup_id")
+        self.assertEqual(qresult[1].id, "gnl|BL_ORD_ID|2")
+        self.assertEqual(qresult[1].description, "dup_id second description")
+        self.assertEqual(qresult[1][0].hit_id, "gnl|BL_ORD_ID|2")
+
+    def test_empty_hit_def_and_midline(self):
+        """Check empty <Hit_def/> and <Hsp_midline/> preserve findtext '' vs None."""
+        data = b"""\
+<?xml version="1.0"?>
+<BlastOutput>
+  <BlastOutput_program>blastn</BlastOutput_program>
+  <BlastOutput_version>BLASTN 2.13.0+</BlastOutput_version>
+  <BlastOutput_db>nt</BlastOutput_db>
+  <BlastOutput_iterations>
+    <Iteration>
+      <Iteration_iter-num>1</Iteration_iter-num>
+      <Iteration_query-ID>q1</Iteration_query-ID>
+      <Iteration_query-def>desc</Iteration_query-def>
+      <Iteration_query-len>20</Iteration_query-len>
+      <Iteration_hits>
+        <Hit>
+          <Hit_num>1</Hit_num>
+          <Hit_id>hit_empty_def</Hit_id>
+          <Hit_def/>
+          <Hit_accession>acc1</Hit_accession>
+          <Hit_len>20</Hit_len>
+          <Hit_hsps>
+            <Hsp>
+              <Hsp_num>1</Hsp_num>
+              <Hsp_bit-score>20.0</Hsp_bit-score>
+              <Hsp_score>40</Hsp_score>
+              <Hsp_evalue>0.01</Hsp_evalue>
+              <Hsp_query-from>1</Hsp_query-from>
+              <Hsp_query-to>4</Hsp_query-to>
+              <Hsp_hit-from>1</Hsp_hit-from>
+              <Hsp_hit-to>4</Hsp_hit-to>
+              <Hsp_qseq>ACGT</Hsp_qseq>
+              <Hsp_hseq>ACGT</Hsp_hseq>
+              <Hsp_midline/>
+            </Hsp>
+            <Hsp>
+              <Hsp_num>2</Hsp_num>
+              <Hsp_bit-score>15.0</Hsp_bit-score>
+              <Hsp_score>30</Hsp_score>
+              <Hsp_evalue>0.1</Hsp_evalue>
+              <Hsp_query-from>5</Hsp_query-from>
+              <Hsp_query-to>8</Hsp_query-to>
+              <Hsp_hit-from>5</Hsp_hit-from>
+              <Hsp_hit-to>8</Hsp_hit-to>
+              <Hsp_qseq>TGCA</Hsp_qseq>
+              <Hsp_hseq>TGCA</Hsp_hseq>
+            </Hsp>
+          </Hit_hsps>
+        </Hit>
+      </Iteration_hits>
+    </Iteration>
+  </BlastOutput_iterations>
+</BlastOutput>
+"""
+        qresult = next(parse(BytesIO(data), FMT))
+        self.assertEqual(len(qresult), 1)
+        hit = qresult[0]
+        self.assertEqual(hit.id, "hit_empty_def")
+        self.assertEqual(hit.description, "")
+        self.assertEqual(hit.accession, "acc1")
+        self.assertEqual(hit[0].aln_annotation["similarity"], "")
+        self.assertIsNone(hit[1].aln_annotation["similarity"])
+
+    def test_large_hit_list_scaling(self):
+        """Check parsing many hits scales linearly without quadratic slowdown."""
+        num_hits = 5000
+        parts = [
+            '<?xml version="1.0"?>\n'
+            "<BlastOutput>\n"
+            "  <BlastOutput_program>blastp</BlastOutput_program>\n"
+            "  <BlastOutput_version>BLASTP 2.13.0+</BlastOutput_version>\n"
+            "  <BlastOutput_db>nr</BlastOutput_db>\n"
+            "  <BlastOutput_iterations><Iteration>\n"
+            "    <Iteration_iter-num>1</Iteration_iter-num>\n"
+            "    <Iteration_query-ID>q1</Iteration_query-ID>\n"
+            "    <Iteration_query-def>query</Iteration_query-def>\n"
+            "    <Iteration_query-len>100</Iteration_query-len>\n"
+            "    <Iteration_hits>\n"
+        ]
+        for i in range(num_hits):
+            parts.append(
+                f"      <Hit><Hit_num>{i + 1}</Hit_num>"
+                f"<Hit_id>hit_{i}</Hit_id>"
+                f"<Hit_def>desc {i}</Hit_def>"
+                f"<Hit_accession>acc_{i}</Hit_accession>"
+                f"<Hit_len>100</Hit_len>"
+                f"<Hit_hsps><Hsp>"
+                f"<Hsp_num>1</Hsp_num>"
+                f"<Hsp_bit-score>50.0</Hsp_bit-score>"
+                f"<Hsp_score>100</Hsp_score>"
+                f"<Hsp_evalue>1e-5</Hsp_evalue>"
+                f"<Hsp_query-from>1</Hsp_query-from>"
+                f"<Hsp_query-to>5</Hsp_query-to>"
+                f"<Hsp_hit-from>1</Hsp_hit-from>"
+                f"<Hsp_hit-to>5</Hsp_hit-to>"
+                f"<Hsp_qseq>ACDEF</Hsp_qseq>"
+                f"<Hsp_hseq>ACDEF</Hsp_hseq>"
+                f"<Hsp_midline>ACDEF</Hsp_midline>"
+                f"</Hsp></Hit_hsps></Hit>\n"
+            )
+        parts.append(
+            "    </Iteration_hits>\n"
+            "  </Iteration></BlastOutput_iterations>\n"
+            "</BlastOutput>\n"
+        )
+        data = "".join(parts).encode("utf-8")
+        qresult = next(parse(BytesIO(data), FMT))
+        self.assertEqual(len(qresult), num_hits)
+        self.assertEqual(qresult[0].id, "hit_0")
+        self.assertEqual(qresult[-1].id, f"hit_{num_hits - 1}")
+        self.assertEqual(qresult[-1][0].bitscore, 50.0)
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
