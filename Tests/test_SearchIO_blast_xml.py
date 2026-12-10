@@ -4288,8 +4288,8 @@ class BlastXmlEdgeCaseTests(unittest.TestCase):
         self.assertEqual(hit[0].aln_annotation["similarity"], "")
         self.assertIsNone(hit[1].aln_annotation["similarity"])
 
-    def test_large_hit_list_scaling(self):
-        """Check parsing many hits scales linearly without quadratic slowdown."""
+    def test_many_hits(self):
+        """Check a query with many hits keeps every hit, in order."""
         num_hits = 5000
         parts = [
             '<?xml version="1.0"?>\n'
@@ -4336,6 +4336,87 @@ class BlastXmlEdgeCaseTests(unittest.TestCase):
         self.assertEqual(qresult[0].id, "hit_0")
         self.assertEqual(qresult[-1].id, f"hit_{num_hits - 1}")
         self.assertEqual(qresult[-1][0].bitscore, 50.0)
+
+    def test_empty_first_iteration(self):
+        """Check an empty first <Iteration/> uses the fallback query values."""
+        data = b"""\
+<?xml version="1.0"?>
+<BlastOutput>
+  <BlastOutput_program>blastn</BlastOutput_program>
+  <BlastOutput_version>BLASTN 2.2.12</BlastOutput_version>
+  <BlastOutput_db>nt</BlastOutput_db>
+  <BlastOutput_query-ID>fbq</BlastOutput_query-ID>
+  <BlastOutput_query-def>fallback query</BlastOutput_query-def>
+  <BlastOutput_query-len>7</BlastOutput_query-len>
+  <BlastOutput_iterations>
+    <Iteration/>
+    <Iteration>
+      <Iteration_iter-num>2</Iteration_iter-num>
+      <Iteration_query-ID>q2</Iteration_query-ID>
+      <Iteration_query-def>second query</Iteration_query-def>
+      <Iteration_query-len>20</Iteration_query-len>
+      <Iteration_hits>
+        <Hit>
+          <Hit_num>1</Hit_num>
+          <Hit_id>hit1</Hit_id>
+          <Hit_def>hit one</Hit_def>
+          <Hit_accession>acc1</Hit_accession>
+          <Hit_len>20</Hit_len>
+          <Hit_hsps>
+            <Hsp>
+              <Hsp_num>1</Hsp_num>
+              <Hsp_bit-score>20.0</Hsp_bit-score>
+              <Hsp_score>40</Hsp_score>
+              <Hsp_evalue>0.01</Hsp_evalue>
+              <Hsp_query-from>1</Hsp_query-from>
+              <Hsp_query-to>4</Hsp_query-to>
+              <Hsp_hit-from>1</Hsp_hit-from>
+              <Hsp_hit-to>4</Hsp_hit-to>
+              <Hsp_qseq>ACGT</Hsp_qseq>
+              <Hsp_hseq>ACGT</Hsp_hseq>
+              <Hsp_midline>||||</Hsp_midline>
+            </Hsp>
+          </Hit_hsps>
+        </Hit>
+      </Iteration_hits>
+    </Iteration>
+  </BlastOutput_iterations>
+</BlastOutput>
+"""
+        qresults = list(parse(BytesIO(data), FMT))
+        self.assertEqual(len(qresults), 2)
+        first, second = qresults
+        self.assertEqual(first.id, "fbq")
+        self.assertEqual(first.description, "fallback query")
+        self.assertEqual(first.seq_len, 7)
+        self.assertEqual(len(first), 0)
+        self.assertEqual(second.id, "q2")
+        self.assertEqual(second.seq_len, 20)
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0].id, "hit1")
+        self.assertEqual(second[0][0].bitscore, 20.0)
+
+    def test_iteration_stat_without_statistics(self):
+        """Check <Iteration_stat> without <Statistics> raises AttributeError."""
+        data = b"""\
+<?xml version="1.0"?>
+<BlastOutput>
+  <BlastOutput_program>blastn</BlastOutput_program>
+  <BlastOutput_version>BLASTN 2.13.0+</BlastOutput_version>
+  <BlastOutput_db>nt</BlastOutput_db>
+  <BlastOutput_iterations>
+    <Iteration>
+      <Iteration_iter-num>1</Iteration_iter-num>
+      <Iteration_query-ID>q1</Iteration_query-ID>
+      <Iteration_query-def>desc</Iteration_query-def>
+      <Iteration_query-len>20</Iteration_query-len>
+      <Iteration_stat/>
+    </Iteration>
+  </BlastOutput_iterations>
+</BlastOutput>
+"""
+        with self.assertRaises(AttributeError):
+            next(parse(BytesIO(data), FMT))
 
 
 if __name__ == "__main__":

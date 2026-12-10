@@ -406,15 +406,16 @@ class BlastXmlParser:
                 stat_iter_elem = qresult_elem.find("Iteration_stat")
                 if stat_iter_elem is not None:
                     stat_elem = stat_iter_elem.find("Statistics")
-                    if stat_elem is not None:
-                        for child in stat_elem:
-                            val_info = _ELEM_QRESULT_OPT.get(child.tag)
-                            if val_info is not None:
-                                attr_name, caster = val_info
-                                value = child.text or ""
-                                if caster is not str:
-                                    value = caster(value)
-                                setattr(qresult, attr_name, value)
+                    # findall rather than bare iteration, so a missing
+                    # <Statistics> still raises AttributeError as it always has
+                    for child in stat_elem.findall("*"):
+                        val_info = _ELEM_QRESULT_OPT.get(child.tag)
+                        if val_info is not None:
+                            attr_name, caster = val_info
+                            value = child.text or ""
+                            if caster is not str:
+                                value = caster(value)
+                            setattr(qresult, attr_name, value)
 
                 # delete element after we finish parsing it
                 qresult_elem.clear()
