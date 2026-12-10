@@ -736,7 +736,8 @@ class TestSearchFallback(unittest.TestCase):
             EarI,
             compsite="(?=(?P<BarI>GAATTC))|(?=(?P<BarI_as>GGATCC))|(?=(?P<BarI_x>CCCGGG))",
         )
-        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
+        fseq = FormattedSeq(Seq("A"))
+        self.assertIsNone(Restriction._site_matcher(enzyme, fseq, False))
         seq = Seq("AAGAATTCAAGGATCCAACCCGGGAA")
         self.assertEqual(enzyme.search(seq), [7, 10, 15])
         self.assertEqual(RestrictionBatch([enzyme]).search(seq)[enzyme], [7, 10, 15])
@@ -748,7 +749,8 @@ class TestSearchFallback(unittest.TestCase):
         enzyme = _custom_enzyme(
             "FooI", EcoRI, compsite="(?=(?P<FooI>.GAATTC.))", size=8, fst5=2
         )
-        self.assertIsNotNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
+        fseq = FormattedSeq(Seq("A"))
+        self.assertIsNotNone(Restriction._site_matcher(enzyme, fseq, True))
         self.assertEqual(enzyme.search(Seq("GAATTCAAAA")), [2])
         self.assertEqual(enzyme.search(Seq("GAATTCAAAAA"), linear=False), [2, 2])
         self.assertEqual(
@@ -795,7 +797,8 @@ class TestSearchFallback(unittest.TestCase):
         """Test a site that can match the empty string ends, as before."""
         for site in ("(?=(?P<ZyI>N?))", "(?=(?P<ZyI>A*))"):
             enzyme = _custom_enzyme("ZyI", EcoRI, compsite=site)
-            self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
+            fseq = FormattedSeq(Seq("A"))
+            self.assertIsNone(Restriction._site_matcher(enzyme, fseq, True))
             self.assertEqual(enzyme.search(Seq("AC")), [])
             self.assertEqual(enzyme.search(Seq("AC"), linear=False), [1, 2, 1, 2, 3, 4])
             self.assertEqual(RestrictionBatch([enzyme]).search(Seq("AC")), {enzyme: []})
@@ -833,46 +836,76 @@ class TestSearchFallback(unittest.TestCase):
         """Test a negative size wraps a circular sequence as before."""
         enzyme = _custom_enzyme("ZbI", EcoRI, size=-3)
         seq = Seq("TTCAAAAAAGAA")
-        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(seq)))
+        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(seq), True))
         self.assertEqual(enzyme.search(seq, linear=False), [11])
         self.assertEqual(
             RestrictionBatch([enzyme]).search(seq, linear=False), {enzyme: [11]}
         )
 
 
-class TestFormattedSeqCircularCache(unittest.TestCase):
-    """Tests for FormattedSeq instances made without the circular cache."""
+class SlottedFormattedSeq(FormattedSeq):
+    """FormattedSeq subclass with a slot, at module level so it can be pickled."""
 
-    def test_instance_without_init(self):
-        """Test circular search on a FormattedSeq whose __init__ was not run."""
-        # As when unpickling one made by an older release.
-        old = FormattedSeq(Seq("AATTCAAAAG"), linear=False)
-        state = {k: v for k, v in vars(old).items() if not k.startswith("_circular")}
-        fseq = FormattedSeq.__new__(FormattedSeq)
-        fseq.__dict__.update(state)
-        self.assertEqual(EcoRI.search(fseq), [1])
-        self.assertEqual(RestrictionBatch([EcoRI]).search(fseq), {EcoRI: [1]})
+    __slots__ = ("extra",)
 
-    def test_subclass_without_super_init(self):
-        """Test circular search on a subclass that does not call super().__init__."""
 
-        class MyFormattedSeq(FormattedSeq):
-            def __init__(self, text):
-                self.data = " " + text
-                self.lower = False
-                self.linear = False
-                self.klass = Seq
+class TestSearchOwnMethods(unittest.TestCase):
+    """Tests that the fast search path changes no result of the original."""
 
-        self.assertEqual(EcoRI.search(MyFormattedSeq("AATTCAAAAG")), [1])
+    seq = Seq("AAAGAATTCAAACCCGGGAAAGGATCCAAA")
 
-    def test_pickle_leaves_out_cache(self):
-        """Test pickling a searched FormattedSeq does not store the cache."""
-        fseq = FormattedSeq(Seq("AATTCAAAAG"), linear=False)
-        self.assertEqual(EcoRI.search(fseq), [1])
-        copy = pickle.loads(pickle.dumps(fseq))
-        self.assertEqual(sorted(vars(copy)), ["data", "klass", "linear", "lower"])
-        self.assertEqual(copy, fseq)
-        self.assertEqual(EcoRI.search(copy), [1])
+    def test_enzyme_own_methods_are_used(self):
+        """Test single and batch search use the enzyme's own methods."""
+
+        class BorrowedModify(EcoRI):
+            _modify = SmaI._modify
+
+        class BorrowedSearch(EcoRI):
+            search = BamHI.search
+
+        class UnhashableModify:
+            __hash__ = None
+
+            def __call__(self, location):
+                yield location + 1
+
+        class CallableModify(EcoRI):
+            _modify = UnhashableModify()
+
+        for enzyme, expected in (
+            (BorrowedModify, [7]),
+            (BorrowedSearch, [23]),
+            (CallableModify, [5]),
+        ):
+            self.assertEqual(enzyme.search(self.seq), expected)
+            batch = RestrictionBatch([enzyme])
+            self.assertEqual(batch.search(self.seq), {enzyme: expected})
+
+    def test_compsite_with_trailing_newline(self):
+        """Test a compsite ending in a newline is not taken for a stock one."""
+        enzyme = _custom_enzyme("NlI", EcoRI, compsite="(?=(?P<NlI>GAATTC))\n")
+        self.assertIsNone(
+            Restriction._site_matcher(enzyme, FormattedSeq(self.seq), True)
+        )
+        self.assertEqual(enzyme.search(self.seq), [])
+
+    def test_finditer_set_on_instance(self):
+        """Test a finditer set on a FormattedSeq instance is used."""
+        fseq = FormattedSeq(self.seq)
+        fseq.finditer = lambda pattern, size: [(3, lambda name: True)]
+        self.assertEqual(EcoRI.search(fseq), [4])
+
+    def test_pickle_keeps_subclass_slots(self):
+        """Test pickling a searched FormattedSeq subclass keeps its slots."""
+        fseq = SlottedFormattedSeq(self.seq, linear=False)
+        fseq.extra = 42
+        RestrictionBatch([EcoRI, BamHI]).search(fseq)
+        self.assertEqual(sorted(vars(fseq)), ["data", "klass", "linear", "lower"])
+        self.assertEqual(pickle.loads(pickle.dumps(fseq)).extra, 42)
+
+    def test_matcher_cache_is_bounded(self):
+        """Test the compsite matcher cache has a size limit."""
+        self.assertIsNotNone(Restriction._build_site_matcher.cache_info().maxsize)
 
 
 if __name__ == "__main__":

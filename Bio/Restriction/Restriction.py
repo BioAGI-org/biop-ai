@@ -134,18 +134,18 @@ def _make_FormattedSeq_table() -> bytes:
 # Restriction_Dictionary uses: ``(?=(?P<Name>SITE))`` for palindromic sites
 # and ``(?=(?P<Name>SITE))|(?=(?P<Name_as>RCSITE))`` for the others. It finds
 # the same start positions as ``re.finditer`` on the lookahead, without the
-# cost of a zero-width match at every base. Any other compsite, and any enzyme
-# that overrides the search methods, is searched by the original code.
-_PAL_COMPSITE_RE = re.compile(r"^\(\?=\(\?P<[^>]+>([^)]+)\)\)$")
+# cost of a zero-width match at every base. Any other compsite, and any
+# FormattedSeq with its own finditer, is searched with finditer as before.
+# Either way the starts go through the enzyme's own _modify and _rev_modify.
+_PAL_COMPSITE_RE = re.compile(r"\(\?=\(\?P<[^>]+>([^)]+)\)\)")
 _NONPAL_COMPSITE_RE = re.compile(
-    r"^\(\?=\(\?P<([^>]+)>([^)]+)\)\)\|\(\?=\(\?P<[^>]+>([^)]+)\)\)$"
+    r"\(\?=\(\?P<([^>]+)>([^)]+)\)\)\|\(\?=\(\?P<[^>]+>([^)]+)\)\)"
 )
 _ACGT_SET = frozenset("ACGT")
 # Sites of fixed-width tokens only (a base, ``.`` or a class like ``[AG]``),
 # as in every stock compsite. Anything else, such as ``A*`` or ``N?``, could
 # match the empty string or vary in width, so it goes to the original code.
 _FIXED_WIDTH_SITE_RE = re.compile(r"(?:[ACGT.]|\[[ACGT]+\])+")
-_MIN_CIRCULAR_WRAP = 15
 _DEFAULT_RE_FLAGS = re.compile("").flags
 
 # Matcher kinds, the first item of a matcher tuple (kind, forward, reverse).
@@ -155,11 +155,12 @@ _NONPAL_LITERAL = 2  # non-palindromic, both strands plain ACGT, str.find
 _NONPAL_REGEX = 3  # non-palindromic, a regex for each strand
 
 
-@functools.cache
+# Bounded, as custom enzymes can bring any number of new patterns.
+@functools.lru_cache(maxsize=4096)
 def _build_site_matcher(pattern, palindromic, name):
     """Return the matcher tuple for a compsite pattern, or None (PRIVATE)."""
     if palindromic:
-        m = _PAL_COMPSITE_RE.match(pattern)
+        m = _PAL_COMPSITE_RE.fullmatch(pattern)
         if m is None:
             return None
         fwd = m.group(1)
@@ -168,7 +169,7 @@ def _build_site_matcher(pattern, palindromic, name):
         if frozenset(fwd) <= _ACGT_SET:
             return (_PAL_LITERAL, fwd, None)
         return (_PAL_REGEX, re.compile(fwd), None)
-    m = _NONPAL_COMPSITE_RE.match(pattern)
+    m = _NONPAL_COMPSITE_RE.fullmatch(pattern)
     # The original search tells the strands apart by the group named after
     # the enzyme, so only take over patterns that use that name.
     if m is None or m.group(1) != name:
@@ -191,82 +192,63 @@ def _build_site_matcher(pattern, palindromic, name):
     return (_NONPAL_REGEX, re.compile(fwd), re.compile(rev))
 
 
-def _func(method):
-    """Return the function behind a classmethod (PRIVATE)."""
-    return getattr(method, "__func__", method)
+def _site_matcher(cls, fseq, palindromic):
+    """Return the lookahead-free matcher for ``cls`` on ``fseq``, or None (PRIVATE).
 
-
-def _site_matcher(cls, fseq):
-    """Return ``(matcher, ncuts)`` for the fast search path, or None (PRIVATE).
-
-    None means ``cls`` must be searched on ``fseq`` with its own ``search``
-    method: its compsite or size has an unfamiliar shape, or it or ``fseq``
-    overrides one of the methods whose work the fast path does itself. The
-    compsite is read on every call, so reassigning it takes effect as it did
-    before.
+    None means the starts must come from ``fseq.finditer``: ``fseq`` has its
+    own finditer, or the compsite or size of ``cls`` has an unfamiliar shape.
+    The compsite is read on every call, so reassigning it takes effect as it
+    did before.
     """
-    if type(fseq).finditer is not FormattedSeq.finditer:
-        return None
-    if _func(cls.search) is not _func(AbstractCut.search):
+    if getattr(fseq.finditer, "__func__", None) is not FormattedSeq.finditer:
         return None
     # A negative size wraps a circular sequence differently (data[1:size]).
     size = cls.size
     if not isinstance(size, int) or size < 0:
         return None
-    search = _func(cls._search)
-    if search is _func(Palindromic._search):
-        palindromic = True
-    elif search is _func(NonPalindromic._search):
-        palindromic = False
-    else:
-        return None
-    ncuts = _STOCK_NCUTS.get((_func(cls._modify), _func(cls._rev_modify)))
-    if ncuts is None:
-        return None
     compsite = getattr(cls, "compsite", None)
     if not isinstance(compsite, re.Pattern) or compsite.flags != _DEFAULT_RE_FLAGS:
         return None
-    matcher = _build_site_matcher(compsite.pattern, palindromic, str(cls))
-    if matcher is None:
-        return None
-    return matcher, ncuts
+    return _build_site_matcher(compsite.pattern, palindromic, str(cls))
 
 
 # Start at 0, as re.finditer did. Position 0 is the padding space of the
 # FormattedSeq, which only a site starting with a wildcard can match.
-def _find_literal(data, endpos, sub):
+def _find_literal(data, sub):
     starts = []
     find = data.find
-    pos = find(sub, 0, endpos)
+    pos = find(sub)
     while pos != -1:
         starts.append(pos)
-        pos = find(sub, pos + 1, endpos)
+        pos = find(sub, pos + 1)
     return starts
 
 
-def _find_regex(data, endpos, regex):
+def _find_regex(data, regex):
     starts = []
     search = regex.search
     pos = 0
-    while (m := search(data, pos, endpos)) is not None:
+    while (m := search(data, pos)) is not None:
         s = m.start()
         starts.append(s)
         pos = s + 1
     return starts
 
 
-def _run_site_matcher(fseq, matcher, size):
-    """Run a lookahead-free matcher on ``fseq`` and return raw match starts (PRIVATE)."""
-    data, endpos = fseq._search_data(size)
+def _run_site_matcher(data, matcher):
+    """Return the match starts of a lookahead-free matcher in ``data`` (PRIVATE).
+
+    A list for a palindromic site, else a tuple of lists (forward, reverse).
+    """
     kind, arg1, arg2 = matcher
     if kind == _PAL_LITERAL:
-        return _find_literal(data, endpos, arg1)
+        return _find_literal(data, arg1)
     if kind == _PAL_REGEX:
-        return _find_regex(data, endpos, arg1)
+        return _find_regex(data, arg1)
     if kind == _NONPAL_LITERAL:
-        return _find_literal(data, endpos, arg1), _find_literal(data, endpos, arg2)
-    fwd = _find_regex(data, endpos, arg1)
-    rev = _find_regex(data, endpos, arg2)
+        return _find_literal(data, arg1), _find_literal(data, arg2)
+    fwd = _find_regex(data, arg1)
+    rev = _find_regex(data, arg2)
     if fwd and rev:
         # Match original alternation `(?=(?P<A>...))|(?=(?P<A_as>...))`
         # semantics: if both strands match at the same index, only the
@@ -274,6 +256,38 @@ def _run_site_matcher(fseq, matcher, size):
         fwd_set = set(fwd)
         rev = [s for s in rev if s not in fwd_set]
     return fwd, rev
+
+
+def _site_starts(cls, palindromic):
+    """Return the match starts of the site of ``cls`` in ``cls.dna`` (PRIVATE).
+
+    For a palindromic enzyme, a list of starts. Otherwise a tuple of lists,
+    the starts on the forward strand and those on the reverse strand.
+    During a RestrictionBatch search, enzymes with the same site and size
+    share one scan of the sequence.
+    """
+    fseq = cls.dna
+    matcher = _site_matcher(cls, fseq, palindromic)
+    if matcher is None:
+        siteloc = fseq.finditer(cls.compsite, cls.size)
+        if palindromic:
+            return [start for start, group in siteloc]
+        name = str(cls)
+        fwd, rev = [], []
+        for start, group in siteloc:
+            (fwd if group(name) else rev).append(start)
+        return fwd, rev
+    cache = fseq.__dict__.get("_batch_site_starts")
+    key = (matcher, cls.size)
+    if cache is not None and key in cache:
+        return cache[key]
+    data = fseq.data
+    if not fseq.is_linear():
+        data += data[1 : cls.size]
+    starts = _run_site_matcher(data, matcher)
+    if cache is not None:
+        cache[key] = starts
+    return starts
 
 
 class FormattedSeq:
@@ -291,13 +305,6 @@ class FormattedSeq:
 
     _remove_chars = string.whitespace.encode() + string.digits.encode()
     _table = _make_FormattedSeq_table()
-
-    # Cache for circular searches: the sequence with its start appended, see
-    # _search_data. Class defaults, so instances made without __init__ (e.g.
-    # unpickled from an older release) still work. Not pickled.
-    _circular_source = None
-    _circular_wrap = 0
-    _circular_data = None
 
     def __init__(self, seq, linear=True):
         """Initialize ``FormattedSeq`` with sequence and topology (optional).
@@ -323,13 +330,6 @@ class FormattedSeq:
             self.klass = seq.klass
         else:
             raise TypeError(f"expected Seq or MutableSeq, got {type(seq)}")
-
-    def __getstate__(self):
-        """Return the state for pickling, without the circular search cache."""
-        state = self.__dict__.copy()
-        for key in ("_circular_source", "_circular_wrap", "_circular_data"):
-            state.pop(key, None)
-        return state
 
     def __len__(self):
         """Return length of ``FormattedSeq``.
@@ -375,27 +375,6 @@ class FormattedSeq:
         """Return if sequence is linear (True) or circular (False)."""
         return self.linear
 
-    def _search_data(self, size):
-        """Return ``(data, endpos)`` for searching a site of length ``size`` (PRIVATE).
-
-        For linear sequences, returns ``(self.data, len(self.data))``.
-        For circular sequences, caches ``self.data + self.data[1 : wrap + 1]``
-        so repeated searches across a batch do not copy ``self.data`` per enzyme.
-        """
-        data = self.data
-        data_len = len(data)
-        if self.is_linear() or size <= 1 or data_len <= 1:
-            return data, data_len
-        needed = min(size - 1, data_len - 1)
-        if self._circular_source is not data or self._circular_wrap < needed:
-            # Wrap at least _MIN_CIRCULAR_WRAP bases, so that one copy serves
-            # every shipped enzyme in a batch (the longest site is 15 bp).
-            wrap = min(max(needed, _MIN_CIRCULAR_WRAP), data_len - 1)
-            self._circular_data = data + data[1 : wrap + 1]
-            self._circular_wrap = wrap
-            self._circular_source = data
-        return self._circular_data, data_len + needed
-
     def finditer(self, pattern, size):
         """Return a list of a given pattern which occurs in the sequence.
 
@@ -407,14 +386,8 @@ class FormattedSeq:
         """
         if self.is_linear():
             data = self.data
-        elif not isinstance(size, int) or size < 0:
-            # _search_data does not reproduce this slice for these sizes.
-            data = self.data + self.data[1:size]
         else:
-            data, endpos = self._search_data(size)
-            if isinstance(pattern, re.Pattern):
-                return [(i.start(), i.group) for i in pattern.finditer(data, 0, endpos)]
-            data = data[:endpos]
+            data = self.data + self.data[1:size]
         return [(i.start(), i.group) for i in re.finditer(pattern, data)]
 
     def __getitem__(self, i):
@@ -1109,16 +1082,6 @@ class TwoCuts(AbstractCut):
         return cls.fst5, cls.fst3, cls.scd5, cls.scd3, cls.site
 
 
-# Number of cuts done by each stock (_modify, _rev_modify) pair. The fast
-# search path does this arithmetic itself, so it is used only for enzymes
-# whose methods are among these.
-_STOCK_NCUTS = {
-    (_func(NoCut._modify), _func(NoCut._rev_modify)): 0,
-    (_func(OneCut._modify), _func(OneCut._rev_modify)): 1,
-    (_func(TwoCuts._modify), _func(TwoCuts._rev_modify)): 2,
-}
-
-
 class Meth_Dep(AbstractCut):
     """Implement the information about methylation.
 
@@ -1169,38 +1132,10 @@ class Palindromic(AbstractCut):
 
         Implement the search method for palindromic enzymes.
         """
-        fast = _site_matcher(cls, cls.dna)
-        if fast is None:
-            siteloc = cls.dna.finditer(cls.compsite, cls.size)
-            cls.results = [r for s, g in siteloc for r in cls._modify(s)]
-            if cls.results:
-                cls._drop()
-            return cls.results
-        matcher, ncuts = fast
-        starts = _run_site_matcher(cls.dna, matcher, cls.size)
-        return cls._results_from_starts(cls.dna, starts, ncuts)
-
-    @classmethod
-    def _results_from_starts(cls, fseq, starts, ncuts):
-        """Compute cut positions from raw match start positions (PRIVATE).
-
-        Does what the stock ``_modify`` of an enzyme with ``ncuts`` cuts
-        (see _STOCK_NCUTS) followed by ``_drop`` would do.
-        """
-        cls.dna = fseq
-        if not starts:
-            cls.results = []
-            return cls.results
-        if ncuts == 1:
-            fst5 = cls.fst5
-            cls.results = [s + fst5 for s in starts]
-        elif ncuts == 2:
-            fst5 = cls.fst5
-            scd5 = cls.scd5
-            cls.results = [r for s in starts for r in (s + fst5, s + scd5)]
-        else:
-            cls.results = list(starts)
-        cls._drop()
+        starts = _site_starts(cls, True)
+        cls.results = [r for s in starts for r in cls._modify(s)]
+        if cls.results:
+            cls._drop()
         return cls.results
 
     @classmethod
@@ -1226,61 +1161,12 @@ class NonPalindromic(AbstractCut):
 
         Implement the search method for non palindromic enzymes.
         """
-        fast = _site_matcher(cls, cls.dna)
-        if fast is None:
-            iterator = cls.dna.finditer(cls.compsite, cls.size)
-            cls.results = []
-            modif = cls._modify
-            revmodif = cls._rev_modify
-            s = str(cls)
-            cls.on_minus = []
-
-            for start, group in iterator:
-                if group(s):
-                    cls.results += list(modif(start))
-                else:
-                    cls.on_minus += list(revmodif(start))
-            cls.results += cls.on_minus
-
-            if cls.results:
-                cls.results.sort()
-                cls._drop()
-            return cls.results
-        matcher, ncuts = fast
-        raw = _run_site_matcher(cls.dna, matcher, cls.size)
-        return cls._results_from_starts(cls.dna, raw, ncuts)
-
-    @classmethod
-    def _results_from_starts(cls, fseq, raw, ncuts):
-        """Compute cut positions from raw (forward, reverse) match starts (PRIVATE).
-
-        Does what the stock ``_modify`` and ``_rev_modify`` of an enzyme with
-        ``ncuts`` cuts (see _STOCK_NCUTS) followed by ``_drop`` would do.
-        """
-        cls.dna = fseq
-        fwd_starts, rev_starts = raw
-        if not fwd_starts and not rev_starts:
-            cls.on_minus = []
-            cls.results = []
-            return cls.results
-        if ncuts == 1:
-            fst5 = cls.fst5
-            fst3 = cls.fst3
-            cls.results = [s + fst5 for s in fwd_starts]
-            cls.on_minus = [s - fst3 for s in rev_starts]
-        elif ncuts == 2:
-            fst5 = cls.fst5
-            scd5 = cls.scd5
-            fst3 = cls.fst3
-            scd3 = cls.scd3
-            cls.results = [r for s in fwd_starts for r in (s + fst5, s + scd5)]
-            cls.on_minus = [r for s in rev_starts for r in (s - fst3, s - scd3)]
-        else:
-            cls.results = list(fwd_starts)
-            cls.on_minus = list(rev_starts)
-        cls.results += cls.on_minus
-        cls.results.sort()
-        cls._drop()
+        fwd, rev = _site_starts(cls, False)
+        cls.on_minus = [r for s in rev for r in cls._rev_modify(s)]
+        cls.results = [r for s in fwd for r in cls._modify(s)] + cls.on_minus
+        if cls.results:
+            cls.results.sort()
+            cls._drop()
         return cls.results
 
     @classmethod
@@ -2478,22 +2364,16 @@ class RestrictionBatch(set):
         print("\n".join(supply))
 
     def _search_batch(self, fseq):
-        """Search all enzymes in the batch, deduplicating shared sites (PRIVATE)."""
-        mapping = {}
-        site_cache = {}
-        for enzyme in self:
-            fast = _site_matcher(enzyme, fseq)
-            if fast is None:
-                mapping[enzyme] = enzyme.search(fseq)
-                continue
-            matcher, ncuts = fast
-            key = (matcher, enzyme.size)
-            raw = site_cache.get(key)
-            if raw is None:
-                raw = _run_site_matcher(fseq, matcher, enzyme.size)
-                site_cache[key] = raw
-            mapping[enzyme] = enzyme._results_from_starts(fseq, raw, ncuts)
-        return mapping
+        """Search every enzyme of the batch in ``fseq`` (PRIVATE).
+
+        Each enzyme runs its own search. While they do, enzymes that share a
+        site and size share one scan of ``fseq``, see _site_starts.
+        """
+        fseq._batch_site_starts = {}
+        try:
+            return {x: x.search(fseq) for x in self}
+        finally:
+            vars(fseq).pop("_batch_site_starts", None)
 
     def search(self, dna, linear=True):
         """Return a dic of cutting sites in the seq for the batch enzymes."""
