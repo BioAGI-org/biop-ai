@@ -1032,7 +1032,10 @@ class MultipleSeqAlignment:
                 codes1 = np.broadcast_to(codes[i], (i, length))
                 codes2 = codes[:i]
                 valid = (codes1 >= 0) & (codes2 >= 0)
-                products = np.broadcast_to(weights[i] * weights[:i, None], (i, length))
+                # Python float products never warn; gap cells may be inf * 0.
+                with np.errstate(over="ignore", invalid="ignore"):
+                    products = weights[i] * weights[:i, None]
+                products = np.broadcast_to(products, (i, length))
                 np.add.at(counts, (codes1[valid], codes2[valid]), products[valid])
             m[:, :] = counts
             m += m.transpose()
@@ -1452,9 +1455,6 @@ class Alignment:
         positive and negative steps in aligned columns.
         """
         steps = np.diff(self.coordinates, 1)
-        if steps.dtype.kind == "u":
-            # np.repeat refuses unsigned repeat counts
-            steps = steps.astype(np.intp)
         aligned = np.count_nonzero(steps, axis=0) > 1
         # True for steps in which at least two sequences align, False if a gap
         aligned_steps = steps[:, aligned]
@@ -1508,7 +1508,7 @@ class Alignment:
         data = np.full((n, length), b"-", dtype="S1")
         rows = range(n)
         if (steps >= 0).all():
-            mask = np.repeat(steps > 0, gaps, axis=1)
+            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
             rows = []  # rows that need the per-block loop below
             for i in range(n):
                 start = int(coordinates[i, 0])
@@ -1716,7 +1716,7 @@ class Alignment:
         weights = _plain_weights(weights)
         if weights is not None and (steps >= 0).all() and (gaps > 0).all():
             chars = np.full((n, length), 45, dtype=np.uint8)  # 45 == ord("-")
-            mask = np.repeat(steps > 0, gaps, axis=1)
+            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
             fast_ok = True
             for i in range(n):
                 start = int(coordinates[i, 0])
@@ -3417,7 +3417,7 @@ class Alignment:
         if not ((steps == gaps) | (steps <= 0)).all():
             raise ValueError("Unequal step sizes in alignment")
         if (steps >= 0).all():
-            mask = np.repeat(steps > 0, gaps, axis=1)
+            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
             c = np.cumsum(mask, axis=1)
             starts = coordinates[:, 0:1].astype(int)
             vals = np.where(rcs[:, None], starts - c, starts + c - 1)
@@ -3519,8 +3519,14 @@ class Alignment:
         if n == 0 or steps.shape[1] == 0:
             return a
         gaps = steps.max(0)
-        if ((steps == gaps) | (steps <= 0)).all() and (steps >= 0).all():
-            mask = np.repeat(steps > 0, gaps, axis=1)
+        # Coordinates outside the sequence take the loop below, which clips
+        # them the way slicing does.
+        in_bounds = all(
+            0 <= int(row.min()) and int(row.max()) <= length
+            for row, length in zip(coordinates, lengths)
+        )
+        if in_bounds and ((steps == gaps) | (steps <= 0)).all() and (steps >= 0).all():
+            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
             for i in range(n):
                 cols = np.flatnonzero(mask[i])
                 start = int(coordinates[i, 0])
@@ -4037,7 +4043,7 @@ class Alignment:
             lut = np.full(256, -1, dtype=np.intp)
             for idx, c in enumerate(letters):
                 lut[ord(c)] = idx
-            mask = np.repeat(steps > 0, gaps, axis=1)
+            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
             codes = np.full((n, length), -1, dtype=np.intp)
             fast_ok = True
             for i in range(n):

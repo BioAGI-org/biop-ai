@@ -14,6 +14,7 @@ import subprocess
 import sys
 import sysconfig
 import unittest
+import warnings
 from io import StringIO
 
 try:
@@ -4357,6 +4358,48 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         self.assertEqual(m["A", "A"], 1.0)
         self.assertEqual(m["G", "G"], 1.0)
         self.assertEqual(m.sum(), 4.0)
+
+    def test_unsigned_coordinates_slicing(self):
+        for dtype in (np.uint32, np.uint64):
+            with self.subTest(dtype=dtype):
+                coordinates = np.array([[0, 2, 2, 4], [0, 2, 3, 5]], dtype=dtype)
+                aln = Align.Alignment([Seq("ACGT"), Seq("ACAGT")], coordinates)
+                sliced = aln[:, :]
+                self.assertEqual(sliced.coordinates.dtype, dtype)
+                self.assertEqual(
+                    sliced.coordinates.tolist(), [[0, 2, 2, 4], [0, 2, 3, 5]]
+                )
+                sliced = aln[:, 1:3]
+                self.assertEqual(sliced.coordinates.tolist(), [[1, 2, 2], [1, 2, 3]])
+                self.assertEqual(aln[1, 1:3], "CA")
+                self.assertEqual(aln[0, 1:4], "C-G")
+                # A non-ASCII str row takes the original per-block loop
+                aln = Align.Alignment(["ACGT", "ACAG\u00e9"], coordinates)
+                frequencies = aln.frequencies
+                self.assertEqual(frequencies["A"].tolist(), [2.0, 0.0, 1.0, 0.0, 0.0])
+                self.assertEqual(frequencies["-"].tolist(), [0.0, 0.0, 1.0, 0.0, 0.0])
+
+    def test_inverse_indices_out_of_bounds(self):
+        # Coordinates past the sequence end are clipped, as slicing does
+        aln = Align.Alignment(["ACGT", "ACGT"], np.array([[0, 2, 3], [2, 4, 5]]))
+        inverse_indices = aln.inverse_indices
+        self.assertEqual(inverse_indices[0].tolist(), [0, 1, 2, -1])
+        self.assertEqual(inverse_indices[1].tolist(), [-1, -1, 0, 1])
+
+    def test_msa_weighted_substitutions_extreme_weights(self):
+        # Python float products never warn, so neither should the result
+        for weight1, weight2, expected in (
+            (0.0, float("inf"), "nan"),
+            (1e300, 1e300, "inf"),
+        ):
+            r1 = SeqRecord(Seq("A-"), id="a", annotations={"weight": weight1})
+            r2 = SeqRecord(Seq("AC"), id="b", annotations={"weight": weight2})
+            msa = Align.MultipleSeqAlignment([r1, r2])
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                m = msa.substitutions
+            self.assertEqual(repr(float(m["A", "A"])), expected)
+            self.assertEqual(m["C", "C"], 0.0)
 
     def test_msa_substitutions_edge_cases(self):
         # Empty MSA
