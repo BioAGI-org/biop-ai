@@ -11,6 +11,8 @@ import copy
 import itertools
 import numbers
 
+import numpy as np
+
 from Bio.Align import Alignment
 from Bio.Align import MultipleSeqAlignment
 from Bio.Align import substitution_matrices
@@ -326,7 +328,19 @@ class DistanceMatrix(_Matrix):
     def __setitem__(self, item, value):
         """Set Matrix's items to values."""
         _Matrix.__setitem__(self, item, value)
-        self._set_zero_diagonal()
+        if isinstance(item, int):
+            self.matrix[item][item] = 0
+        elif isinstance(item, str):
+            index = self.names.index(item)
+            self.matrix[index][index] = 0
+        else:
+            row, col = item
+            if row == col:
+                index = row if isinstance(row, int) else self.names.index(row)
+                self.matrix[index][index] = 0
+            elif isinstance(row, int) and (row % len(self)) == (col % len(self)):
+                index = row % len(self)
+                self.matrix[index][index] = 0
 
     def _set_zero_diagonal(self):
         """Set all diagonal elements to zero (PRIVATE)."""
@@ -590,20 +604,178 @@ class DistanceCalculator:
         """
         if isinstance(msa, Alignment):
             names = [s.id for s in msa.sequences]
-            dm = DistanceMatrix(names)
-            n = len(names)
-            for i1 in range(n):
-                for i2 in range(i1):
-                    dm[names[i1], names[i2]] = self._pairwise(msa[i1], msa[i2])
+            is_alignment = True
         elif isinstance(msa, MultipleSeqAlignment):
             names = [s.id for s in msa]
-            dm = DistanceMatrix(names)
-            for seq1, seq2 in itertools.combinations(msa, 2):
-                dm[seq1.id, seq2.id] = self._pairwise(seq1, seq2)
+            is_alignment = False
         else:
             raise TypeError(
                 "Must provide an Alignment object or a MultipleSeqAlignment object."
             )
+
+        dm = DistanceMatrix(names)
+        n = len(names)
+        if n < 2:
+            return dm
+
+        # Vectorized path for single-byte (latin1/ASCII) sequences and alphabets
+        arr = None
+        can_vectorize = True
+        if is_alignment:
+            seq_len = msa.shape[1]
+            if seq_len == 0:
+                for i1 in range(1, n):
+                    dm.matrix[i1][:i1] = [1] * i1
+                return dm
+            try:
+                arr = np.array(msa, dtype="S1").view(np.uint8)
+                if arr.shape != (n, seq_len):
+                    arr = None
+                    can_vectorize = False
+            except (UnicodeEncodeError, ValueError, TypeError):
+                can_vectorize = False
+        else:
+            seqs = [str(s.seq) for s in msa]
+            seq_len = len(seqs[0])
+            if seq_len == 0:
+                for i1 in range(1, n):
+                    dm.matrix[i1][:i1] = [1] * i1
+                return dm
+            can_vectorize = all(len(s) == seq_len for s in seqs)
+            if can_vectorize:
+                try:
+                    encoded = [s.encode("latin1") for s in seqs]
+                    arr = np.frombuffer(b"".join(encoded), dtype=np.uint8).reshape(
+                        n, seq_len
+                    )
+                except UnicodeEncodeError:
+                    can_vectorize = False
+
+        if can_vectorize:
+            try:
+                skip_bytes = []
+                for ch in self.skip_letters:
+                    if isinstance(ch, str) and len(ch) == 1:
+                        code = ord(ch)
+                        if code >= 256:
+                            raise ValueError
+                        skip_bytes.append(code)
+                    elif isinstance(ch, (bytes, bytearray)) and len(ch) == 1:
+                        skip_bytes.append(ch[0])
+                    else:
+                        raise ValueError
+                if self.scoring_matrix is not None:
+                    alphabet = self.scoring_matrix.alphabet
+                    if isinstance(alphabet, str):
+                        alpha_bytes = alphabet.encode("latin1")
+                    elif isinstance(alphabet, (bytes, bytearray)):
+                        alpha_bytes = bytes(alphabet)
+                    else:
+                        alpha_codes = []
+                        for c in alphabet:
+                            if isinstance(c, str) and len(c) == 1 and ord(c) < 256:
+                                alpha_codes.append(ord(c))
+                            elif isinstance(c, (bytes, bytearray)) and len(c) == 1:
+                                alpha_codes.append(c[0])
+                            else:
+                                raise ValueError
+                        alpha_bytes = bytes(alpha_codes)
+            except (UnicodeEncodeError, ValueError, TypeError):
+                can_vectorize = False
+
+        if not can_vectorize:
+            if is_alignment:
+                for i1 in range(n):
+                    for i2 in range(i1):
+                        dm.matrix[i1][i2] = self._pairwise(msa[i1], msa[i2])
+            else:
+                for i1 in range(n):
+                    for i2 in range(i1 + 1, n):
+                        dm.matrix[i2][i1] = self._pairwise(msa[i1], msa[i2])
+            return dm
+
+        skip_mask = np.zeros(256, dtype=bool)
+        if skip_bytes:
+            skip_mask[skip_bytes] = True
+        block = max(1, 2_000_000 // seq_len)
+
+        if self.scoring_matrix is None:
+            if not skip_bytes:
+                for i1 in range(1, n):
+                    row1 = arr[i1]
+                    row_out = dm.matrix[i1]
+                    for start in range(0, i1, block):
+                        end = min(start + block, i1)
+                        matches = (arr[start:end] == row1).sum(axis=1)
+                        row_out[start:end] = (1.0 - matches / seq_len).tolist()
+            else:
+                not_skip = ~skip_mask[arr]
+                for i1 in range(1, n):
+                    row1 = arr[i1]
+                    ns1 = not_skip[i1]
+                    row_out = dm.matrix[i1]
+                    for start in range(0, i1, block):
+                        end = min(start + block, i1)
+                        mask = not_skip[start:end] & ns1
+                        max_scores = mask.sum(axis=1)
+                        matches = ((arr[start:end] == row1) & mask).sum(axis=1)
+                        safe_max = np.where(max_scores == 0, 1, max_scores)
+                        dists = np.where(max_scores == 0, 1.0, 1.0 - matches / safe_max)
+                        row_out[start:end] = dists.tolist()
+            return dm
+
+        alpha_idx = np.frombuffer(alpha_bytes, dtype=np.uint8)
+        valid_mask = np.zeros(256, dtype=bool)
+        valid_mask[alpha_idx] = True
+        not_skip = ~skip_mask[arr]
+        bad = (~valid_mask[arr]) & not_skip
+        if bad.any():
+            if is_alignment:
+                for i1 in range(n):
+                    for i2 in range(i1):
+                        if ((bad[i1] | bad[i2]) & not_skip[i1] & not_skip[i2]).any():
+                            self._pairwise(msa[i1], msa[i2])
+            else:
+                for i1 in range(n):
+                    for i2 in range(i1 + 1, n):
+                        if ((bad[i1] | bad[i2]) & not_skip[i1] & not_skip[i2]).any():
+                            self._pairwise(msa[i1], msa[i2])
+
+        sm_arr = np.asarray(self.scoring_matrix, dtype=np.float64)
+        lut = np.zeros((256, 256), dtype=np.float64)
+        lut[np.ix_(alpha_idx, alpha_idx)] = sm_arr
+        diag = np.zeros(256, dtype=np.float64)
+        diag[alpha_idx] = np.diag(sm_arr)
+        if skip_bytes:
+            lut[skip_bytes, :] = 0.0
+            lut[:, skip_bytes] = 0.0
+            diag[skip_bytes] = 0.0
+
+        self_scores = diag[arr]
+        has_skips = not bool(not_skip.all())
+        if not has_skips:
+            self_sums = self_scores.sum(axis=1)
+
+        for i1 in range(1, n):
+            row1 = arr[i1]
+            row_out = dm.matrix[i1]
+            for start in range(0, i1, block):
+                end = min(start + block, i1)
+                rows2 = arr[start:end]
+                if is_alignment:
+                    scores = lut[row1, rows2].sum(axis=1)
+                else:
+                    scores = lut[rows2, row1].sum(axis=1)
+                if has_skips:
+                    mask = not_skip[start:end] & not_skip[i1]
+                    max_score1 = (mask * self_scores[i1]).sum(axis=1)
+                    max_score2 = (mask * self_scores[start:end]).sum(axis=1)
+                    max_scores = np.maximum(max_score1, max_score2)
+                else:
+                    max_scores = np.maximum(self_sums[i1], self_sums[start:end])
+                safe_max = np.where(max_scores == 0, 1.0, max_scores)
+                dists = np.where(max_scores == 0, 1.0, 1.0 - scores / safe_max)
+                row_out[start:end] = dists.tolist()
 
         return dm
 
@@ -784,25 +956,26 @@ class DistanceTreeConstructor(TreeConstructor):
         if not isinstance(distance_matrix, DistanceMatrix):
             raise TypeError("Must provide a DistanceMatrix object.")
 
-        # make a copy of the distance matrix to be used
-        dm = copy.deepcopy(distance_matrix)
-        # init terminal clades
-        clades = [BaseTree.Clade(None, name) for name in dm.names]
-        # number of terminals in each cluster
-        sizes = [1] * len(dm)
-        # init minimum index
-        min_i = 0
-        min_j = 0
+        n = len(distance_matrix)
+        # Convert lower-triangular matrix to symmetric float64 array with inf diagonal
+        D = np.empty((n, n), dtype=np.float64)
+        for i, row in enumerate(distance_matrix.matrix):
+            D[i, :i] = row[:i]
+            D[:i, i] = row[:i]
+            D[i, i] = np.inf
+
+        # init terminal clades, cluster sizes, and heights
+        clades = [BaseTree.Clade(None, name) for name in distance_matrix.names]
+        sizes = [1] * n
+        heights = [0.0] * n
         inner_count = 0
-        while len(dm) > 1:
-            min_dist = dm[1, 0]
-            # find minimum index
-            for i in range(1, len(dm)):
-                for j in range(0, i):
-                    if min_dist >= dm[i, j]:
-                        min_dist = dm[i, j]
-                        min_i = i
-                        min_j = j
+        m = n
+        while m > 1:
+            # Find minimum distance; on ties, pick last (i, j) with i > j in row-major order
+            row_mins = D[:m, :m].min(axis=1)
+            min_i = m - 1 - int(np.argmin(row_mins[::-1]))
+            min_j = min_i - 1 - int(np.argmin(D[min_i, :min_i][::-1]))
+            min_dist = float(D[min_i, min_j])
 
             # create clade
             clade1 = clades[min_i]
@@ -812,32 +985,38 @@ class DistanceTreeConstructor(TreeConstructor):
             inner_clade.clades.append(clade1)
             inner_clade.clades.append(clade2)
             # assign branch length
-            clade1.branch_length = min_dist * 1.0 / 2 - self._height_of(clade1)
-            clade2.branch_length = min_dist * 1.0 / 2 - self._height_of(clade2)
+            half_dist = min_dist * 1.0 / 2
+            clade1.branch_length = half_dist - heights[min_i]
+            clade2.branch_length = half_dist - heights[min_j]
 
-            # update node list
+            # update node list and heights
             clades[min_j] = inner_clade
             del clades[min_i]
+            heights[min_j] = half_dist
+            del heights[min_i]
 
             # rebuild distance matrix,
             # set the distances of new node at the index of min_j,
             # weighting the two merged clusters by their sizes for UPGMA
             if weighted:
-                size_i = size_j = 1
+                new_row = 0.5 * (D[min_i, :m] + D[min_j, :m])
             else:
                 size_i = sizes[min_i]
                 size_j = sizes[min_j]
-            for k in range(0, len(dm)):
-                if k != min_i and k != min_j:
-                    dm[min_j, k] = (size_i * dm[min_i, k] + size_j * dm[min_j, k]) / (
-                        size_i + size_j
-                    )
+                new_row = (size_i * D[min_i, :m] + size_j * D[min_j, :m]) / (
+                    size_i + size_j
+                )
+            D[min_j, :m] = new_row
+            D[:m, min_j] = new_row
+            D[min_j, min_j] = np.inf
+
             sizes[min_j] += sizes[min_i]
             del sizes[min_i]
 
-            dm.names[min_j] = "Inner" + str(inner_count)
-
-            del dm[min_i]
+            if min_i < m - 1:
+                D[min_i : m - 1, :m] = D[min_i + 1 : m, :m]
+                D[: m - 1, min_i : m - 1] = D[: m - 1, min_i + 1 : m]
+            m -= 1
         inner_clade.branch_length = 0
         return BaseTree.Tree(inner_clade)
 
@@ -852,55 +1031,47 @@ class DistanceTreeConstructor(TreeConstructor):
         if not isinstance(distance_matrix, DistanceMatrix):
             raise TypeError("Must provide a DistanceMatrix object.")
 
-        # make a copy of the distance matrix to be used
-        dm = copy.deepcopy(distance_matrix)
+        n = len(distance_matrix)
         # init terminal clades
-        clades = [BaseTree.Clade(None, name) for name in dm.names]
-        # init node distance
-        node_dist = [0] * len(dm)
-        # init minimum index
-        min_i = 0
-        min_j = 0
-        inner_count = 0
+        clades = [BaseTree.Clade(None, name) for name in distance_matrix.names]
         # special cases for Minimum Alignment Matrices
-        if len(dm) == 1:
+        if n == 1:
             root = clades[0]
-
             return BaseTree.Tree(root, rooted=False)
-        elif len(dm) == 2:
+        elif n == 2:
             # minimum distance will always be [1,0]
-            min_i = 1
-            min_j = 0
-            clade1 = clades[min_i]
-            clade2 = clades[min_j]
-            clade1.branch_length = dm[min_i, min_j] / 2.0
-            clade2.branch_length = dm[min_i, min_j] - clade1.branch_length
+            clade1 = clades[1]
+            clade2 = clades[0]
+            d10 = distance_matrix[1, 0]
+            clade1.branch_length = d10 / 2.0
+            clade2.branch_length = d10 - clade1.branch_length
             inner_clade = BaseTree.Clade(None, "Inner")
             inner_clade.clades.append(clade1)
             inner_clade.clades.append(clade2)
-            clades[0] = inner_clade
-            root = clades[0]
+            return BaseTree.Tree(inner_clade, rooted=False)
 
-            return BaseTree.Tree(root, rooted=False)
-        while len(dm) > 2:
+        # Convert lower-triangular matrix to symmetric float64 array
+        D = np.zeros((n, n), dtype=np.float64)
+        for i, row in enumerate(distance_matrix.matrix):
+            D[i, :i] = row[:i]
+            D[:i, i] = row[:i]
+
+        triu_mask = np.triu(np.ones((n, n), dtype=bool))
+        inner_count = 0
+        m = n
+        while m > 2:
             # calculate nodeDist
-            for i in range(0, len(dm)):
-                node_dist[i] = 0
-                for j in range(0, len(dm)):
-                    node_dist[i] += dm[i, j]
-                node_dist[i] = node_dist[i] / (len(dm) - 2)
+            node_dist = D[:m, :m].sum(axis=1) / (m - 2)
 
-            # find minimum distance pair
-            min_dist = dm[1, 0] - node_dist[1] - node_dist[0]
-            min_i = 0
-            min_j = 1
-            for i in range(1, len(dm)):
-                for j in range(0, i):
-                    temp = dm[i, j] - node_dist[i] - node_dist[j]
-                    if min_dist > temp:
-                        min_dist = temp
-                        min_i = i
-                        min_j = j
+            # find minimum distance pair (first in row-major lower-triangle order)
+            q_mat = D[:m, :m] - node_dist[:, None] - node_dist[None, :]
+            q_mat[triu_mask[:m, :m]] = np.inf
+            flat_idx = int(np.argmin(q_mat))
+            min_i, min_j = divmod(flat_idx, m)
+            if min_i == 1 and min_j == 0:
+                # Preserve historical child order when (1, 0) is the minimum
+                min_i, min_j = 0, 1
+
             # create clade
             clade1 = clades[min_i]
             clade2 = clades[min_j]
@@ -909,10 +1080,11 @@ class DistanceTreeConstructor(TreeConstructor):
             inner_clade.clades.append(clade1)
             inner_clade.clades.append(clade2)
             # assign branch length
+            d_ij = float(D[min_i, min_j])
             clade1.branch_length = (
-                dm[min_i, min_j] + node_dist[min_i] - node_dist[min_j]
+                d_ij + float(node_dist[min_i]) - float(node_dist[min_j])
             ) / 2.0
-            clade2.branch_length = dm[min_i, min_j] - clade1.branch_length
+            clade2.branch_length = d_ij - clade1.branch_length
 
             # update node list
             clades[min_j] = inner_clade
@@ -920,24 +1092,25 @@ class DistanceTreeConstructor(TreeConstructor):
 
             # rebuild distance matrix,
             # set the distances of new node at the index of min_j
-            for k in range(0, len(dm)):
-                if k != min_i and k != min_j:
-                    dm[min_j, k] = (
-                        dm[min_i, k] + dm[min_j, k] - dm[min_i, min_j]
-                    ) / 2.0
+            new_row = 0.5 * (D[min_i, :m] + D[min_j, :m] - d_ij)
+            D[min_j, :m] = new_row
+            D[:m, min_j] = new_row
+            D[min_j, min_j] = 0.0
 
-            dm.names[min_j] = "Inner" + str(inner_count)
-            del dm[min_i]
+            if min_i < m - 1:
+                D[min_i : m - 1, :m] = D[min_i + 1 : m, :m]
+                D[: m - 1, min_i : m - 1] = D[: m - 1, min_i + 1 : m]
+            m -= 1
 
         # set the last clade as one of the child of the inner_clade
-        root = None
+        d10 = float(D[1, 0])
         if clades[0] == inner_clade:
             clades[0].branch_length = 0
-            clades[1].branch_length = dm[1, 0]
+            clades[1].branch_length = d10
             clades[0].clades.append(clades[1])
             root = clades[0]
         else:
-            clades[0].branch_length = dm[1, 0]
+            clades[0].branch_length = d10
             clades[1].branch_length = 0
             clades[1].clades.append(clades[0])
             root = clades[1]

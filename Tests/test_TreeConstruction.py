@@ -139,6 +139,18 @@ class DistanceMatrixTest(unittest.TestCase):
         for name, line in zip(self.names, lines[1:]):
             self.assertTrue(line.startswith(name))
 
+    def test_setitem_diagonal_zeroing(self):
+        dm = DistanceMatrix(self.names, self.matrix)
+        dm[1, 1] = 99
+        self.assertEqual(dm[1, 1], 0)
+        dm["Gamma", "Gamma"] = 42
+        self.assertEqual(dm["Gamma", "Gamma"], 0)
+        dm[2] = [7, 8, 99, 10]
+        self.assertEqual(dm[2], [7, 8, 0, 10])
+        dm[3, 1] = 15
+        self.assertEqual(dm[3, 1], 15)
+        self.assertEqual([dm[i, i] for i in range(len(dm))], [0, 0, 0, 0])
+
 
 class DistanceCalculatorTest(unittest.TestCase):
     """Test DistanceCalculator."""
@@ -271,6 +283,71 @@ class DistanceCalculatorTest(unittest.TestCase):
                     self.assertEqual(len(aln[0]), 6)
                     dm = calculator.get_distance(aln)
                     self.assertEqual(dm["Alpha", "Gamma"], distance)
+
+    def test_bad_letter_raises_value_error(self):
+        msa = AlignIO.read(StringIO(">Alpha\nACGT\n>Beta\nACZT\n"), "fasta")
+        calc = DistanceCalculator("blastn")
+        with self.assertRaisesRegex(
+            ValueError, r"Bad letter 'Z' in sequence 'Beta' at position '2'"
+        ):
+            calc.get_distance(msa)
+
+        # A bad letter paired only with skip letters is ignored
+        msa_skipped = AlignIO.read(StringIO(">Alpha\nAC-T\n>Beta\nACZT\n"), "fasta")
+        dm = calc.get_distance(msa_skipped)
+        self.assertEqual(dm["Alpha", "Beta"], 0.0)
+
+    def test_empty_sequences(self):
+        from Bio.Align import MultipleSeqAlignment
+        from Bio.Seq import Seq
+        from Bio.SeqRecord import SeqRecord
+
+        msa = MultipleSeqAlignment(
+            [SeqRecord(Seq(""), id="Alpha"), SeqRecord(Seq(""), id="Beta")]
+        )
+        for model in ("identity", "blastn"):
+            with self.subTest(model=model):
+                dm = DistanceCalculator(model).get_distance(msa)
+                self.assertEqual(dm["Alpha", "Beta"], 1)
+
+    def test_asymmetric_scoring_matrix(self):
+        import numpy as np
+
+        from Bio.Align import substitution_matrices
+
+        # Deliberately asymmetric 4x4 matrix over ACGT
+        asym = substitution_matrices.Array(
+            alphabet="ACGT",
+            data=np.array(
+                [
+                    [4.0, 1.0, -2.0, 0.0],
+                    [-1.0, 5.0, 0.0, 2.0],
+                    [0.0, -3.0, 6.0, 1.0],
+                    [2.0, 0.0, -1.0, 3.0],
+                ]
+            ),
+        )
+        calc = DistanceCalculator("identity")
+        calc.scoring_matrix = asym
+        calc.skip_letters = ("-",)
+
+        fasta = ">S1\nAC-GT\n>S2\nC-AGT\n>S3\nTGAC-\n"
+        msa = AlignIO.read(StringIO(fasta), "fasta")
+        dm_msa = calc.get_distance(msa)
+        for i in range(len(msa)):
+            for j in range(i + 1, len(msa)):
+                self.assertAlmostEqual(
+                    dm_msa[msa[i].id, msa[j].id], calc._pairwise(msa[i], msa[j])
+                )
+
+        aln = Align.read(StringIO(fasta), "fasta")
+        dm_aln = calc.get_distance(aln)
+        for i1 in range(len(aln)):
+            for i2 in range(i1):
+                self.assertAlmostEqual(
+                    dm_aln[aln.sequences[i1].id, aln.sequences[i2].id],
+                    calc._pairwise(aln[i1], aln[i2]),
+                )
 
 
 class DistanceTreeConstructorTest(unittest.TestCase):
@@ -448,6 +525,34 @@ class DistanceTreeConstructorTest(unittest.TestCase):
         ref_tree = Phylo.read(support.DATA / "TreeConstruction" / "nj.tre", "newick")
         self.assertTrue(Consensus._equal_topology(tree, ref_tree))
         # ref_tree.close()
+
+    def test_upgma_tie_breaking(self):
+        # All off-diagonal distances equal: UPGMA uses >= in row-major order,
+        # so the last pair (3, 2) = (D, C) merges first.
+        dm = DistanceMatrix(
+            ["A", "B", "C", "D"],
+            [[0], [1.0, 0], [1.0, 1.0, 0], [1.0, 1.0, 1.0, 0]],
+        )
+        tree = self.constructor.upgma(dm)
+        inner1 = tree.find_any(name="Inner1")
+        self.assertEqual([c.name for c in inner1.clades], ["D", "C"])
+
+    def test_nj_tie_breaking_and_single_taxon(self):
+        # All off-diagonal distances equal: NJ uses > in row-major order,
+        # so (1, 0) stays the minimum and keeps historical child order [A, B].
+        dm = DistanceMatrix(
+            ["A", "B", "C", "D"],
+            [[0], [1.0, 0], [1.0, 1.0, 0], [1.0, 1.0, 1.0, 0]],
+        )
+        tree = self.constructor.nj(dm)
+        inner1 = tree.find_any(name="Inner1")
+        self.assertEqual([c.name for c in inner1.clades], ["A", "B"])
+
+        # Single-taxon distance matrix
+        dm1 = DistanceMatrix(["Solo"], [[0]])
+        tree1 = self.constructor.nj(dm1)
+        self.assertFalse(tree1.rooted)
+        self.assertEqual(tree1.root.name, "Solo")
 
 
 class ParsimonyScorerTest(unittest.TestCase):

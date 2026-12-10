@@ -64,6 +64,32 @@ class BitStringTest(unittest.TestCase):
         self.assertTrue(bitstr2.iscompatible(bitstr4))
         self.assertTrue(bitstr3.iscompatible(bitstr4))
 
+    def test_bitstring_reflected_and_large(self):
+        # Reflected bitwise ops with plain str on the left
+        bs = _BitString("0101")
+        self.assertEqual("0011" & bs, _BitString("0001"))
+        self.assertEqual("0011" | bs, _BitString("0111"))
+        self.assertEqual("0011" ^ bs, _BitString("0110"))
+
+        # All-zeros edge cases
+        zeros = _BitString("0000")
+        self.assertTrue(bs.contains(zeros))
+        self.assertTrue(bs.independent(zeros))
+        self.assertTrue(bs.iscompatible(zeros))
+
+        # Bitstrings wider than 64 bits
+        a = _BitString("1" * 40 + "0" * 40)
+        b = _BitString("1" * 20 + "0" * 60)
+        c = _BitString("0" * 40 + "1" * 40)
+        self.assertTrue(a.contains(b))
+        self.assertFalse(b.contains(a))
+        self.assertTrue(a.independent(c))
+        self.assertTrue(a.iscompatible(b))
+        self.assertTrue(a.iscompatible(c))
+        self.assertEqual(a | c, _BitString("1" * 80))
+        self.assertEqual(a & b, b)
+        self.assertEqual(a ^ b, _BitString("0" * 20 + "1" * 20 + "0" * 40))
+
 
 class ConsensusTest(unittest.TestCase):
     """Test for consensus methods."""
@@ -380,6 +406,40 @@ class BootstrapTest(unittest.TestCase):
         )
         self.assertIsInstance(tree, BaseTree.Tree)
         Phylo.write(tree, os.path.join(temp_dir, "bootstrap_consensus.tre"), "newick")
+
+    def test_bootstrap_seeded_determinism(self):
+        length = len(self.msa[0])
+        state = random.getstate()
+        try:
+            random.seed(12345)
+            expected_cols = [
+                [random.randint(0, length - 1) for _ in range(length)] for _ in range(5)
+            ]
+            random.seed(12345)
+            reps = list(Consensus.bootstrap(self.msa, 5))
+        finally:
+            random.setstate(state)
+
+        self.assertEqual(len(reps), 5)
+        for rep, cols in zip(reps, expected_cols):
+            for orig_rec, rep_rec in zip(self.msa, rep):
+                self.assertEqual(rep_rec.id, orig_rec.id)
+                self.assertEqual(
+                    str(rep_rec.seq), "".join(str(orig_rec.seq)[c] for c in cols)
+                )
+
+        # Also verify fallback path when letter_annotations are present
+        msa_ann = AlignIO.read(support.DATA / "TreeConstruction" / "msa.phy", "phylip")
+        for rec in msa_ann:
+            rec.letter_annotations["phred_quality"] = list(range(length))
+        state = random.getstate()
+        try:
+            random.seed(12345)
+            reps_ann = list(Consensus.bootstrap(msa_ann, 2))
+        finally:
+            random.setstate(state)
+        for rep, rep_ann in zip(reps, reps_ann):
+            self.assertEqual([str(r.seq) for r in rep], [str(r.seq) for r in rep_ann])
 
 
 if __name__ == "__main__":

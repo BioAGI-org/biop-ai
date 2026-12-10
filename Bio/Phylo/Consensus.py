@@ -14,10 +14,11 @@ adam consensus.
 
 import itertools
 import random
-from ast import literal_eval
 
 from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo import BaseTree
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 
 class _BitString(str):
@@ -132,40 +133,40 @@ class _BitString(str):
             )
 
     def __and__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = selfint & otherint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __or__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = selfint | otherint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __xor__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = selfint ^ otherint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __rand__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = otherint & selfint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __ror__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = otherint | selfint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __rxor__(self, other):
-        selfint = literal_eval("0b" + self)
-        otherint = literal_eval("0b" + other)
+        selfint = int(self, 2)
+        otherint = int(other, 2)
         resultint = otherint ^ selfint
-        return _BitString(bin(resultint)[2:].zfill(len(self)))
+        return _BitString(f"{resultint:0{len(self)}b}")
 
     def __repr__(self):
         return "_BitString(" + str.__repr__(self) + ")"
@@ -191,8 +192,9 @@ class _BitString(str):
         objects contain all-zero _BitString of the same length.
 
         """
-        xorbit = self ^ other
-        return xorbit.count("1") == self.count("1") - other.count("1")
+        a = int(self, 2)
+        b = int(other, 2)
+        return (a & b) == b
 
     def independent(self, other):
         """Check if current bitstr1 is independent of another one bitstr2.
@@ -203,8 +205,7 @@ class _BitString(str):
         Be careful, all _BitString objects are independent of all-zero _BitString
         of the same length.
         """
-        xorbit = self ^ other
-        return xorbit.count("1") == self.count("1") + other.count("1")
+        return (int(self, 2) & int(other, 2)) == 0
 
     def iscompatible(self, other):
         """Check if current bitstr1 is compatible with another bitstr2.
@@ -214,11 +215,14 @@ class _BitString(str):
          2. bitstr1.independent(bitstr2).
 
         """
-        return self.contains(other) or other.contains(self) or self.independent(other)
+        a = int(self, 2)
+        b = int(other, 2)
+        ab = a & b
+        return ab == b or ab == a or ab == 0
 
     @classmethod
     def from_bool(cls, bools):
-        return cls("".join(map(str, map(int, bools))))
+        return cls("".join("1" if b else "0" for b in bools))
 
 
 def strict_consensus(trees):
@@ -236,40 +240,40 @@ def strict_consensus(trees):
     terms = _sorted_terminals(first_tree)
     bitstr_counts, tree_count = _count_clades(itertools.chain([first_tree], trees_iter))
 
-    # Store bitstrs for strict clades
-    strict_bitstrs = [
-        bitstr for bitstr, t in bitstr_counts.items() if t[0] == tree_count
+    # Store integer bitmasks for strict clades
+    n_terms = len(terms)
+    strict_masks = [
+        int(bitstr, 2) for bitstr, t in bitstr_counts.items() if t[0] == tree_count
     ]
-    strict_bitstrs.sort(key=lambda bitstr: bitstr.count("1"), reverse=True)
+    strict_masks.sort(key=int.bit_count, reverse=True)
     # Create root
     root = BaseTree.Clade()
-    if strict_bitstrs[0].count("1") == len(terms):
+    if strict_masks[0].bit_count() == n_terms:
         root.clades.extend(terms)
     else:
         raise ValueError("Taxons in provided trees should be consistent")
-    # make a bitstr to clades dict and store root clade
-    bitstr_clades = {strict_bitstrs[0]: root}
+    # make a bitmask to clades dict and store root clade
+    bitmask_clades = {strict_masks[0]: root}
     # create inner clades
-    for bitstr in strict_bitstrs[1:]:
-        clade_terms = [terms[i] for i in bitstr.index_one()]
+    for mask in strict_masks[1:]:
+        clade_terms = [terms[i] for i in _mask_indices(mask, n_terms)]
+        clade_terms_set = set(clade_terms)
         clade = BaseTree.Clade()
         clade.clades.extend(clade_terms)
-        for bs, c in bitstr_clades.items():
+        for bs, c in bitmask_clades.items():
             # check if it should be the parent of current clade
-            if bs.contains(bitstr):
-                # remove old bitstring
-                del bitstr_clades[bs]
+            if (bs & mask) == mask:
+                # remove old bitmask
+                del bitmask_clades[bs]
                 # update clade children
-                c.clades = [child for child in c.clades if child not in clade_terms]
+                c.clades = [child for child in c.clades if child not in clade_terms_set]
                 # set current clade as child of c
                 c.clades.append(clade)
-                # update bitstring
-                bs = bs ^ bitstr
-                # update clade
-                bitstr_clades[bs] = c
+                # update bitmask and clade
+                bitmask_clades[bs ^ mask] = c
                 break
         # put new clade
-        bitstr_clades[bitstr] = clade
+        bitmask_clades[mask] = clade
     return BaseTree.Tree(root=root)
 
 
@@ -307,82 +311,82 @@ def majority_consensus(trees, cutoff=0):
     )
     three_way_roots = root_sizes == {3}
 
-    # Sort bitstrs by descending #occurrences, then #tips, then tip names
-    bitstrs = sorted(
-        bitstr_counts.keys(),
-        key=lambda bitstr: (bitstr_counts[bitstr][0], bitstr.count("1"), str(bitstr)),
-        reverse=True,
+    # Sort bitmasks by descending #occurrences, then #tips, then tip names
+    n_terms = len(terms)
+    mask_items = [
+        (int(bitstr, 2), count, bl_sum)
+        for bitstr, (count, bl_sum) in bitstr_counts.items()
+    ]
+    mask_items.sort(
+        key=lambda item: (item[1], item[0].bit_count(), item[0]), reverse=True
     )
     root = BaseTree.Clade()
-    if bitstrs[0].count("1") == len(terms):
+    root_mask = mask_items[0][0]
+    if root_mask.bit_count() == n_terms:
         root.clades.extend(terms)
     else:
         raise ValueError("Taxons in provided trees should be consistent")
-    # Make a bitstr-to-clades dict and store root clade
-    bitstr_clades = {bitstrs[0]: root}
+    # Make a bitmask-to-clades dict and store root clade
+    bitmask_clades = {root_mask: root}
     # create inner clades
-    for bitstr in bitstrs[1:]:
+    for mask, count_in_trees, branch_length_sum in mask_items[1:]:
         # apply majority rule
-        count_in_trees, branch_length_sum = bitstr_counts[bitstr]
         confidence = 100.0 * count_in_trees / tree_count
         if confidence < cutoff * 100.0:
             break
-        clade_terms = [terms[i] for i in bitstr.index_one()]
-        clade = BaseTree.Clade()
-        clade.clades.extend(clade_terms)
-        clade.confidence = confidence
-        clade.branch_length = branch_length_sum / count_in_trees
-        bsckeys = sorted(bitstr_clades, key=lambda bs: bs.count("1"), reverse=True)
+        bsckeys = sorted(bitmask_clades, key=int.bit_count, reverse=True)
 
         # check if current clade is compatible with previous clades and
         # record its possible parent and child clades.
         compatible = True
-        parent_bitstr = None
-        child_bitstrs = []  # multiple independent children
+        parent_mask = None
+        child_masks = []  # multiple independent children
         for bs in bsckeys:
-            if not bs.iscompatible(bitstr):
+            ab = bs & mask
+            if ab != mask and ab != bs and ab != 0:
                 compatible = False
                 break
             # assign the closest ancestor as its parent
             # as bsckeys is sorted, it should be the last one
-            if bs.contains(bitstr):
-                parent_bitstr = bs
+            if ab == mask:
+                parent_mask = bs
             # assign the closest descendant as its child
             # the largest and independent clades
-            if (
-                bitstr.contains(bs)
-                and bs != bitstr
-                and all(c.independent(bs) for c in child_bitstrs)
-            ):
-                child_bitstrs.append(bs)
+            if ab == bs and bs != mask and all((c & bs) == 0 for c in child_masks):
+                child_masks.append(bs)
         if not compatible:
             continue
 
-        if parent_bitstr:
-            # insert current clade; remove old bitstring
-            parent_clade = bitstr_clades.pop(parent_bitstr)
+        clade_terms = [terms[i] for i in _mask_indices(mask, n_terms)]
+        clade_terms_set = set(clade_terms)
+        clade = BaseTree.Clade()
+        clade.clades.extend(clade_terms)
+        clade.confidence = confidence
+        clade.branch_length = branch_length_sum / count_in_trees
+
+        if parent_mask is not None:
+            # insert current clade; remove old bitmask
+            parent_clade = bitmask_clades.pop(parent_mask)
             # update parent clade children
             parent_clade.clades = [
-                c for c in parent_clade.clades if c not in clade_terms
+                c for c in parent_clade.clades if c not in clade_terms_set
             ]
             # set current clade as child of parent_clade
             parent_clade.clades.append(clade)
-            # update bitstring
-            # parent = parent ^ bitstr
             # update clade
-            bitstr_clades[parent_bitstr] = parent_clade
+            bitmask_clades[parent_mask] = parent_clade
 
-        if child_bitstrs:
-            remove_list = []
-            for c in child_bitstrs:
-                remove_list.extend(c.index_one())
-                child_clade = bitstr_clades[c]
+        if child_masks:
+            remove_terms = set()
+            for c in child_masks:
+                for idx in _mask_indices(c, n_terms):
+                    remove_terms.add(terms[idx])
+                child_clade = bitmask_clades[c]
                 parent_clade.clades.remove(child_clade)
                 clade.clades.append(child_clade)
-            remove_terms = [terms[i] for i in remove_list]
             clade.clades = [c for c in clade.clades if c not in remove_terms]
         # put new clade
-        bitstr_clades[bitstr] = clade
+        bitmask_clades[mask] = clade
         # A fully resolved tree of n tips has n - 1 clades. A tree with n - 2
         # and three clades at the root is fully resolved as an unrooted tree.
         # Stop there only if every tree was drawn with three clades at the
@@ -390,9 +394,9 @@ def majority_consensus(trees, cutoff=0):
         # split, only a root, with support counting just the trees drawn
         # with those tips as a clade. Rooted trees go on, as every tree may
         # have that clade.
-        if len(bitstr_clades) == len(terms) - 1 or (
+        if len(bitmask_clades) == n_terms - 1 or (
             three_way_roots
-            and len(bitstr_clades) == len(terms) - 2
+            and len(bitmask_clades) == n_terms - 2
             and len(root.clades) == 3
         ):
             break
@@ -510,26 +514,30 @@ def _count_clades(trees):
             An iterable that returns the trees to count
 
     """
-    bitstrs = {}
+    mask_counts = {}
     tree_count = 0
     term_names = None
+    name_to_mask = None
     for tree in trees:
         tree_count += 1
         names = [term.name for term in _sorted_terminals(tree)]
         if term_names is None:
             term_names = names
+            name_to_mask = _term_name_masks(term_names)
         elif names != term_names:
             raise ValueError("Taxons in provided trees should be consistent")
-        clade_bitstrs = _tree_to_bitstrs(tree, term_names)
-        for clade in tree.find_clades(terminal=False):
-            bitstr = clade_bitstrs[clade]
-            if bitstr in bitstrs:
-                count, sum_bl = bitstrs[bitstr]
-                count += 1
-                sum_bl += clade.branch_length or 0
-                bitstrs[bitstr] = (count, sum_bl)
+        for clade, mask in _tree_to_bitmasks(tree, name_to_mask).items():
+            if mask in mask_counts:
+                count, sum_bl = mask_counts[mask]
+                mask_counts[mask] = (count + 1, sum_bl + (clade.branch_length or 0))
             else:
-                bitstrs[bitstr] = (1, clade.branch_length or 0)
+                mask_counts[mask] = (1, clade.branch_length or 0)
+    if term_names is None:
+        return {}, tree_count
+    n_terms = len(term_names)
+    bitstrs = {
+        _BitString(f"{mask:0{n_terms}b}"): val for mask, val in mask_counts.items()
+    }
     return bitstrs, tree_count
 
 
@@ -547,7 +555,8 @@ def get_support(target_tree, trees, len_trees=None):
 
     """
     term_names = sorted(term.name for term in target_tree.find_clades(terminal=True))
-    bitstrs = {}
+    name_to_mask = _term_name_masks(term_names)
+    bitmasks = {}
 
     size = len_trees
     if size is None:
@@ -560,16 +569,15 @@ def get_support(target_tree, trees, len_trees=None):
                 "as the optional parameter len_trees."
             ) from None
 
+    target_masks = _tree_to_bitmasks(target_tree, name_to_mask)
     for clade in target_tree.find_clades(terminal=False):
-        bitstr = _clade_to_bitstr(clade, term_names)
-        bitstrs[bitstr] = (clade, 0)
+        bitmasks[target_masks[clade]] = [clade, 0]
     for tree in trees:
-        for clade in tree.find_clades(terminal=False):
-            bitstr = _clade_to_bitstr(clade, term_names)
-            if bitstr in bitstrs:
-                c, t = bitstrs[bitstr]
-                c.confidence = (t + 1) * 100.0 / size
-                bitstrs[bitstr] = (c, t + 1)
+        for mask in _tree_to_bitmasks(tree, name_to_mask).values():
+            entry = bitmasks.get(mask)
+            if entry is not None:
+                entry[1] += 1
+                entry[0].confidence = entry[1] * 100.0 / size
     return target_tree
 
 
@@ -584,17 +592,53 @@ def bootstrap(msa, times):
 
     """
     length = len(msa[0])
-    i = 0
-    while i < times:
-        i += 1
-        item = None
-        for j in range(length):
-            col = random.randint(0, length - 1)
-            if not item:
-                item = msa[:, col : col + 1]
-            else:
-                item += msa[:, col : col + 1]
-        yield item
+    if length == 0:
+        for _ in range(times):
+            yield None
+        return
+
+    has_extra = bool(msa.column_annotations) or any(
+        rec.letter_annotations or rec.features for rec in msa
+    )
+    if not has_extra:
+        seqs = [str(rec.seq) for rec in msa]
+        meta = [
+            (
+                rec.id,
+                rec.name,
+                rec.description,
+                dict(rec.annotations),
+                list(rec.dbxrefs),
+            )
+            for rec in msa
+        ]
+        aln_annotations = dict(msa.annotations)
+        for _ in range(times):
+            cols = [random.randint(0, length - 1) for _ in range(length)]
+            records = [
+                SeqRecord(
+                    Seq("".join(s[c] for c in cols)),
+                    id=rec_id,
+                    name=rec_name,
+                    description=rec_desc,
+                    dbxrefs=list(rec_dbxrefs),
+                    annotations=dict(rec_ann),
+                )
+                for s, (rec_id, rec_name, rec_desc, rec_ann, rec_dbxrefs) in zip(
+                    seqs, meta
+                )
+            ]
+            yield MultipleSeqAlignment(records, annotations=dict(aln_annotations))
+    else:
+        for _ in range(times):
+            item = None
+            for _ in range(length):
+                col = random.randint(0, length - 1)
+                if not item:
+                    item = msa[:, col : col + 1]
+                else:
+                    item += msa[:, col : col + 1]
+            yield item
 
 
 def bootstrap_trees(alignment, times, tree_constructor):
@@ -610,15 +654,7 @@ def bootstrap_trees(alignment, times, tree_constructor):
 
     """
     if isinstance(alignment, MultipleSeqAlignment):
-        length = len(alignment[0])
-        for i in range(times):
-            bootstrapped_alignment = None
-            for j in range(length):
-                col = random.randint(0, length - 1)
-                if bootstrapped_alignment is None:
-                    bootstrapped_alignment = alignment[:, col : col + 1]
-                else:
-                    bootstrapped_alignment += alignment[:, col : col + 1]
+        for bootstrapped_alignment in bootstrap(alignment, times):
             tree = tree_constructor.build_tree(bootstrapped_alignment)
             yield tree
     else:
@@ -655,10 +691,63 @@ def _sorted_terminals(tree):
     An unnamed terminal (None) sorts first, so it never ties with a tip named
     "None" and the order does not depend on how the tree lists its tips.
     """
-    return sorted(
-        tree.find_clades(terminal=True),
-        key=lambda term: (term.name is not None, str(term.name)),
-    )
+    terms = []
+    stack = [tree.root]
+    while stack:
+        clade = stack.pop()
+        if clade.clades:
+            stack.extend(reversed(clade.clades))
+        else:
+            terms.append(clade)
+    terms.sort(key=lambda term: (term.name is not None, str(term.name)))
+    return terms
+
+
+def _term_name_masks(term_names):
+    """Map each terminal name to its integer bitmask (PRIVATE)."""
+    n = len(term_names)
+    name_to_mask = {}
+    for i, name in enumerate(term_names):
+        bit = 1 << (n - 1 - i)
+        if name in name_to_mask:
+            name_to_mask[name] |= bit
+        else:
+            name_to_mask[name] = bit
+    return name_to_mask
+
+
+def _mask_indices(mask, n_terms):
+    """Return sorted 0-based positions of set bits in ``mask`` (PRIVATE)."""
+    indices = []
+    m = mask
+    while m:
+        lsb = m & -m
+        indices.append(n_terms - lsb.bit_length())
+        m ^= lsb
+    indices.reverse()
+    return indices
+
+
+def _tree_to_bitmasks(tree, name_to_mask):
+    """Map each non-terminal clade to its integer bitmask in one postorder pass (PRIVATE)."""
+    clade_masks = {}
+    nonterminal_masks = {}
+    stack = [(tree.root, False)]
+    while stack:
+        clade, visited = stack.pop()
+        if visited:
+            mask = 0
+            for child in clade.clades:
+                mask |= clade_masks[child]
+            clade_masks[clade] = mask
+            nonterminal_masks[clade] = mask
+        elif clade.clades:
+            stack.append((clade, True))
+            for child in reversed(clade.clades):
+                stack.append((child, False))
+        else:
+            clade_masks[clade] = name_to_mask.get(clade.name, 0)
+    return nonterminal_masks
 
 
 def _clade_to_bitstr(clade, tree_term_names):
@@ -675,11 +764,12 @@ def _tree_to_bitstrs(tree, term_names):
     its own terminals, or one clade gets different BitStrings in different
     trees and different clades get the same one.
     """
-    clades_bitstrs = {}
-    for clade in tree.find_clades(terminal=False):
-        bitstr = _clade_to_bitstr(clade, term_names)
-        clades_bitstrs[clade] = bitstr
-    return clades_bitstrs
+    n_terms = len(term_names)
+    name_to_mask = _term_name_masks(term_names)
+    return {
+        clade: _BitString(f"{mask:0{n_terms}b}")
+        for clade, mask in _tree_to_bitmasks(tree, name_to_mask).items()
+    }
 
 
 def _bitstring_topology(tree, term_names):
