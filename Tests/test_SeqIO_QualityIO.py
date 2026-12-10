@@ -1548,6 +1548,21 @@ class TestQualPhredWriter(unittest.TestCase):
                 SeqIO.write([record], buf, "qual")
                 self.assertEqual(buf.getvalue(), ">np\n20 30 100\n")
 
+    def test_unroundable_qualities_raise(self):
+        # Scores that round() rejects must raise, as before, not be written
+        for qualities in (np.array([True, False]), np.array([20 + 0j, 30 + 0j])):
+            with self.subTest(dtype=qualities.dtype):
+                record = SeqRecord(
+                    Seq("AC"),
+                    id="bad",
+                    description="",
+                    letter_annotations={"phred_quality": qualities},
+                )
+                with self.assertRaises(TypeError):
+                    record.format("qual")
+                with self.assertRaises(TypeError):
+                    SeqIO.write([record], StringIO(), "qual")
+
 
 class TestFastqQualityEncoding(unittest.TestCase):
     """Tests for FASTQ quality string encoding fast paths and edge cases."""
@@ -1780,6 +1795,55 @@ class TestFastqQualityEncoding(unittest.TestCase):
                             [str(w.message) for w in caught],
                             [msg] if warns else [],
                         )
+
+    def test_primary_and_fallback_warn_separately(self):
+        # Under the default filter (once per message and source line), an
+        # over-limit record from each annotation must still both warn
+        for fmt in ("fastq", "fastq-illumina", "fastq-solexa"):
+            with self.subTest(fmt=fmt):
+                records = [
+                    SeqRecord(Seq("A"), id="r", letter_annotations={key: [100]})
+                    for key in ("phred_quality", "solexa_quality")
+                ]
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("default")
+                    SeqIO.write(records, StringIO(), fmt)
+                self.assertEqual(len(caught), 2)
+
+    def test_fast_path_only_for_exact_types(self):
+        # A list holding a numpy array is not a list of ints
+        record = SeqRecord(
+            Seq("A"), id="r", letter_annotations={"phred_quality": [np.array(20)]}
+        )
+        with self.assertRaisesRegex(TypeError, "unhashable"):
+            record.format("fastq")
+
+        # An array subclass is encoded from what it iterates over
+        class Scores(array.array):
+            def __iter__(self):
+                return iter([40] * len(self))
+
+        record = SeqRecord(
+            Seq("AC"),
+            id="r",
+            letter_annotations={"phred_quality": Scores("B", [20, 30])},
+        )
+        self.assertEqual(record.format("fastq").splitlines()[3], "II")
+
+    def test_unsigned_byte_array(self):
+        record = SeqRecord(
+            Seq("AC"),
+            id="r",
+            letter_annotations={"phred_quality": array.array("B", [20, 251])},
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = record.format("fastq").splitlines()[3]
+        self.assertEqual(out, "5~")
+        self.assertEqual(
+            [str(w.message) for w in caught],
+            ["Data loss - max PHRED quality 93 in Sanger FASTQ"],
+        )
 
 
 if __name__ == "__main__":

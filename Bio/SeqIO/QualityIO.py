@@ -574,122 +574,92 @@ def _make_quality_encode_table(
     return bytes(table)
 
 
+class _QualitySource:
+    """A letter annotation a FASTQ writer can encode, with its lookups (PRIVATE).
+
+    ``convert`` turns the annotation's scores into the output's score type,
+    and is None when they are already the same type.
+    """
+
+    def __init__(
+        self,
+        key: str,
+        mapping: dict[int, str],
+        convert: Callable[[float], float] | None = None,
+    ) -> None:
+        self.key = key
+        self.mapping = mapping
+        self.convert = convert
+        self.unsigned_table = _make_quality_encode_table(mapping)
+        self.signed_table = _make_quality_encode_table(mapping, signed=True)
+
+
 @dataclass(frozen=True)
 class _FastqQualityVariant:
-    """Precomputed lookup tables and parameters for a FASTQ quality encoding (PRIVATE)."""
+    """Quality sources and limits for one FASTQ variant (PRIVATE).
 
-    primary_key: str
-    fallback_key: str
+    The primary source takes priority if a record has both annotations.
+    """
+
+    primary: _QualitySource
+    fallback: _QualitySource
     offset: int
     max_score: int
     warning_msg: str
-    primary_map: dict[int, str]
-    primary_unsigned_table: bytes
-    primary_signed_table: bytes
-    fallback_map: dict[int, str]
-    fallback_unsigned_table: bytes
-    fallback_signed_table: bytes
-    fallback_convert: Callable[[float], float]
-
-    @classmethod
-    def from_maps(
-        cls,
-        primary_key: str,
-        fallback_key: str,
-        offset: int,
-        max_score: int,
-        warning_msg: str,
-        primary_map: dict[int, str],
-        fallback_map: dict[int, str],
-        fallback_convert: Callable[[float], float],
-    ) -> "_FastqQualityVariant":
-        """Construct a variant with precomputed unsigned and signed translation tables."""
-        return cls(
-            primary_key=primary_key,
-            fallback_key=fallback_key,
-            offset=offset,
-            max_score=max_score,
-            warning_msg=warning_msg,
-            primary_map=primary_map,
-            primary_unsigned_table=_make_quality_encode_table(primary_map),
-            primary_signed_table=_make_quality_encode_table(primary_map, signed=True),
-            fallback_map=fallback_map,
-            fallback_unsigned_table=_make_quality_encode_table(fallback_map),
-            fallback_signed_table=_make_quality_encode_table(fallback_map, signed=True),
-            fallback_convert=fallback_convert,
-        )
 
 
 def _encode_quality_str(
-    qualities: Sequence[Any],
-    unsigned_table: bytes,
-    signed_table: bytes,
-    mapping: dict[int, str],
-    offset: int,
-    max_score: int,
-    warning_msg: str,
-    convert: Callable[[float], float] | None = None,
+    qualities: Sequence[Any], source: _QualitySource, variant: _FastqQualityVariant
 ) -> str:
     """Encode a sequence of quality scores into a FASTQ ASCII string (PRIVATE)."""
-    if type(qualities) is list or type(qualities) is tuple:
+    # Fast path for exact byte arrays and plain lists or tuples of ints only;
+    # anything else (subclasses, numpy, floats) takes the original route below.
+    table = None
+    if type(qualities) is array.array:
+        if qualities.typecode == "b":
+            table = source.signed_table
+        elif qualities.typecode == "B":
+            table = source.unsigned_table
+    elif type(qualities) is list or type(qualities) is tuple:
+        if set(map(type, qualities)) <= {int}:
+            table = source.unsigned_table
+    if table is not None:
         try:
-            encoded = bytes(qualities).translate(unsigned_table)
-        except (TypeError, ValueError):
-            pass
+            encoded = bytes(qualities).translate(table)
+        except ValueError:
+            pass  # An int outside 0-255
         else:
             if b"\x00" not in encoded:
                 return encoded.decode("ascii")
-    elif isinstance(qualities, array.array):
-        if qualities.typecode == "b":
-            encoded = bytes(qualities).translate(signed_table)
-            if b"\x00" not in encoded:
-                return encoded.decode("ascii")
-        elif qualities.typecode == "B":
-            encoded = bytes(qualities).translate(unsigned_table)
-            if b"\x00" not in encoded:
-                return encoded.decode("ascii")
 
-    # Fallback 1: precomputed dict lookup (handles negative Solexa ints in
-    # lists, integer-valued floats, and other sequence types).
+    # Try and use the precomputed mapping:
     try:
-        return "".join(mapping[q] for q in qualities)
+        return "".join(source.mapping[q] for q in qualities)
     except KeyError:
+        # Could be a float, or a None in the list, or a high value.
         pass
-
-    # Fallback 2: slow path for floats, None, out-of-range values, etc.
     if None in qualities:
         raise TypeError("A quality value of None was found")
-    if max(qualities) >= max_score + 0.5:
-        warnings.warn(warning_msg, BiopythonWarning)
-    if convert is None:
-        return "".join(chr(min(126, int(round(q)) + offset)) for q in qualities)
-    return "".join(chr(min(126, int(round(convert(q))) + offset)) for q in qualities)
+    # This will apply the truncation at the maximum score, giving max ASCII 126.
+    # The primary and fallback sources warn from separate lines, so the default
+    # warning filter (once per message and line) reports each.
+    if source.convert is None:
+        if max(qualities) >= variant.max_score + 0.5:
+            warnings.warn(variant.warning_msg, BiopythonWarning)
+        return "".join(chr(min(126, int(round(q)) + variant.offset)) for q in qualities)
+    if max(qualities) >= variant.max_score + 0.5:
+        warnings.warn(variant.warning_msg, BiopythonWarning)
+    return "".join(
+        chr(min(126, int(round(source.convert(q))) + variant.offset)) for q in qualities
+    )
 
 
 def _get_fastq_quality_str(record: SeqRecord, variant: _FastqQualityVariant) -> str:
     """Return a FASTQ encoded quality string for the given variant (PRIVATE)."""
     annotations = record.letter_annotations
-    if variant.primary_key in annotations:
-        return _encode_quality_str(
-            annotations[variant.primary_key],
-            variant.primary_unsigned_table,
-            variant.primary_signed_table,
-            variant.primary_map,
-            variant.offset,
-            variant.max_score,
-            variant.warning_msg,
-        )
-    if variant.fallback_key in annotations:
-        return _encode_quality_str(
-            annotations[variant.fallback_key],
-            variant.fallback_unsigned_table,
-            variant.fallback_signed_table,
-            variant.fallback_map,
-            variant.offset,
-            variant.max_score,
-            variant.warning_msg,
-            variant.fallback_convert,
-        )
+    for source in (variant.primary, variant.fallback):
+        if source.key in annotations:
+            return _encode_quality_str(annotations[source.key], source, variant)
     raise ValueError(
         "No suitable quality scores found in "
         "letter_annotations of SeqRecord (id=%s)." % record.id
@@ -705,15 +675,14 @@ _solexa_to_sanger_quality_str = {
     qs: chr(min(126, int(round(phred_quality_from_solexa(qs)) + SANGER_SCORE_OFFSET)))
     for qs in range(-5, 93 + 1)
 }
-_SANGER_QUALITY_VARIANT = _FastqQualityVariant.from_maps(
-    primary_key="phred_quality",
-    fallback_key="solexa_quality",
+_SANGER_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("phred_quality", _phred_to_sanger_quality_str),
+    fallback=_QualitySource(
+        "solexa_quality", _solexa_to_sanger_quality_str, phred_quality_from_solexa
+    ),
     offset=SANGER_SCORE_OFFSET,
     max_score=93,
     warning_msg="Data loss - max PHRED quality 93 in Sanger FASTQ",
-    primary_map=_phred_to_sanger_quality_str,
-    fallback_map=_solexa_to_sanger_quality_str,
-    fallback_convert=phred_quality_from_solexa,
 )
 
 
@@ -788,15 +757,14 @@ _solexa_to_illumina_quality_str = {
     qs: chr(int(round(phred_quality_from_solexa(qs))) + SOLEXA_SCORE_OFFSET)
     for qs in range(-5, 62 + 1)
 }
-_ILLUMINA_QUALITY_VARIANT = _FastqQualityVariant.from_maps(
-    primary_key="phred_quality",
-    fallback_key="solexa_quality",
+_ILLUMINA_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("phred_quality", _phred_to_illumina_quality_str),
+    fallback=_QualitySource(
+        "solexa_quality", _solexa_to_illumina_quality_str, phred_quality_from_solexa
+    ),
     offset=SOLEXA_SCORE_OFFSET,
     max_score=62,
     warning_msg="Data loss - max PHRED quality 62 in Illumina FASTQ",
-    primary_map=_phred_to_illumina_quality_str,
-    fallback_map=_solexa_to_illumina_quality_str,
-    fallback_convert=phred_quality_from_solexa,
 )
 
 
@@ -820,15 +788,14 @@ _phred_to_solexa_quality_str = {
     qp: chr(min(126, int(round(solexa_quality_from_phred(qp))) + SOLEXA_SCORE_OFFSET))
     for qp in range(62 + 1)
 }
-_SOLEXA_QUALITY_VARIANT = _FastqQualityVariant.from_maps(
-    primary_key="solexa_quality",
-    fallback_key="phred_quality",
+_SOLEXA_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("solexa_quality", _solexa_to_solexa_quality_str),
+    fallback=_QualitySource(
+        "phred_quality", _phred_to_solexa_quality_str, solexa_quality_from_phred
+    ),
     offset=SOLEXA_SCORE_OFFSET,
     max_score=62,
     warning_msg="Data loss - max Solexa quality 62 in Solexa FASTQ",
-    primary_map=_solexa_to_solexa_quality_str,
-    fallback_map=_phred_to_solexa_quality_str,
-    fallback_convert=solexa_quality_from_phred,
 )
 
 
@@ -1738,15 +1705,8 @@ class FastqPhredWriter(SequenceWriter):
         self.handle.write(self.to_string(record))
 
 
-_QUAL_INT_TO_STR: dict[int, str] = {i: str(i) for i in range(100)}
-
-
 def _phred_qualities_to_strs(qualities: Sequence[Any]) -> list[str]:
     """Convert numeric PHRED quality scores to integer strings (PRIVATE)."""
-    try:
-        return list(map(_QUAL_INT_TO_STR.__getitem__, qualities))
-    except (KeyError, TypeError):
-        pass
     try:
         # This rounds to the nearest integer.
         # TODO - can we record a float in a qual file?
