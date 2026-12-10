@@ -141,6 +141,10 @@ _NONPAL_COMPSITE_RE = re.compile(
     r"^\(\?=\(\?P<([^>]+)>([^)]+)\)\)\|\(\?=\(\?P<[^>]+>([^)]+)\)\)$"
 )
 _ACGT_SET = frozenset("ACGT")
+# Sites of fixed-width tokens only (a base, ``.`` or a class like ``[AG]``),
+# as in every stock compsite. Anything else, such as ``A*`` or ``N?``, could
+# match the empty string or vary in width, so it goes to the original code.
+_FIXED_WIDTH_SITE_RE = re.compile(r"(?:[ACGT.]|\[[ACGT]+\])+")
 _MIN_CIRCULAR_WRAP = 15
 _DEFAULT_RE_FLAGS = re.compile("").flags
 
@@ -159,6 +163,8 @@ def _build_site_matcher(pattern, palindromic, name):
         if m is None:
             return None
         fwd = m.group(1)
+        if not _FIXED_WIDTH_SITE_RE.fullmatch(fwd):
+            return None
         if frozenset(fwd) <= _ACGT_SET:
             return (_PAL_LITERAL, fwd, None)
         return (_PAL_REGEX, re.compile(fwd), None)
@@ -168,7 +174,19 @@ def _build_site_matcher(pattern, palindromic, name):
     if m is None or m.group(1) != name:
         return None
     fwd, rev = m.group(2), m.group(3)
-    if fwd != rev and frozenset(fwd) <= _ACGT_SET and frozenset(rev) <= _ACGT_SET:
+    if not (
+        _FIXED_WIDTH_SITE_RE.fullmatch(fwd) and _FIXED_WIDTH_SITE_RE.fullmatch(rev)
+    ):
+        return None
+    # Literal strands of equal length never match at the same start. Unequal
+    # ones can, and then only the forward match counts, which the regex path
+    # handles.
+    if (
+        fwd != rev
+        and len(fwd) == len(rev)
+        and frozenset(fwd) <= _ACGT_SET
+        and frozenset(rev) <= _ACGT_SET
+    ):
         return (_NONPAL_LITERAL, fwd, rev)
     return (_NONPAL_REGEX, re.compile(fwd), re.compile(rev))
 
@@ -178,15 +196,22 @@ def _func(method):
     return getattr(method, "__func__", method)
 
 
-def _site_matcher(cls):
+def _site_matcher(cls, fseq):
     """Return ``(matcher, ncuts)`` for the fast search path, or None (PRIVATE).
 
-    None means ``cls`` must be searched with its own ``search`` method: its
-    compsite has an unfamiliar shape, or it overrides one of the methods
-    whose work the fast path does itself. The compsite is read on every
-    call, so reassigning it takes effect as it did before.
+    None means ``cls`` must be searched on ``fseq`` with its own ``search``
+    method: its compsite or size has an unfamiliar shape, or it or ``fseq``
+    overrides one of the methods whose work the fast path does itself. The
+    compsite is read on every call, so reassigning it takes effect as it did
+    before.
     """
+    if type(fseq).finditer is not FormattedSeq.finditer:
+        return None
     if _func(cls.search) is not _func(AbstractCut.search):
+        return None
+    # A negative size wraps a circular sequence differently (data[1:size]).
+    size = cls.size
+    if not isinstance(size, int) or size < 0:
         return None
     search = _func(cls._search)
     if search is _func(Palindromic._search):
@@ -382,6 +407,9 @@ class FormattedSeq:
         """
         if self.is_linear():
             data = self.data
+        elif not isinstance(size, int) or size < 0:
+            # _search_data does not reproduce this slice for these sizes.
+            data = self.data + self.data[1:size]
         else:
             data, endpos = self._search_data(size)
             if isinstance(pattern, re.Pattern):
@@ -1141,7 +1169,7 @@ class Palindromic(AbstractCut):
 
         Implement the search method for palindromic enzymes.
         """
-        fast = _site_matcher(cls)
+        fast = _site_matcher(cls, cls.dna)
         if fast is None:
             siteloc = cls.dna.finditer(cls.compsite, cls.size)
             cls.results = [r for s, g in siteloc for r in cls._modify(s)]
@@ -1198,7 +1226,7 @@ class NonPalindromic(AbstractCut):
 
         Implement the search method for non palindromic enzymes.
         """
-        fast = _site_matcher(cls)
+        fast = _site_matcher(cls, cls.dna)
         if fast is None:
             iterator = cls.dna.finditer(cls.compsite, cls.size)
             cls.results = []
@@ -2454,7 +2482,7 @@ class RestrictionBatch(set):
         mapping = {}
         site_cache = {}
         for enzyme in self:
-            fast = _site_matcher(enzyme)
+            fast = _site_matcher(enzyme, fseq)
             if fast is None:
                 mapping[enzyme] = enzyme.search(fseq)
                 continue

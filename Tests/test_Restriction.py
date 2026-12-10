@@ -736,7 +736,7 @@ class TestSearchFallback(unittest.TestCase):
             EarI,
             compsite="(?=(?P<BarI>GAATTC))|(?=(?P<BarI_as>GGATCC))|(?=(?P<BarI_x>CCCGGG))",
         )
-        self.assertIsNone(Restriction._site_matcher(enzyme))
+        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
         seq = Seq("AAGAATTCAAGGATCCAACCCGGGAA")
         self.assertEqual(enzyme.search(seq), [7, 10, 15])
         self.assertEqual(RestrictionBatch([enzyme]).search(seq)[enzyme], [7, 10, 15])
@@ -748,7 +748,7 @@ class TestSearchFallback(unittest.TestCase):
         enzyme = _custom_enzyme(
             "FooI", EcoRI, compsite="(?=(?P<FooI>.GAATTC.))", size=8, fst5=2
         )
-        self.assertIsNotNone(Restriction._site_matcher(enzyme))
+        self.assertIsNotNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
         self.assertEqual(enzyme.search(Seq("GAATTCAAAA")), [2])
         self.assertEqual(enzyme.search(Seq("GAATTCAAAAA"), linear=False), [2, 2])
         self.assertEqual(
@@ -790,6 +790,54 @@ class TestSearchFallback(unittest.TestCase):
         moved = _custom_enzyme("MyBam", BamHI, _modify=classmethod(far_modify))
         self.assertEqual(moved.search(seq), [])
         self.assertEqual(RestrictionBatch([moved]).search(seq), {moved: []})
+
+    def test_site_matching_empty_string(self):
+        """Test a site that can match the empty string ends, as before."""
+        for site in ("(?=(?P<ZyI>N?))", "(?=(?P<ZyI>A*))"):
+            enzyme = _custom_enzyme("ZyI", EcoRI, compsite=site)
+            self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(Seq("A"))))
+            self.assertEqual(enzyme.search(Seq("AC")), [])
+            self.assertEqual(enzyme.search(Seq("AC"), linear=False), [1, 2, 1, 2, 3, 4])
+            self.assertEqual(RestrictionBatch([enzyme]).search(Seq("AC")), {enzyme: []})
+
+    def test_formattedseq_subclass_overriding_finditer(self):
+        """Test a FormattedSeq subclass with its own finditer is still used."""
+
+        class ShiftedFormattedSeq(FormattedSeq):
+            def finditer(self, pattern, size):
+                return [(s + 1, g) for s, g in super().finditer(pattern, size)]
+
+        seq = Seq("GAATTCCTCTTCAAAAAA")
+        self.assertEqual(EcoRI.search(ShiftedFormattedSeq(seq)), [3])
+        self.assertEqual(EarI.search(ShiftedFormattedSeq(seq)), [15])
+        self.assertEqual(
+            RestrictionBatch([EcoRI, EarI]).search(ShiftedFormattedSeq(seq)),
+            {EcoRI: [3], EarI: [15]},
+        )
+
+    def test_literal_strands_of_unequal_length(self):
+        """Test only the forward strand counts where both match at one start."""
+        enzyme = _custom_enzyme(
+            "ZaI", EarI, compsite="(?=(?P<ZaI>GA))|(?=(?P<ZaI_as>GAT))", size=2
+        )
+        self.assertEqual(enzyme.search(Seq("AAGATAA")), [])
+        self.assertEqual(enzyme.on_minus, [])
+        self.assertEqual(enzyme.search(Seq("AAGATAAGATAA"), linear=False), [10, 3])
+        self.assertEqual(enzyme.on_minus, [])
+        self.assertEqual(
+            RestrictionBatch([enzyme]).search(Seq("AAGATAAGATAA"), linear=False),
+            {enzyme: [10, 3]},
+        )
+
+    def test_negative_size_circular(self):
+        """Test a negative size wraps a circular sequence as before."""
+        enzyme = _custom_enzyme("ZbI", EcoRI, size=-3)
+        seq = Seq("TTCAAAAAAGAA")
+        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(seq)))
+        self.assertEqual(enzyme.search(seq, linear=False), [11])
+        self.assertEqual(
+            RestrictionBatch([enzyme]).search(seq, linear=False), {enzyme: [11]}
+        )
 
 
 class TestFormattedSeqCircularCache(unittest.TestCase):
