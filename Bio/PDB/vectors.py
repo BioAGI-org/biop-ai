@@ -292,7 +292,7 @@ class Vector:
         """Return Vector.Vector (dot product)."""
         a, b, c = self._ar.tolist()
         d, e, f = other._ar.tolist()
-        return a * d + b * e + c * f
+        return np.float64(a * d + b * e + c * f)
 
     def __truediv__(self, x):
         """Return Vector(coords/a)."""
@@ -324,12 +324,12 @@ class Vector:
     def norm(self):
         """Return vector norm."""
         x, y, z = self._ar.tolist()
-        return math.sqrt(x * x + y * y + z * z)
+        return np.float64(math.sqrt(x * x + y * y + z * z))
 
     def normsq(self):
         """Return square of vector norm."""
         x, y, z = self._ar.tolist()
-        return abs(x * x + y * y + z * z)
+        return np.float64(abs(x * x + y * y + z * z))
 
     def normalize(self):
         """Normalize the Vector object.
@@ -366,7 +366,7 @@ class Vector:
             c = 1.0
         elif c < -1.0:
             c = -1.0
-        return math.acos(c)
+        return np.float64(math.acos(c))
 
     def get_array(self):
         """Return (a copy of) the array of coordinates."""

@@ -215,19 +215,26 @@ class ShrakeRupley:
 
         # Calculate ASAs
         # A sphere point (coords[i] + r_i * u) is occluded by neighbor j iff
-        # ||r_i * u - (coords[j] - coords[i])||^2 <= r_j^2, which simplifies
-        # for unit u to: u . rel_nbr >= (r_i^2 + ||rel_nbr||^2 - r_j^2) / (2 * r_i).
+        # ||r_i * u - rel||^2 <= r_j^2, with rel = coords[j] - coords[i].
+        # Expanding the square gives
+        #     2 r_i (u . rel) - r_i^2 ||u||^2 >= ||rel||^2 - r_j^2.
+        # The sphere points are float32, so ||u||^2 is only approximately 1.
+        # Keeping that term makes points that lie exactly on a neighbour's
+        # surface (e.g. coincident atoms) come out as with the distance test.
         n_points = self.n_points
         sphere = self._sphere.astype(np.float64)
+        u_sq = (sphere * sphere).sum(axis=1)[:, np.newaxis]
         radii_sq = radii * radii
         asa_array = np.full(n_atoms, n_points, dtype=np.int64)
         for i, nbrs in enumerate(neighbors):
             if not nbrs:
                 continue
+            r_i = radii_list[i]
             rel_nbr = coords[nbrs] - coords[i]
             d_sq = (rel_nbr * rel_nbr).sum(axis=1)
-            thresh = (radii_sq[i] + d_sq - radii_sq[nbrs]) / (2.0 * radii_list[i])
-            asa_array[i] = n_points - (sphere @ rel_nbr.T >= thresh).any(axis=1).sum()
+            lhs = (2.0 * r_i) * (sphere @ rel_nbr.T) - (r_i * r_i) * u_sq
+            occluded = (lhs >= d_sq - radii_sq[nbrs]).any(axis=1)
+            asa_array[i] = n_points - occluded.sum()
 
         # Convert accessible point count to surface area in A**2
         f = radii * radii * (4 * np.pi / n_points)

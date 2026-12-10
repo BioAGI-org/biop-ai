@@ -479,6 +479,25 @@ class VectorTests(unittest.TestCase):
         zero.normalize()
         np.testing.assert_array_equal(zero.get_array(), [0.0, 0.0, 0.0])
 
+    def test_scalar_results_are_numpy_float64(self):
+        """Scalar results keep the np.float64 type of earlier releases."""
+        u = Vector(3.0, 4.0, 0.1)
+        v = Vector(-1.0, 2.0, 5.0)
+        w = Vector(0.5, 0.5, -2.0)
+        x = Vector(2.0, -1.0, 1.0)
+        for value in (
+            u * v,
+            u.norm(),
+            u.normsq(),
+            u.angle(v),
+            calc_angle(u, v, w),
+            calc_dihedral(u, v, w, x),
+        ):
+            self.assertIs(type(value), np.float64)
+        self.assertEqual(u.norm().round(2), 5.0)
+        with np.errstate(divide="ignore"):
+            self.assertEqual(1.0 / Vector(0, 0, 0).norm(), np.inf)
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
