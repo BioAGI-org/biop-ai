@@ -4261,6 +4261,168 @@ assert (counts.identities, counts.mismatches) == (9, 1), counts
         self.assertEqual([sys.getrefcount(obj) for obj in objects], expected)
 
 
+class TestAlignmentVectorizedPaths(unittest.TestCase):
+    """Tests for vectorized Alignment and MultipleSeqAlignment methods and fallbacks."""
+
+    def test_msa_weighted_substitutions(self):
+        r1 = SeqRecord(Seq("GTATC"), id="s1", annotations={"weight": 0.5})
+        r2 = SeqRecord(Seq("AT--C"), id="s2", annotations={"weight": 0.8})
+        r3 = SeqRecord(Seq("CTGTC"), id="s3", annotations={"weight": 1.0})
+        msa = Align.MultipleSeqAlignment([r1, r2, r3])
+        m = msa.substitutions
+        self.assertEqual(m.alphabet, "ACGT")
+        # Column 0: G(0.5), A(0.8), C(1.0); Column 2: A(0.5), -, G(1.0)
+        self.assertAlmostEqual(m["A", "G"], (0.5 * 0.8 + 0.5 * 1.0) / 2.0)
+        self.assertAlmostEqual(m["G", "A"], (0.5 * 0.8 + 0.5 * 1.0) / 2.0)
+        self.assertAlmostEqual(m["C", "G"], 0.5 * 1.0 / 2.0)
+        self.assertAlmostEqual(m["A", "C"], 0.8 * 1.0 / 2.0)
+        # Column 1 (T,T,T) + Column 3 (T,-,T): 0.5*0.8 + 0.5*1.0 + 0.8*1.0 + 0.5*1.0
+        self.assertAlmostEqual(m["T", "T"], 0.4 + 0.5 + 0.8 + 0.5)
+        # Column 4 (C,C,C): 0.5*0.8 + 0.5*1.0 + 0.8*1.0
+        self.assertAlmostEqual(m["C", "C"], 0.4 + 0.5 + 0.8)
+        # Symmetry
+        self.assertTrue(np.allclose(np.asarray(m), np.asarray(m).T))
+
+    def test_msa_substitutions_edge_cases(self):
+        # Empty MSA
+        empty = Align.MultipleSeqAlignment([])
+        self.assertEqual(empty.substitutions.shape, (0, 0))
+        # Single sequence MSA
+        single = Align.MultipleSeqAlignment([SeqRecord(Seq("AC-GT"), id="s1")])
+        m = single.substitutions
+        self.assertEqual(m.alphabet, "ACGT")
+        self.assertTrue(np.array_equal(np.asarray(m), np.zeros((4, 4))))
+        # Non-ASCII Unicode fallback on Alignment.substitutions
+        uni_aln = Align.Alignment(["αβγ", "αγβ"], np.array([[0, 3], [0, 3]]))
+        mu = uni_aln.substitutions
+        self.assertEqual(mu.alphabet, "αβγ")
+        self.assertEqual(mu["α", "α"], 1.0)
+        self.assertEqual(mu["β", "γ"], 1.0)
+        self.assertEqual(mu["γ", "β"], 1.0)
+
+    def test_alignment_asymmetric_substitutions(self):
+        # 3-row gapped alignment where row ordering (i1 < i2) matters
+        lines = [b"AA-C", b"AC-G", b"TG-C"]
+        seqs, coords = Align.Alignment.parse_printed_alignment(lines)
+        aln = Align.Alignment([Seq(s) for s in seqs], coords)
+        m = aln.substitutions
+        self.assertEqual(m.alphabet, "ACGT")
+        # Col 0: A(0), A(1), T(2) -> (A,A)=1, (A,T)=2, (T,A)=0
+        # Col 1: A(0), C(1), G(2) -> (A,C)=1, (A,G)=1, (C,G)=1
+        # Col 2: -,-,- (none)
+        # Col 3: C(0), G(1), C(2) -> (C,G)=1, (C,C)=1, (G,C)=1
+        self.assertEqual(m["A", "A"], 1.0)
+        self.assertEqual(m["A", "T"], 2.0)
+        self.assertEqual(m["T", "A"], 0.0)
+        self.assertEqual(m["A", "C"], 1.0)
+        self.assertEqual(m["C", "A"], 0.0)
+        self.assertEqual(m["C", "G"], 2.0)
+        self.assertEqual(m["G", "C"], 1.0)
+        self.assertEqual(m["C", "C"], 1.0)
+
+    def test_reverse_strand_vectorized_methods(self):
+        # target:  1 AACTG 6
+        # query:   5 AA-TG 1 (reverse complement of "CATT" inside "XCATTX")
+        target = SeqRecord(Seq("GAACTGG"), id="t", annotations={"weight": 2.0})
+        query = SeqRecord(Seq("TCATTA"), id="q", annotations={"weight": 0.5})
+        coords = np.array([[1, 3, 4, 6], [5, 3, 3, 1]])
+        aln = Align.Alignment([target, query], coords)
+
+        # __array__
+        arr = np.asarray(aln)
+        expected_arr = np.array(
+            [[b"A", b"A", b"C", b"T", b"G"], [b"A", b"A", b"-", b"T", b"G"]]
+        )
+        self.assertTrue(np.array_equal(arr, expected_arr))
+
+        # frequencies (reverse_complement on SeqRecord drops weight -> 1.0, matching existing behavior)
+        freqs = aln.frequencies
+        self.assertEqual(list(freqs.keys()), ["A", "C", "T", "G", "-"])
+        self.assertTrue(np.array_equal(freqs["A"], np.array([3.0, 3.0, 0.0, 0.0, 0.0])))
+        self.assertTrue(np.array_equal(freqs["-"], np.array([0.0, 0.0, 1.0, 0.0, 0.0])))
+
+        # indices
+        expected_idx = np.array([[1, 2, 3, 4, 5], [4, 3, -1, 2, 1]])
+        self.assertTrue(np.array_equal(aln.indices, expected_idx))
+
+        # inverse_indices (partial reverse strand with end > 0)
+        inv = aln.inverse_indices
+        self.assertTrue(np.array_equal(inv[0], np.array([-1, 0, 1, 2, 3, 4, -1])))
+        self.assertTrue(np.array_equal(inv[1], np.array([-1, 4, 3, 1, 0, -1])))
+
+        # substitutions
+        m = aln.substitutions
+        self.assertEqual(m["A", "A"], 2.0)
+        self.assertEqual(m["T", "T"], 1.0)
+        self.assertEqual(m["G", "G"], 1.0)
+
+    def test_negative_step_fallback(self):
+        # Backtracking alignment with negative step in row 0
+        coords = np.array([[0, 2, 1, 3], [0, 2, 2, 4]])
+        aln = Align.Alignment([Seq("ACGT"), Seq("ACGT")], coords)
+
+        arr = np.asarray(aln)
+        expected_arr = np.array([[b"A", b"C", b"C", b"G"], [b"A", b"C", b"G", b"T"]])
+        self.assertTrue(np.array_equal(arr, expected_arr))
+
+        freqs = aln.frequencies
+        self.assertTrue(np.array_equal(freqs["C"], np.array([0.0, 2.0, 1.0, 0.0])))
+        self.assertTrue(np.array_equal(freqs["G"], np.array([0.0, 0.0, 1.0, 1.0])))
+
+        expected_idx = np.array([[0, 1, 1, 2], [0, 1, 2, 3]])
+        self.assertTrue(np.array_equal(aln.indices, expected_idx))
+
+        inv = aln.inverse_indices
+        self.assertTrue(np.array_equal(inv[0], np.array([0, 2, 3, -1])))
+        self.assertTrue(np.array_equal(inv[1], np.array([0, 1, 2, 3])))
+
+        m = aln.substitutions
+        self.assertEqual(m["A", "A"], 1.0)
+        self.assertEqual(m["C", "C"], 1.0)
+        self.assertEqual(m["C", "G"], 1.0)
+        self.assertEqual(m["G", "T"], 1.0)
+
+    def test_empty_and_partially_defined_alignments(self):
+        # Empty alignment
+        empty = Align.Alignment([])
+        self.assertEqual(np.asarray(empty).shape, (0, 0))
+        self.assertEqual(empty.frequencies, {})
+        self.assertEqual(empty.indices.shape, (0, 0))
+        self.assertEqual(empty.inverse_indices, [])
+        self.assertEqual(empty.substitutions.shape, (0, 0))
+
+        # Partially-defined Seq where defined region matches aligned slice
+        s1 = Seq({2: b"ACGT"}, length=10)
+        s2 = Seq("TTACGTAA")
+        aln = Align.Alignment([s1, s2], np.array([[2, 6], [2, 6]]))
+        self.assertTrue(
+            np.array_equal(
+                np.asarray(aln),
+                np.array([[b"A", b"C", b"G", b"T"], [b"A", b"C", b"G", b"T"]]),
+            )
+        )
+        self.assertTrue(
+            np.array_equal(aln.frequencies["A"], np.array([2.0, 0.0, 0.0, 0.0]))
+        )
+        m = aln.substitutions
+        self.assertEqual(m["A", "A"], 1.0)
+        self.assertEqual(m["C", "C"], 1.0)
+        self.assertEqual(m["G", "G"], 1.0)
+        self.assertEqual(m["T", "T"], 1.0)
+
+        # Partially-defined Seq where coordinates span an undefined gap via negative step
+        s_partial = Seq({0: b"AC", 6: b"GT"}, length=8)
+        aln_p = Align.Alignment(
+            [s_partial, Seq("ACGT")], np.array([[0, 2, 6, 8], [0, 2, 2, 4]])
+        )
+        # Note: step [4] in row 0 vs [0] in row 1 is a 4-base insertion of undefined bases
+        # Verify UndefinedSequenceError propagates cleanly via fallback
+        from Bio.Seq import UndefinedSequenceError
+
+        with self.assertRaises(UndefinedSequenceError):
+            np.asarray(aln_p)
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
