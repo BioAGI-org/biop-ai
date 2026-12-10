@@ -1116,9 +1116,7 @@ class _SeqAbstractBaseClass(ABC):
         34 CCC
         35 CC
         """
-        seen: set[bytes] = set()
-        length_order: dict[int, int] = {}
-        patterns: list[tuple[int, bytes]] = []
+        subdict: dict[int, set[bytes]] = collections.defaultdict(set)
         for index, sub in enumerate(subs):
             if isinstance(sub, (_SeqAbstractBaseClass, bytearray)):
                 sub = bytes(sub)
@@ -1129,32 +1127,28 @@ class _SeqAbstractBaseClass(ABC):
                     "subs[%d]: a Seq, MutableSeq, str, bytes, or bytearray object is required, not '%s'"
                     % (index, type(sub))
                 )
-            if sub in seen:
-                continue
-            seen.add(sub)
             length = len(sub)
-            order = length_order.setdefault(length, len(length_order))
-            # Decode only when a match is yielded, as before, so a pattern
-            # that is not valid UTF-8 raises only if it actually matches.
-            patterns.append((order, sub))
-        if not patterns:
-            return
+            subdict[length].add(sub)
         data = self._data
-        if not isinstance(data, (bytes, bytearray)):
-            try:
-                data = bytes(data)
-            except UndefinedSequenceError:
-                subdict: dict[int, set[bytes]] = collections.defaultdict(set)
-                for _, sub in patterns:
-                    subdict[len(sub)].add(sub)
-                for start in range(len(self) + 1):
-                    for length, sub_set in subdict.items():
-                        stop = start + length
-                        for sub in sub_set:
-                            if self._data[start:stop] == sub:
-                                yield (start, sub.decode())
-                                break
-                return
+        if not isinstance(data, bytes):
+            # A MutableSeq can change between yields, and lazy or undefined
+            # data is read only as far as needed, so compare live slices.
+            for start in range(len(self) + 1):
+                for length, sub_set in subdict.items():
+                    stop = start + length
+                    for sub in sub_set:
+                        if self._data[start:stop] == sub:
+                            yield (start, sub.decode())
+                            break
+            return
+        # One bytes.find cursor per pattern, merged by position and then by
+        # the order in which each pattern length was first seen, as above.
+        # Patterns are decoded only when a match is yielded, as above.
+        patterns = [
+            (order, sub)
+            for order, sub_set in enumerate(subdict.values())
+            for sub in sub_set
+        ]
         n = len(data)
         find = data.find
         if len(patterns) == 1:
@@ -3044,28 +3038,27 @@ def back_transcribe(rna: str | Seq | MutableSeq) -> str | Seq:
         return rna.replace("U", "T").replace("u", "t")
 
 
+# Built-in table id -> (forward codons, stop codons, tuple-keyed codon dict)
 _FAST_CODON_TABLES: dict[
-    tuple[int, str | None, str | None], dict[tuple[str, str, str], str]
+    int, tuple[dict[str, str], list[str], dict[tuple[str, str, str], str] | None]
 ] = {}
-_DUAL_CODING_CACHE: dict[int, list[str]] = {}
 
 
 def _get_fast_codon_table(
     codon_table: CodonTable.CodonTable,
-    stop_symbol: str | None,
-    gap: str | None,
 ) -> dict[tuple[str, str, str], str] | None:
-    """Return a cached tuple-keyed codon table for standard built-in tables (PRIVATE)."""
+    """Return a tuple-keyed codon dict for an unmodified built-in table (PRIVATE).
+
+    Stop codons map to "*", for the caller to replace with its stop symbol.
+    Returns None for any other table, or once a built-in table's codons or
+    stop codons are edited in place, so those use the codon-by-codon loop.
+    """
     table_id = getattr(codon_table, "id", None)
     if (
         table_id is None
         or CodonTable.ambiguous_generic_by_id.get(table_id) is not codon_table
     ):
         return None
-    cache_key = (table_id, stop_symbol, gap)
-    fast_table = _FAST_CODON_TABLES.get(cache_key)
-    if fast_table is not None:
-        return fast_table
     forward_table = codon_table.forward_table
     if isinstance(forward_table, CodonTable.AmbiguousForwardTable):
         base_forward = forward_table.forward_table
@@ -3073,34 +3066,26 @@ def _get_fast_codon_table(
         base_forward = forward_table
     else:
         return None
-    fast_table = {}
-    if stop_symbol is not None:
-        for codon in codon_table.stop_codons:
-            # A stop codon the full table can resolve (e.g. TAR in the
-            # dual-coding table 28) translates to its amino acid, as in the
-            # slow path below, which tries forward_table before stop_codons.
-            if len(codon) == 3 and codon not in forward_table:
-                fast_table[(codon[0], codon[1], codon[2])] = stop_symbol
+    stop_codons = codon_table.stop_codons
+    cached = _FAST_CODON_TABLES.get(table_id)
+    if cached is not None:
+        if cached[0] == base_forward and cached[1] == stop_codons:
+            return cached[2]
+        return None
+    fast_table: dict[tuple[str, str, str], str] = {}
+    for codon in stop_codons:
+        # A stop codon the full table can resolve (e.g. TAR in the
+        # dual-coding table 28) translates to its amino acid, as in the
+        # slow path below, which tries forward_table before stop_codons.
+        if len(codon) == 3 and codon not in forward_table:
+            fast_table[(codon[0], codon[1], codon[2])] = "*"
     for codon, aa in base_forward.items():
         if len(codon) == 3:
             fast_table[(codon[0], codon[1], codon[2])] = aa
-    if gap is not None and len(gap) == 1:
-        if codon_table.nucleotide_alphabet is not None:
-            valid_letters = set(codon_table.nucleotide_alphabet.upper())
-        else:
-            valid_letters = set(
-                IUPACData.ambiguous_dna_letters.upper()
-                + IUPACData.ambiguous_rna_letters.upper()
-            )
-        gap_key = (gap, gap, gap)
-        if (
-            gap not in valid_letters
-            and gap_key not in fast_table
-            and gap * 3 not in codon_table.stop_codons
-        ):
-            fast_table[gap_key] = gap
-    _FAST_CODON_TABLES[cache_key] = fast_table
-    return fast_table
+    # An amino acid "*" would be taken for a stop codon
+    result = None if "*" in base_forward.values() else fast_table
+    _FAST_CODON_TABLES[table_id] = (dict(base_forward), list(stop_codons), result)
+    return result
 
 
 def _translate_str(
@@ -3208,17 +3193,7 @@ def _translate_str(
     n = len(sequence)
 
     # Check for tables with 'ambiguous' (dual-coding) stop codons:
-    table_id_attr = getattr(codon_table, "id", None)
-    if (
-        table_id_attr is not None
-        and CodonTable.ambiguous_generic_by_id.get(table_id_attr) is codon_table
-    ):
-        dual_coding = _DUAL_CODING_CACHE.get(table_id_attr)
-        if dual_coding is None:
-            dual_coding = [c for c in stop_codons if c in forward_table]
-            _DUAL_CODING_CACHE[table_id_attr] = dual_coding
-    else:
-        dual_coding = [c for c in stop_codons if c in forward_table]
+    dual_coding = [c for c in stop_codons if c in forward_table]
     if dual_coding:
         c = dual_coding[0]
         if to_stop:
@@ -3265,9 +3240,7 @@ def _translate_str(
             raise ValueError("Gap character should be a single character string.")
 
     n3 = n - n % 3
-    fast_table = _get_fast_codon_table(
-        codon_table, None if (to_stop or cds) else stop_symbol, gap
-    )
+    fast_table = _get_fast_codon_table(codon_table)
     if fast_table is not None:
         try:
             translated = "".join(
@@ -3277,9 +3250,12 @@ def _translate_str(
                 )
             )
         except KeyError:
-            pass
+            pass  # e.g. an ambiguous, gap or invalid codon
         else:
-            return "M" + translated if cds else translated
+            if "*" not in translated:
+                return "M" + translated if cds else translated
+            if not (to_stop or cds) and isinstance(stop_symbol, str):
+                return translated.replace("*", stop_symbol)
 
     valid_letters: set[str] | None = None
     for i in range(0, n3, 3):

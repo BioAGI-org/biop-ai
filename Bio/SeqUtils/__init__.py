@@ -34,6 +34,9 @@ from math import sin
 
 from Bio.Data import IUPACData
 from Bio.Data.CodonTable import standard_dna_table
+from Bio.Seq import complement
+from Bio.Seq import complement_rna
+from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
 from Bio.Seq import translate
 
@@ -160,6 +163,9 @@ def gc_fraction(seq, ambiguous="remove"):
     return gc / length
 
 
+_ACGT_UPPER = str.maketrans("acgt", "ACGT")
+
+
 def GC123(seq):
     """Calculate G+C content: total, for first, second and third positions.
 
@@ -176,15 +182,30 @@ def GC123(seq):
     A value is zero when there is no A, C, G or T to count, so an empty
     sequence gives zero throughout.
     """
-    s = str(seq).upper()
+    if isinstance(seq, (Seq, MutableSeq)):
+        # One letter per byte, as indexing the sequence gives
+        seq = bytes(seq).decode("latin-1")
+    if isinstance(seq, str):
+        # Upper-case only a, c, g and t, so every letter keeps its position
+        seq = seq.translate(_ACGT_UPPER)
+        d = {nt: [seq[pos::3].count(nt) for pos in range(3)] for nt in "ATGC"}
+    else:
+        d = {nt: [0, 0, 0] for nt in "ATGC"}
+        for i in range(0, len(seq), 3):
+            codon = seq[i : i + 3]
+            if len(codon) < 3:
+                codon += "  "
+            for pos in range(3):
+                for nt in ["A", "T", "G", "C"]:
+                    if codon[pos] == nt or codon[pos] == nt.lower():
+                        d[nt][pos] += 1
     # int 0 for a position with nothing to count, as the old code returned
     gc = [0, 0, 0]
     gcall = 0
     nall = 0
     for i in range(3):
-        sub = s[i::3]
-        gc_i = sub.count("G") + sub.count("C")
-        n = gc_i + sub.count("A") + sub.count("T")
+        gc_i = d["G"][i] + d["C"][i]
+        n = gc_i + d["A"][i] + d["T"][i]
         if n:
             gc[i] = gc_i * 100.0 / n
         gcall += gc_i

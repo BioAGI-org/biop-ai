@@ -23,6 +23,7 @@ from Bio.Data.IUPACData import ambiguous_rna_values
 from Bio.Seq import _UndefinedSequenceData
 from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
+from Bio.Seq import SequenceDataAbstractBaseClass
 from Bio.Seq import translate
 from Bio.Seq import UndefinedSequenceError
 from Bio.SeqRecord import SeqRecord
@@ -756,6 +757,65 @@ class StringMethodTests(unittest.TestCase):
                 next(matches)
         with self.assertRaises(UndefinedSequenceError):
             list(Seq({0: "AC"}, length=6).search([b"\xff"]))
+
+    def test_search_mutableseq_sees_later_edits(self):
+        """Check MutableSeq.search compares the current contents at each step."""
+        sequence = MutableSeq("ACC")
+        matches = sequence.search(["A", "CC"])
+        self.assertEqual(next(matches), (0, "A"))
+        sequence[1] = "T"
+        self.assertEqual(list(matches), [])
+
+    def test_search_lazy_data_not_read_whole(self):
+        """Check search reads lazy sequence data a window at a time."""
+
+        class LazyData(SequenceDataAbstractBaseClass):
+            def __init__(self, data):
+                self.data = data
+                self.longest_read = 0
+                super().__init__()
+
+            def __len__(self):
+                return len(self.data)
+
+            def __getitem__(self, key):
+                value = self.data[key]
+                if isinstance(key, slice):
+                    self.longest_read = max(self.longest_read, len(value))
+                return value
+
+        data = LazyData(b"AC" + b"G" * 1000)
+        matches = Seq(data).search(["AC"])
+        self.assertEqual(next(matches), (0, "AC"))
+        self.assertEqual(data.longest_read, 2)
+
+    def test_translate_after_builtin_table_edit(self):
+        """Check translate follows in-place edits to a built-in codon table."""
+        table = ambiguous_generic_by_id[1]
+        self.assertEqual(str(Seq("ATGAAA").translate(to_stop=True)), "MK")
+        # Drop any cached lookup, so the edit below is what the table returns
+        table.forward_table._cache.pop("AAA", None)
+        table.forward_table.forward_table["AAA"] = "Q"
+        table.stop_codons.append("ATG")
+        try:
+            with warnings.catch_warnings():
+                # ATG now codes for both M and STOP
+                warnings.simplefilter("ignore", BiopythonWarning)
+                self.assertEqual(str(Seq("AAA").translate()), "Q")
+            with self.assertRaises(ValueError):
+                Seq("ATGAAA").translate(to_stop=True)
+        finally:
+            table.stop_codons.remove("ATG")
+            table.forward_table.forward_table["AAA"] = "K"
+            table.forward_table._cache.pop("AAA", None)
+        self.assertEqual(str(Seq("ATGAAA").translate(to_stop=True)), "MK")
+
+    def test_translate_stop_symbol_used_only_for_stops(self):
+        """Check stop_symbol is only used, and only checked, at a stop codon."""
+        self.assertEqual(str(Seq("ATG").translate(stop_symbol=[])), "M")
+        with self.assertRaises(TypeError):
+            Seq("ATGTAA").translate(stop_symbol=[])
+        self.assertEqual(str(Seq("ATGTAA").translate(stop_symbol="STOP")), "MSTOP")
 
     def test_translate_fast_path_and_fallbacks(self):
         """Check translate fast path and slow-path fallbacks agree across options."""

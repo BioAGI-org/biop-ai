@@ -1089,23 +1089,23 @@ def Tm_NN(
     delta_s += nn_table["init_G/C"][d_s] * GC
 
     # Finally, the 'zipping'
-    imm_get = imm_table.get
-    nn_get = nn_table.get
     for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
         neighbors = f"{a1}{a2}/{b1}{b2}"
-        val = imm_get(neighbors)
-        if val is None:
-            rev = f"{b2}{b1}/{a2}{a1}"
-            val = imm_get(rev)
-            if val is None:
-                val = nn_get(neighbors)
-                if val is None:
-                    val = nn_get(rev)
-                    if val is None:
-                        _key_error(neighbors, strict)
-                        continue
-        delta_h += val[0]
-        delta_s += val[1]
+        rev = f"{b2}{b1}/{a2}{a1}"
+        if neighbors in imm_table:
+            val = imm_table[neighbors]
+        elif rev in imm_table:
+            val = imm_table[rev]
+        elif neighbors in nn_table:
+            val = nn_table[neighbors]
+        elif rev in nn_table:
+            val = nn_table[rev]
+        else:
+            # We haven't found the key...
+            _key_error(neighbors, strict)
+            continue
+        delta_h += val[d_h]
+        delta_s += val[d_s]
 
     k = (dnac1 - (dnac2 / 2.0)) * 1e-9
     if selfcomp:

@@ -1071,13 +1071,44 @@ class MakeTableTests(unittest.TestCase):
         # Auto-generated c_seq for RNA with lowercase matches explicit DNA
         self.assertAlmostEqual(
             mt.Tm_NN("acguugcaaguccaugguac"),
-            mt.Tm_NN("ACGTTGCAAGTCCATGGTAC"),
+            mt.Tm_NN("ACGTTGCAAGTCCATGGTAC", c_seq="TGCAACGTTCAGGTACCATG"),
             places=8,
         )
         # Auto-generated c_seq with inosine matches explicit complement
         self.assertAlmostEqual(
             mt.Tm_NN("ACGTIACGT"),
             mt.Tm_NN("ACGTIACGT", c_seq="TGCAITGCA"),
+            places=8,
+        )
+
+    def test_custom_table_mapping_methods(self):
+        """Tm_NN looks up custom tables with ``in`` and ``[]`` only."""
+
+        class ScaledEnthalpy(dict):
+            def __getitem__(self, key):
+                delta_h, delta_s = dict.__getitem__(self, key)
+                return (10 * delta_h, delta_s)
+
+        class LookupOnly:
+            def __init__(self, table):
+                self.table = table
+
+            def __contains__(self, key):
+                return key in self.table
+
+            def __getitem__(self, key):
+                return self.table[key]
+
+        seq = "ACGTACGTAC"
+        scaled = {key: (10 * dh, ds) for key, (dh, ds) in mt.DNA_NN3.items()}
+        self.assertAlmostEqual(
+            mt.Tm_NN(seq, nn_table=ScaledEnthalpy(mt.DNA_NN3)),
+            mt.Tm_NN(seq, nn_table=scaled),
+            places=8,
+        )
+        self.assertAlmostEqual(
+            mt.Tm_NN(seq, nn_table=LookupOnly(mt.DNA_NN3)),
+            mt.Tm_NN(seq),
             places=8,
         )
 

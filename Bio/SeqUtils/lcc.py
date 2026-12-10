@@ -28,8 +28,13 @@ def lcc_mult(seq, wsize):
     """
     l4 = math.log(4)
     s = seq.upper()
+    if not s or wsize < 1:
+        # No first window to slide from: the IndexError the sequence's own
+        # indexing gives, as before
+        s[:0][0]
     if isinstance(s, (Seq, MutableSeq)):
-        s = str(s)  # much faster to slice and iterate
+        # Faster to slice and iterate; one letter per byte, as indexing gives
+        s = bytes(s).decode("latin-1")
     compone = [0] + [
         ((i + 1) / wsize) * math.log((i + 1) / wsize) / l4 for i in range(wsize)
     ]
@@ -38,9 +43,6 @@ def lcc_mult(seq, wsize):
     cant_c = window.count("C")
     cant_t = window.count("T")
     cant_g = window.count("G")
-    if not s or wsize < 1:
-        # No first window to slide from (as before, an IndexError)
-        raise IndexError("string index out of range")
     term_a = compone[cant_a]
     term_c = compone[cant_c]
     term_t = compone[cant_t]

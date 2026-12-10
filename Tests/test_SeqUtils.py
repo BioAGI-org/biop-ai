@@ -1404,6 +1404,30 @@ class GC123AndLCCTests(unittest.TestCase):
             self.assertIsInstance(value, int)
             self.assertEqual(value, 0)
 
+    def test_gc123_keeps_letter_positions(self):
+        """Check GC123 upper-cases only a, c, g and t, so positions keep."""
+        # "ß".upper() is "SS", which would move G to the first position
+        self.assertEqual(GC123("AßG"), (50.0, 0.0, 0, 100.0))
+        # bytes give ints, which are not letters, as before
+        self.assertEqual(GC123(b"ACG"), (0.0, 0, 0, 0))
+        # A Seq gives one letter per byte, ASCII or not
+        self.assertEqual(GC123(Seq(b"AC\xffG")), (66.66666666666667, 50.0, 100.0, 0))
+
+    def test_lcc_mult_uses_sequence_operations(self):
+        """Check lcc_mult copes with non-ASCII Seq data and errors as before."""
+        self.assertEqual(lcc_mult(Seq(b"AC\xff"), 2), [0.5])
+        with self.assertRaises(IndexError) as cm:
+            lcc_mult(MutableSeq(""), 2)
+        self.assertEqual(str(cm.exception), "bytearray index out of range")
+
+    def test_complement_importable_from_sequtils(self):
+        """Check complement and complement_rna still import from Bio.SeqUtils."""
+        from Bio.SeqUtils import complement as sequtils_complement
+        from Bio.SeqUtils import complement_rna as sequtils_complement_rna
+
+        self.assertIs(sequtils_complement, complement)
+        self.assertIs(sequtils_complement_rna, complement_rna)
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
