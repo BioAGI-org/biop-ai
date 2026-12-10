@@ -821,6 +821,154 @@ class BgzfTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, error):
                 bgzf.BgzfWriter(fileobj=handle)
 
+    def test_write_boundary_sizes(self):
+        """Check writes at and around _bgzf_block_size boundaries."""
+        block_size = bgzf._bgzf_block_size
+        for size in (
+            0,
+            block_size - 1,
+            block_size,
+            block_size + 1,
+            2 * block_size - 1,
+            2 * block_size,
+            2 * block_size + 1,
+        ):
+            payload = bytes(i % 251 for i in range(size))
+            for mode in ("wb", "w"):
+                with self.subTest(size=size, mode=mode):
+                    to_write = payload if "b" in mode else payload.decode("latin-1")
+                    with bgzf.BgzfWriter(self.temp_file, mode) as writer:
+                        writer.write(b"" if "b" in mode else "")
+                        writer.write(to_write)
+                        writer.write(b"" if "b" in mode else "")
+                    with gzip.open(self.temp_file, "rb") as gz:
+                        self.assertEqual(gz.read(), payload)
+                    with open(self.temp_file, "rb") as raw:
+                        block_lens = [b[3] for b in bgzf.BgzfBlocks(raw)]
+                    expected_lens = [
+                        min(block_size, size - start)
+                        for start in range(0, size, block_size)
+                    ]
+                    expected_lens.append(0)
+                    self.assertEqual(block_lens, expected_lens)
+                    read_mode = "rb" if "b" in mode else "r"
+                    with bgzf.BgzfReader(self.temp_file, read_mode) as reader:
+                        self.assertEqual(reader.read(0), b"" if "b" in mode else "")
+                        self.assertEqual(reader.read(size + 10), to_write)
+                        self.assertEqual(reader.read(1), b"" if "b" in mode else "")
+
+    def test_write_multiblock_single_and_buffered(self):
+        """Check multi-block writes both from empty and non-empty buffers."""
+        block_size = bgzf._bgzf_block_size
+        prefix = b"HEADER:"
+        big1 = bytes((i * 7) % 256 for i in range(3 * block_size + 123))
+        big2 = bytes((i * 13 + 3) % 256 for i in range(2 * block_size + 456))
+        expected = prefix + big1 + big2
+
+        # Direct large write (empty buffer) followed by small + large write (non-empty buffer)
+        offsets = []
+        with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
+            offsets.append((writer.tell(), 0))
+            writer.write(big1)
+            offsets.append((writer.tell(), len(big1)))
+            writer.write(prefix)
+            offsets.append((writer.tell(), len(big1) + len(prefix)))
+            writer.write(big2)
+            offsets.append((writer.tell(), len(expected)))
+
+        actual_expected = big1 + prefix + big2
+        with bgzf.BgzfReader(self.temp_file, "rb") as reader:
+            self.assertEqual(reader.read(len(actual_expected)), actual_expected)
+            self.assertEqual(reader.read(1), b"")
+            for voff, pos in offsets[:-1]:
+                reader.seek(voff)
+                self.assertEqual(reader.tell(), voff)
+                self.assertEqual(reader.read(32), actual_expected[pos : pos + 32])
+
+        # Same sequence starting with non-empty buffer
+        offsets = []
+        with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
+            offsets.append((writer.tell(), 0))
+            writer.write(prefix)
+            offsets.append((writer.tell(), len(prefix)))
+            writer.write(big1)
+            offsets.append((writer.tell(), len(prefix) + len(big1)))
+            writer.write(big2)
+
+        with bgzf.BgzfReader(self.temp_file, "rb") as reader:
+            self.assertEqual(reader.read(len(expected)), expected)
+            for voff, pos in offsets:
+                reader.seek(voff)
+                self.assertEqual(reader.tell(), voff)
+                self.assertEqual(reader.read(32), expected[pos : pos + 32])
+
+    def test_line_by_line_write_and_multiblock_readline(self):
+        """Check line-by-line writes and multi-block reads/readlines in binary and text modes."""
+        block_size = bgzf._bgzf_block_size
+        # Include short lines, a line ending exactly at block_size, a multi-block line,
+        # and a final line without a trailing newline.
+        lines_bytes = [
+            b"short line 1\n",
+            b"B" * (block_size - len(b"short line 1\n") - 1) + b"\n",
+            b"C" * (2 * block_size + 500) + b"\n",
+            b"line after long line\n",
+            b"D" * (block_size + 17),  # no trailing newline at EOF
+        ]
+        full_bytes = b"".join(lines_bytes)
+
+        for write_mode, read_mode in (("wb", "rb"), ("w", "r")):
+            with self.subTest(write_mode=write_mode, read_mode=read_mode):
+                is_binary = "b" in write_mode
+                lines = (
+                    lines_bytes
+                    if is_binary
+                    else [ln.decode("latin-1") for ln in lines_bytes]
+                )
+                full = full_bytes if is_binary else full_bytes.decode("latin-1")
+
+                line_offsets = []
+                with bgzf.BgzfWriter(self.temp_file, write_mode) as writer:
+                    for ln in lines:
+                        line_offsets.append(writer.tell())
+                        # Write in smaller slices to exercise incremental buffering
+                        for start in range(0, len(ln), 1024):
+                            writer.write(ln[start : start + 1024])
+
+                with bgzf.BgzfReader(self.temp_file, read_mode) as reader:
+                    read_lines = []
+                    observed_offsets = []
+                    while True:
+                        pos = reader.tell()
+                        ln = reader.readline()
+                        if not ln:
+                            break
+                        observed_offsets.append(pos)
+                        read_lines.append(ln)
+                    self.assertEqual(read_lines, lines)
+                    self.assertEqual(observed_offsets, line_offsets)
+
+                    # Verify seek/tell round-trip for every line
+                    for voff, expected_line in zip(line_offsets, lines):
+                        reader.seek(voff)
+                        self.assertEqual(reader.tell(), voff)
+                        self.assertEqual(reader.readline(), expected_line)
+
+                    # Verify multi-block read() in chunks of varying sizes
+                    reader.seek(0)
+                    chunks = []
+                    for step in (
+                        block_size - 1,
+                        block_size,
+                        block_size + 1,
+                        len(full),
+                    ):
+                        chunk = reader.read(step)
+                        if chunk:
+                            chunks.append(chunk)
+                    joined = (b"" if is_binary else "").join(chunks)
+                    self.assertEqual(joined, full)
+                    self.assertEqual(reader.read(1), b"" if is_binary else "")
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

@@ -766,8 +766,21 @@ class BgzfReader:
         """Read method for the BGZF module."""
         if size < 0:
             raise NotImplementedError("Don't be greedy, that could be massive!")
+        if not size or not self._block_raw_length:
+            return "" if self._text else b""
 
-        result = "" if self._text else b""
+        if self._within_block_offset + size <= len(self._buffer):
+            # This may leave us right at the end of a block
+            # (lazy loading, don't load the next block unless we have too)
+            data = self._buffer[
+                self._within_block_offset : self._within_block_offset + size
+            ]
+            self._within_block_offset += size
+            if not data:
+                raise ValueError("Must be at least 1 byte")
+            return data
+
+        chunks = []
         while size and self._block_raw_length:
             if self._within_block_offset + size <= len(self._buffer):
                 # This may leave us right at the end of a block
@@ -778,27 +791,47 @@ class BgzfReader:
                 self._within_block_offset += size
                 if not data:
                     raise ValueError("Must be at least 1 byte")
-                result += data
+                chunks.append(data)
                 break
             else:
                 data = self._buffer[self._within_block_offset :]
                 size -= len(data)
                 self._load_block()  # will reset offsets
-                result += data
+                chunks.append(data)
 
-        return result
+        return ("" if self._text else b"").join(chunks)
 
     def readline(self):
         """Read a single line for the BGZF file."""
-        result = "" if self._text else b""
+        if not self._block_raw_length:
+            return "" if self._text else b""
+
+        i = self._buffer.find(self._newline, self._within_block_offset)
+        if i != -1:
+            if i + 1 == len(self._buffer):
+                # Found new line, but right at end of block (SPECIAL)
+                data = self._buffer[self._within_block_offset :]
+                # Must now load the next block to ensure tell() works
+                self._load_block()  # will reset offsets
+                if not data:
+                    raise ValueError("Must be at least 1 byte")
+                return data
+            # Found new line, not at end of block (easy case, no IO)
+            data = self._buffer[self._within_block_offset : i + 1]
+            self._within_block_offset = i + 1
+            # assert data.endswith(self._newline)
+            return data
+
+        # No newline in current block, accumulate across blocks
+        chunks = [self._buffer[self._within_block_offset :]]
+        self._load_block()  # will reset offsets
         while self._block_raw_length:
             i = self._buffer.find(self._newline, self._within_block_offset)
             # Three cases to consider,
             if i == -1:
                 # No newline, need to read in more data
-                data = self._buffer[self._within_block_offset :]
+                chunks.append(self._buffer[self._within_block_offset :])
                 self._load_block()  # will reset offsets
-                result += data
             elif i + 1 == len(self._buffer):
                 # Found new line, but right at end of block (SPECIAL)
                 data = self._buffer[self._within_block_offset :]
@@ -806,17 +839,17 @@ class BgzfReader:
                 self._load_block()  # will reset offsets
                 if not data:
                     raise ValueError("Must be at least 1 byte")
-                result += data
+                chunks.append(data)
                 break
             else:
                 # Found new line, not at end of block (easy case, no IO)
                 data = self._buffer[self._within_block_offset : i + 1]
                 self._within_block_offset = i + 1
                 # assert data.endswith(self._newline)
-                result += data
+                chunks.append(data)
                 break
 
-        return result
+        return ("" if self._text else b"").join(chunks)
 
     def __next__(self):
         """Return the next line."""
@@ -896,7 +929,7 @@ class BgzfWriter:
                 handle = _open(filename, "wb")
         self._text = "b" not in mode.lower()
         self._handle = handle
-        self._buffer = b""
+        self._buffer = bytearray()
         self.compresslevel = compresslevel
 
     def _write_block(self, block):
@@ -940,24 +973,47 @@ class BgzfWriter:
             # On output we could probably allow any encoding, as we
             # don't care about splitting unicode characters between blocks
             data = data.encode("latin-1")
-        data_len = len(data)
-        if len(self._buffer) + data_len < _bgzf_block_size:
-            # print("Cached %r" % data)
-            self._buffer += data
-        else:
-            # print("Got %r, writing out some data..." % data)
-            self._buffer += data
-            while len(self._buffer) >= _bgzf_block_size:
-                self._write_block(self._buffer[:_bgzf_block_size])
-                self._buffer = self._buffer[_bgzf_block_size:]
+        if not self._buffer and len(data) >= _bgzf_block_size:
+            with memoryview(data) as view:
+                off = 0
+                end = len(view)
+                while end - off >= _bgzf_block_size:
+                    with view[off : off + _bgzf_block_size] as block:
+                        self._write_block(block)
+                    off += _bgzf_block_size
+                if off < end:
+                    self._buffer.extend(view[off:])
+            return
+        self._buffer.extend(data)
+        if len(self._buffer) >= _bgzf_block_size:
+            off = 0
+            try:
+                with memoryview(self._buffer) as view:
+                    end = len(view)
+                    while end - off >= _bgzf_block_size:
+                        with view[off : off + _bgzf_block_size] as block:
+                            self._write_block(block)
+                        off += _bgzf_block_size
+            finally:
+                if off:
+                    del self._buffer[:off]
 
     def flush(self):
         """Flush data explicitally."""
-        while len(self._buffer) >= _bgzf_block_size:
-            self._write_block(self._buffer[:_bgzf_block_size])
-            self._buffer = self._buffer[_bgzf_block_size:]
+        if len(self._buffer) >= _bgzf_block_size:
+            off = 0
+            try:
+                with memoryview(self._buffer) as view:
+                    end = len(view)
+                    while end - off >= _bgzf_block_size:
+                        with view[off : off + _bgzf_block_size] as block:
+                            self._write_block(block)
+                        off += _bgzf_block_size
+            finally:
+                if off:
+                    del self._buffer[:off]
         self._write_block(self._buffer)
-        self._buffer = b""
+        self._buffer.clear()
         self._handle.flush()
 
     def close(self):
