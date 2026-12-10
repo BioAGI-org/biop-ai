@@ -13,10 +13,7 @@
 # In particular, the SeqRecord and BioSQL.BioSeq.DBSeqRecord classes
 # need to be in sync (this is the BioSQL "Database SeqRecord").
 import copy
-import functools
-import itertools
 import numbers
-import operator
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -1089,7 +1086,6 @@ class SeqRecord:
             raise ValueError("Right SeqRecord has seq=None, can't add")
 
         # Adding two SeqRecord objects... must merge annotation
-        # (_join_seqrecords below repeats these rules for n records.)
         answer = self._from_validated(
             self.seq + other.seq, features=self.features[:], dbxrefs=self.dbxrefs[:]
         )
@@ -1636,70 +1632,6 @@ class SeqRecord:
                     f"Unexpected letter_annotations argument {letter_annotations!r}"
                 )
         return answer
-
-
-def _join_seqrecords(records: list[SeqRecord]) -> SeqRecord:
-    """Join SeqRecord objects end to end, as adding them with + would (PRIVATE).
-
-    The result is the same as adding them left to right with ``+``, but the
-    work is linear in the number of records rather than quadratic (fewer
-    than three records are simply added). This is
-    for CompoundLocation.extract, whose parts are slices or reverse
-    complements of a record, so the fast path covers only what those carry:
-    a Seq of bytes, id, name, description, annotations, features, and
-    per-letter annotations with the same keys in every record, each a plain
-    list, str or tuple. Anything else (dbxrefs, numpy arrays, seq=None, a
-    subclass, ...) is added with ``+``, so that ``SeqRecord.__add__`` stays
-    the one definition of the merge rules. Keep the two in step.
-    """
-    if len(records) < 3 or not all(type(r) is SeqRecord for r in records):
-        return functools.reduce(operator.add, records)
-    seqs = [r.seq for r in records]
-    if not all(type(s) is Seq and type(s._data) is bytes for s in seqs) or any(
-        r.dbxrefs for r in records
-    ):
-        return functools.reduce(operator.add, records)
-    # Not the letter_annotations property, which creates a dict if None.
-    letters: list[dict[str, Any]] = [r._per_letter_annotations or {} for r in records]
-    letter_annotations: dict[str, Any] = {}
-    if any(letters):
-        keys = letters[0].keys()
-        if any(la.keys() != keys for la in letters):
-            return functools.reduce(operator.add, records)
-        for key in keys:
-            values = [la[key] for la in letters]
-            kind = type(values[0])
-            if kind not in (list, str, tuple) or any(
-                type(x) is not kind for x in values
-            ):
-                return functools.reduce(operator.add, records)
-            if kind is str:
-                letter_annotations[key] = "".join(values)
-            else:
-                letter_annotations[key] = kind(itertools.chain.from_iterable(values))
-
-    first = records[0]
-    rest = records[1:]
-    features = first.features[:]
-    offset = len(seqs[0])
-    for r, s in zip(rest, seqs[1:]):
-        if r.features:
-            features.extend(f._shift(offset) for f in r.features)
-        offset += len(s)
-    seq = Seq(b"".join(s._data for s in seqs))  # type: ignore[misc]
-    answer = first._from_validated(seq, features=features, dbxrefs=[])
-    if all(r.id == first.id for r in rest):
-        answer.id = first.id
-    if all(r.name == first.name for r in rest):
-        answer.name = first.name
-    if all(r.description == first.description for r in rest):
-        answer.description = first.description
-    for k, v in first.annotations.items():
-        if all(k in r.annotations and r.annotations[k] == v for r in rest):
-            answer.annotations[k] = _copy_annotation_value(v)
-    for k, v in letter_annotations.items():
-        dict.__setitem__(answer.letter_annotations, k, v)
-    return answer
 
 
 if __name__ == "__main__":

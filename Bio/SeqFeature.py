@@ -1170,44 +1170,42 @@ class SimpleLocation(Location):
 
         """
         # TODO - Check 0 <= start <= end (<= length of reference)
-        if type(start) is int and type(end) is int:
+        if type(self) is SimpleLocation and type(start) is int and type(end) is int:
+            # Fast path for the common case, with the checks below inlined.
+            # A subclass may override start, end or strand, so it does not
+            # take this path.
             if start > end:
                 raise ValueError(
                     f"End location ({end}) must be greater than "
                     f"or equal to start location ({start})"
                 )
-            self._start: Position = _int_new(ExactPosition, start)
-            self._end: Position = _int_new(ExactPosition, end)
-        else:
-            if type(start) is int:
-                _start: Position = _int_new(ExactPosition, start)
-            elif isinstance(start, Position):
-                _start = start
-            elif isinstance(start, int):
-                _start = _int_new(ExactPosition, start)
-            else:
-                raise TypeError(f"start={start!r} {type(start)}")
-            if type(end) is int:
-                _end: Position = _int_new(ExactPosition, end)
-            elif isinstance(end, Position):
-                _end = end
-            elif isinstance(end, int):
-                _end = _int_new(ExactPosition, end)
-            else:
-                raise TypeError(f"end={end!r} {type(end)}")
-            if isinstance(_start, int) and isinstance(_end, int) and _start > _end:
-                raise ValueError(
-                    f"End location ({_end}) must be greater than "
-                    f"or equal to start location ({_start})"
-                )
-            self._start = _start
-            self._end = _end
-        if type(self) is SimpleLocation:
-            # The check in _set_strand, inlined; a subclass may override strand.
             if strand not in _VALID_STRANDS:
                 raise ValueError(f"Strand should be +1, -1, 0 or None, not {strand!r}")
+            self._start: Position = _int_new(ExactPosition, start)
+            self._end: Position = _int_new(ExactPosition, end)
             self._strand = strand
         else:
+            if isinstance(start, Position):
+                self._start = start
+            elif isinstance(start, int):
+                self._start = ExactPosition(start)
+            else:
+                raise TypeError(f"start={start!r} {type(start)}")
+            if isinstance(end, Position):
+                self._end = end
+            elif isinstance(end, int):
+                self._end = ExactPosition(end)
+            else:
+                raise TypeError(f"end={end!r} {type(end)}")
+            if (
+                isinstance(self.start, int)
+                and isinstance(self.end, int)
+                and self.start > self.end
+            ):
+                raise ValueError(
+                    f"End location ({self.end}) must be greater than "
+                    f"or equal to start location ({self.start})"
+                )
             self.strand = strand
         self.ref = ref
         self.ref_db = ref_db
@@ -2159,21 +2157,11 @@ class CompoundLocation(Location):
         parts = [
             loc.extract(parent_sequence, references=references) for loc in self.parts
         ]
-        # Join in one pass where that gives the same result as adding the
-        # parts left to right, which copies the growing result each time.
-        first_type = type(parts[0])
-        if first_type is str:
-            if all(type(p) is str for p in parts):
-                return "".join(parts)  # type: ignore[arg-type]
-        elif first_type is Seq:
-            if all(type(p) is Seq and type(p._data) is bytes for p in parts):
-                return Seq(b"".join(p._data for p in parts))  # type: ignore[misc,union-attr]
-        else:
-            from Bio.SeqRecord import _join_seqrecords
-            from Bio.SeqRecord import SeqRecord
-
-            if first_type is SeqRecord:
-                return _join_seqrecords(parts)  # type: ignore[arg-type]
+        # Join in one pass rather than copying the growing result at each +.
+        if len(parts) > 2 and all(
+            type(p) is Seq and type(p._data) is bytes for p in parts
+        ):
+            return Seq(b"".join(p._data for p in parts))  # type: ignore[misc,union-attr]
         return functools.reduce(lambda x, y: x + y, parts)
 
 

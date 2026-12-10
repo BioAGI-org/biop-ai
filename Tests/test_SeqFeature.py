@@ -1161,6 +1161,7 @@ ORIGIN
         extracted_undef = cloc.extract(undef_seq)
         self.assertEqual(len(extracted_undef), 12)
         self.assertIsInstance(extracted_undef, Seq.Seq)
+        self.assertEqual(extracted_undef.defined_ranges, ())
 
     def test_compound_extract_seqrecord_matches_reduce(self):
         """Test CompoundLocation.extract on SeqRecord matches pairwise __add__."""
@@ -1265,6 +1266,41 @@ ORIGIN
             self._extract_from_three_records([[1, 2, 3], "abc", None])
         extracted = self._extract_from_three_records([[1, 2, 3], [4, 5, 6], None])
         self.assertEqual(extracted.letter_annotations, {})
+
+    def test_compound_extract_seqrecord_annotation_compared_after_copy(self):
+        """Test an annotation is kept only if it survives each pairwise addition."""
+        # Adding two records deep-copies a shared annotation, and the copy of
+        # this object() no longer equals the original in the third record.
+        value = [object()]
+        records = {
+            f"r{i}": SeqRecord.SeqRecord(
+                Seq.Seq("ACG"), annotations={"molecule_type": value}
+            )
+            for i in range(3)
+        }
+        cloc = CompoundLocation(
+            [SimpleLocation(0, 3, strand=1, ref=ref) for ref in records]
+        )
+        extracted = cloc.extract(records["r0"], references=records)
+        self.assertEqual(extracted.annotations, {})
+
+    def test_compound_extract_without_parts(self):
+        """Test extract with no parts raises TypeError, as reduce does."""
+        cloc = CompoundLocation([SimpleLocation(0, 2), SimpleLocation(4, 6)])
+        cloc.parts.clear()
+        with self.assertRaises(TypeError):
+            cloc.extract(Seq.Seq("ACGTACGT"))
+
+    def test_simple_location_subclass_validates_properties(self):
+        """Test the start > end check uses a subclass's start property."""
+
+        class ShiftedLocation(SimpleLocation):
+            @property
+            def start(self):
+                return self._start + 10
+
+        with self.assertRaises(ValueError):
+            ShiftedLocation(0, 5)
 
 
 if __name__ == "__main__":

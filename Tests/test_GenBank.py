@@ -9736,6 +9736,26 @@ class QualifierAndFooterEdgeCases(unittest.TestCase):
         self.assertEqual(rec.annotations["gi"], "123")
         self.assertEqual(next(GenBank.parse(StringIO(gb_text))).gi, "123")
 
+    def test_feed_consumer_without_feature_callbacks(self):
+        """Test feed() needs no feature callbacks for a record without features."""
+        from Bio.GenBank.Scanner import GenBankScanner
+
+        class Consumer:
+            # Only the callbacks this record uses, plus start_feature_table.
+            def __getattr__(self, name):
+                if name in ("feature_key", "location", "feature_qualifier"):
+                    raise AttributeError(name)
+                return lambda *args: None
+
+        gb_text = (
+            "LOCUS       T1                         3 bp    DNA     linear   UNA 01-JAN-2020\n"
+            "ACCESSION   T1\n"
+            "ORIGIN\n"
+            "        1 acg\n"
+            "//\n"
+        )
+        self.assertTrue(GenBankScanner().feed(StringIO(gb_text), Consumer()))
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

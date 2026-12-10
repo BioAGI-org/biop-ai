@@ -363,42 +363,29 @@ class InsdcScanner:
                     if i == -1:
                         # Qualifier with no key, e.g. /pseudo
                         key = line[1:]
-                        qualifiers_append((key, None))
-                        continue
-                    key = line[1:i]
-                    value = line[i + 1 :]
-                    if not value:
-                        # ApE can output /note=
-                        qualifiers_append((key, ""))
+                        value = None
                     else:
-                        if value[0] == " " and i and value.lstrip().startswith('"'):
+                        # line[0] is "/", so i > 0 here.
+                        key = line[1:i]
+                        value = line[i + 1 :]
+                        if value.startswith(" ") and value.lstrip().startswith('"'):
                             warnings.warn(
                                 "White space after equals in qualifier",
                                 BiopythonParserWarning,
                             )
                             value = value.lstrip()
-                        if value[0] == '"':
-                            if len(value) == 1:
-                                # One single quote
-                                if self.debug:
-                                    print(f"Single quote {key}:{value}")
-                                # DO NOT remove the quote...
-                                qualifiers_append((key, value))
-                            elif value[-1] == '"':
-                                # Single-line quoted value
-                                # DO NOT remove the quotes...
-                                qualifiers_append((key, value))
-                            else:
-                                # Multi-line quoted value
-                                value_list = [value]
-                                while value_list[-1][-1] != '"':
-                                    value_list.append(next(iterator))
-                                # DO NOT remove the quotes...
-                                qualifiers_append((key, "\n".join(value_list)))
-                        else:
-                            # Unquoted
-                            # if debug : print("Unquoted line %s:%s" % (key,value))
-                            qualifiers_append((key, value))
+                        # An empty value (ApE can output /note=), a single
+                        # quote, and unquoted and one-line quoted values are
+                        # kept as they are, including any quotes.
+                        if value[:1] == '"' and value[-1] != '"':
+                            # Quoted value continuing on the following lines
+                            value_list = [value]
+                            while value_list[-1][-1] != '"':
+                                value_list.append(next(iterator))
+                            value = "\n".join(value_list)
+                        elif value == '"' and self.debug:
+                            print(f"Single quote {key}:{value}")
+                    qualifiers_append((key, value))
                 # check for extra wrapping of the location closing parentheses
                 elif first_line and line[0] == ")":
                     first_line = False
@@ -472,17 +459,14 @@ class InsdcScanner:
         Used by the parse_records() and parse() methods.
         """
         consumer.start_feature_table()
-        feature_key_fn = consumer.feature_key
-        location_fn = consumer.location
-        qualifier_fn = consumer.feature_qualifier
         for feature_key, location_string, qualifiers in feature_tuples:
-            feature_key_fn(feature_key)
-            location_fn(location_string)
+            consumer.feature_key(feature_key)
+            consumer.location(location_string)
             for q_key, q_value in qualifiers:
                 if q_value is not None and "\n" in q_value:
                     join = "" if q_key in _NO_SPACE_QUALIFIERS else " "
                     q_value = q_value.replace("\n", join)
-                qualifier_fn(q_key, q_value)
+                consumer.feature_qualifier(q_key, q_value)
 
     def _feed_misc_lines(self, consumer, lines):
         """Handle any lines between features and sequence (list of strings), passing data to the consumer (PRIVATE).
