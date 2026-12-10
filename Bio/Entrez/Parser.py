@@ -297,6 +297,114 @@ class ValidationError(ValueError):
         )
 
 
+class _CachedDTD:
+    """Cached schema tables and minimal entity/attlist DTD for a top-level DTD."""
+
+    __slots__ = (
+        "constructors",
+        "strings",
+        "items",
+        "errors",
+        "minimal_dtd",
+        "child_urls",
+        "file_stats",
+        "local_dir_mtime",
+    )
+
+    def __init__(
+        self,
+        constructors,
+        strings,
+        items,
+        errors,
+        minimal_dtd,
+        child_urls,
+        file_stats,
+        local_dir_mtime,
+    ):
+        self.constructors = constructors
+        self.strings = strings
+        self.items = items
+        self.errors = errors
+        self.minimal_dtd = minimal_dtd
+        self.child_urls = child_urls
+        self.file_stats = file_stats
+        self.local_dir_mtime = local_dir_mtime
+
+
+class _DTDRecording:
+    """State collected while parsing a top-level DTD tree on a cache miss."""
+
+    __slots__ = (
+        "gen_entities",
+        "default_attlists",
+        "child_urls",
+        "file_stats",
+        "cacheable",
+    )
+
+    def __init__(self):
+        self.gen_entities = {}
+        self.default_attlists = {}
+        self.child_urls = []
+        self.file_stats = []
+        self.cacheable = True
+
+
+_DTD_CACHE = {}
+_DTD_CACHE_MAXSIZE = 64
+
+
+def _is_dtd_cache_valid(entry, local_dtd_dir):
+    """Return True if all files and directories for a cached DTD are unchanged."""
+    if local_dtd_dir is not None:
+        try:
+            current_dir_mtime = os.stat(local_dtd_dir).st_mtime_ns
+        except OSError:
+            return False
+        if current_dir_mtime != entry.local_dir_mtime:
+            return False
+    elif entry.local_dir_mtime is not None:
+        return False
+    for path, mtime_ns, size in entry.file_stats:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        if st.st_mtime_ns != mtime_ns or st.st_size != size:
+            return False
+    return True
+
+
+def _build_minimal_dtd(gen_entities, default_attlists):
+    """Build a minimal DTD bytes buffer with only general entities and default attributes."""
+    if not gen_entities and not default_attlists:
+        return None
+    lines = []
+    for name, value in gen_entities.items():
+        escaped = (
+            value.replace("&", "&#38;")
+            .replace("%", "&#37;")
+            .replace('"', "&#34;")
+            .replace("\r", "&#13;")
+        )
+        lines.append(f'<!ENTITY {name} "{escaped}">')
+    for (elname, attname), (type_, default, required) in default_attlists.items():
+        escaped = (
+            default.replace("&", "&#38;")
+            .replace('"', "&#34;")
+            .replace("<", "&#60;")
+            .replace("\r", "&#13;")
+            .replace("\n", "&#10;")
+            .replace("\t", "&#9;")
+        )
+        if required:
+            lines.append(f'<!ATTLIST {elname} {attname} {type_} #FIXED "{escaped}">')
+        else:
+            lines.append(f'<!ATTLIST {elname} {attname} {type_} "{escaped}">')
+    return "\n".join(lines).encode("utf-8")
+
+
 class DataHandlerMeta(type):
     """A metaclass is needed until Python supports @classproperty."""
 
@@ -365,8 +473,10 @@ class DataHandler(metaclass=DataHandlerMeta):
         self.validating = validate
         self.ignore_errors = ignore_errors
         self.parser = expat.ParserCreate(namespace_separator=" ")
+        self.parser.buffer_text = True
         self.parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_ALWAYS)
         self.parser.XmlDeclHandler = self.xmlDeclHandler
+        self._dtd_recording = None
         self.schema_namespace = None
         self.namespace_level = Counter()
         self.namespace_prefix = {}
@@ -617,7 +727,7 @@ class DataHandler(metaclass=DataHandlerMeta):
                     parent.store(element)
                 self.element = element
                 self.parser.EndElementHandler = self.endElementHandler
-                self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+                self.parser.CharacterDataHandler = None
             elif name in ("ArticleIds", "History"):
                 del attrs["Name"]
                 allowed_tags = None  # allowed tags are unknown
@@ -638,7 +748,7 @@ class DataHandler(metaclass=DataHandlerMeta):
                     parent.store(element)
                 self.element = element
                 self.parser.EndElementHandler = self.endElementHandler
-                self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+                self.parser.CharacterDataHandler = None
             elif itemtype == "List":
                 del attrs["Name"]
                 allowed_tags = None  # allowed tags are unknown
@@ -652,7 +762,7 @@ class DataHandler(metaclass=DataHandlerMeta):
                     parent.store(element)
                 self.element = element
                 self.parser.EndElementHandler = self.endElementHandler
-                self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+                self.parser.CharacterDataHandler = None
             elif itemtype == "Integer":
                 self.parser.EndElementHandler = self.endIntegerElementHandler
                 self.parser.CharacterDataHandler = self.characterDataHandler
@@ -694,7 +804,7 @@ class DataHandler(metaclass=DataHandlerMeta):
                 parent.store(element)
             self.element = element
             self.parser.EndElementHandler = self.endElementHandler
-            self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+            self.parser.CharacterDataHandler = None
         else:
             # Element not found in DTD
             if tag == "processing-meta":
@@ -717,7 +827,7 @@ class DataHandler(metaclass=DataHandlerMeta):
             # this will not be stored in the record
             self.parser.StartElementHandler = self.startSkipElementHandler
             self.parser.EndElementHandler = self.endSkipElementHandler
-            self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+            self.parser.CharacterDataHandler = None
             self.level = 1
 
     def startRawElementHandler(self, name, attrs):
@@ -757,7 +867,7 @@ class DataHandler(metaclass=DataHandlerMeta):
         if element is not None:
             self.parser.StartElementHandler = self.startElementHandler
             self.parser.EndElementHandler = self.endElementHandler
-            self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+            self.parser.CharacterDataHandler = None
         data = "".join(self.data)
         self.data = []
         attributes = self.attributes
@@ -809,7 +919,7 @@ class DataHandler(metaclass=DataHandlerMeta):
         if element is not None:
             self.parser.StartElementHandler = self.startElementHandler
             self.parser.EndElementHandler = self.endElementHandler
-            self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+            self.parser.CharacterDataHandler = None
         data = "".join(self.data)
         if data == "":
             return
@@ -846,7 +956,7 @@ class DataHandler(metaclass=DataHandlerMeta):
             self.record = value
         else:
             self.parser.EndElementHandler = self.endElementHandler
-            self.parser.CharacterDataHandler = self.skipCharacterDataHandler
+            self.parser.CharacterDataHandler = None
             if value is None:
                 return
             element.store(value)
@@ -1183,12 +1293,73 @@ class DataHandler(metaclass=DataHandlerMeta):
         #       e.g. when NCBI starts referencing things on a new host
         #       from existing DTD files.
         #       Needs to be checked *prior* to appending to ``self.dtd_urls``.
-        self.verify_security(url, verify_hostname=not self.dtd_urls)
+        is_top_level = not self.dtd_urls
+        self.verify_security(url, verify_hostname=is_top_level)
+
+        if is_top_level:
+            cache_key = (url, DataHandler.local_dtd_dir, DataHandler.global_dtd_dir)
+            cached = _DTD_CACHE.get(cache_key)
+            if cached is not None and _is_dtd_cache_valid(
+                cached, DataHandler.local_dtd_dir
+            ):
+                for child_url in cached.child_urls:
+                    self.verify_security(child_url, verify_hostname=False)
+                self.constructors.update(cached.constructors)
+                self.strings.update(cached.strings)
+                self.items.update(cached.items)
+                self.errors.update(cached.errors)
+                if cached.minimal_dtd is not None:
+                    parser = self.parser.ExternalEntityParserCreate(context)
+                    parser.Parse(cached.minimal_dtd, True)
+                self.parser.StartElementHandler = self.startElementHandler
+                return 1
+        elif self._dtd_recording is not None:
+            self._dtd_recording.child_urls.append(url)
 
         # NOTE: Since ``self.dtd_urls`` being non-empty has security
         #       consequences with the check above, we use a ``finally`` wrap
         #       here, in order to guarantee that push and pop are matched.
         self.dtd_urls.append(url)
+        recording = None
+        prev_tables = None
+        if is_top_level:
+            recording = _DTDRecording()
+            self._dtd_recording = recording
+            prev_tables = (
+                self.constructors,
+                self.strings,
+                self.items,
+                self.errors,
+            )
+            self.constructors = {}
+            self.strings = {}
+            self.items = set()
+            self.errors = set()
+
+            def _record_entity(
+                entityName,
+                is_parameter_entity,
+                value,
+                base,
+                systemId,
+                publicId,
+                notationName,
+            ):
+                if not is_parameter_entity:
+                    if value is None:
+                        recording.cacheable = False
+                    elif entityName not in recording.gen_entities:
+                        recording.gen_entities[entityName] = value
+
+            def _record_attlist(elname, attname, type_, default, required):
+                if default is not None:
+                    key = (elname, attname)
+                    if key not in recording.default_attlists:
+                        recording.default_attlists[key] = (type_, default, required)
+
+            self.parser.EntityDeclHandler = _record_entity
+            self.parser.AttlistDeclHandler = _record_attlist
+
         try:
             # First, try to load the local version of the DTD file
             location, filename = os.path.split(systemId)
@@ -1206,13 +1377,84 @@ class DataHandler(metaclass=DataHandlerMeta):
                 handle.close()
                 self.save_dtd_file(filename, text)
                 handle = BytesIO(text)
+                if self._dtd_recording is not None:
+                    if DataHandler.local_dtd_dir is not None:
+                        saved_path = os.path.join(DataHandler.local_dtd_dir, filename)
+                        try:
+                            st = os.stat(saved_path)
+                        except OSError:
+                            self._dtd_recording.cacheable = False
+                        else:
+                            self._dtd_recording.file_stats.append(
+                                (saved_path, st.st_mtime_ns, st.st_size)
+                            )
+                    else:
+                        self._dtd_recording.cacheable = False
+            elif self._dtd_recording is not None:
+                path = getattr(handle, "name", None)
+                if isinstance(path, (str, bytes)):
+                    try:
+                        st = os.fstat(handle.fileno())
+                    except OSError:
+                        self._dtd_recording.cacheable = False
+                    else:
+                        self._dtd_recording.file_stats.append(
+                            (path, st.st_mtime_ns, st.st_size)
+                        )
+                else:
+                    self._dtd_recording.cacheable = False
 
             parser = self.parser.ExternalEntityParserCreate(context)
             parser.ElementDeclHandler = self.elementDecl
             parser.ParseFile(handle)
             handle.close()
+
+            if is_top_level and recording.cacheable:
+                local_dir_mtime = None
+                if DataHandler.local_dtd_dir is not None:
+                    try:
+                        local_dir_mtime = os.stat(DataHandler.local_dtd_dir).st_mtime_ns
+                    except OSError:
+                        recording.cacheable = False
+                if recording.cacheable:
+                    if len(_DTD_CACHE) >= _DTD_CACHE_MAXSIZE:
+                        _DTD_CACHE.pop(next(iter(_DTD_CACHE)))
+                    _DTD_CACHE[cache_key] = _CachedDTD(
+                        constructors=self.constructors.copy(),
+                        strings=self.strings.copy(),
+                        items=frozenset(self.items),
+                        errors=frozenset(self.errors),
+                        minimal_dtd=_build_minimal_dtd(
+                            recording.gen_entities, recording.default_attlists
+                        ),
+                        child_urls=tuple(recording.child_urls),
+                        file_stats=tuple(recording.file_stats),
+                        local_dir_mtime=local_dir_mtime,
+                    )
         finally:
             self.dtd_urls.pop()
+            if is_top_level:
+                self._dtd_recording = None
+                self.parser.EntityDeclHandler = None
+                self.parser.AttlistDeclHandler = None
+                (
+                    prev_constructors,
+                    prev_strings,
+                    prev_items,
+                    prev_errors,
+                ) = prev_tables
+                if prev_constructors:
+                    prev_constructors.update(self.constructors)
+                    self.constructors = prev_constructors
+                if prev_strings:
+                    prev_strings.update(self.strings)
+                    self.strings = prev_strings
+                if prev_items:
+                    prev_items.update(self.items)
+                    self.items = prev_items
+                if prev_errors:
+                    prev_errors.update(self.errors)
+                    self.errors = prev_errors
 
         self.parser.StartElementHandler = self.startElementHandler
         return 1

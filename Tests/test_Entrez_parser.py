@@ -8994,6 +8994,118 @@ class MalformedInputTest(unittest.TestCase):
             self.new_handler().elementDecl("Thing", model)
 
 
+class DTDCacheTest(unittest.TestCase):
+    """Tests for in-memory DTD caching in Bio.Entrez.Parser."""
+
+    def test_repeated_read_uses_cache(self):
+        """Repeated reads reuse cached DTD tables while preserving security checks."""
+        from Bio.Entrez import Parser
+
+        Parser._DTD_CACHE.clear()
+        with open(support.DATA / "Entrez" / "pubmed1.xml", "rb") as stream:
+            data = stream.read()
+
+        first = Entrez.read(BytesIO(data))
+
+        handler = Parser.DataHandler(validate=True, escape=False, ignore_errors=False)
+        handler.elementDecl = Mock(side_effect=handler.elementDecl)
+        handler.open_dtd_file = Mock(side_effect=handler.open_dtd_file)
+        handler.verify_security = Mock(side_effect=handler.verify_security)
+        second = handler.read(BytesIO(data))
+
+        self.assertEqual(first, second)
+        handler.elementDecl.assert_not_called()
+        handler.open_dtd_file.assert_not_called()
+        self.assertGreaterEqual(handler.verify_security.call_count, 1)
+        self.assertEqual(
+            handler.verify_security.call_args_list[0].kwargs,
+            {"verify_hostname": True},
+        )
+
+    def test_general_entity_expansion_on_cached_dtd(self):
+        """General entities expand identically when the DTD is served from cache."""
+        from Bio.Entrez import Parser
+
+        xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2024//EN"'
+            b' "https://dtd.nlm.nih.gov/ncbi/pubmed/out/pubmed_240101.dtd">\n'
+            b"<PubmedArticleSet><PubmedArticle>"
+            b'<MedlineCitation Status="MEDLINE"><PMID Version="1">1</PMID>'
+            b'<Article PubModel="Print">'
+            b"<ArticleTitle>&uuml;|&aopf;|&alpha;|&percnt;|&amp;|&lt;</ArticleTitle>"
+            b"</Article></MedlineCitation>"
+            b"</PubmedArticle></PubmedArticleSet>\n"
+        )
+        Parser._DTD_CACHE.clear()
+        first = Entrez.read(BytesIO(xml))
+        second = Entrez.read(BytesIO(xml))
+
+        expected = "ü|𝕒|α|%|&|<"
+        self.assertEqual(
+            first["PubmedArticle"][0]["MedlineCitation"]["Article"]["ArticleTitle"],
+            expected,
+        )
+        self.assertEqual(
+            second["PubmedArticle"][0]["MedlineCitation"]["Article"]["ArticleTitle"],
+            expected,
+        )
+
+    def test_directory_isolation_and_invalidation(self):
+        """Changing DataHandler.directory or editing a DTD file invalidates the cache."""
+        import tempfile
+
+        from Bio.Entrez import Parser
+
+        orig_dir = Parser.DataHandler.directory
+        xml_a = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<!DOCTYPE Root SYSTEM "https://www.ncbi.nlm.nih.gov/dtd/test_cache_iso.dtd">\n'
+            b"<Root><Alpha>hello</Alpha></Root>\n"
+        )
+        xml_b = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<!DOCTYPE Root SYSTEM "https://www.ncbi.nlm.nih.gov/dtd/test_cache_iso.dtd">\n'
+            b"<Root><Beta>world</Beta></Root>\n"
+        )
+        dtd_a = b"<!ELEMENT Root (Alpha)>\n<!ELEMENT Alpha (#PCDATA)>\n"
+        dtd_b = b"<!ELEMENT Root (Beta)>\n<!ELEMENT Beta (#PCDATA)>\n"
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as dir1,
+                tempfile.TemporaryDirectory() as dir2,
+            ):
+                Parser.DataHandler.directory = dir1
+                dtd1_path = os.path.join(
+                    Parser.DataHandler.local_dtd_dir, "test_cache_iso.dtd"
+                )
+                with open(dtd1_path, "wb") as handle:
+                    handle.write(dtd_a)
+                rec1 = Entrez.read(BytesIO(xml_a))
+                self.assertEqual(rec1["Alpha"], "hello")
+
+                # Switching directory isolates the cache
+                Parser.DataHandler.directory = dir2
+                dtd2_path = os.path.join(
+                    Parser.DataHandler.local_dtd_dir, "test_cache_iso.dtd"
+                )
+                with open(dtd2_path, "wb") as handle:
+                    handle.write(dtd_b)
+                rec2 = Entrez.read(BytesIO(xml_b))
+                self.assertEqual(rec2["Beta"], "world")
+                with self.assertRaises(Parser.ValidationError):
+                    Entrez.read(BytesIO(xml_a))
+
+                # Modifying the DTD file in-place invalidates the cached entry
+                with open(dtd2_path, "wb") as handle:
+                    handle.write(dtd_a + b"<!-- updated -->\n")
+                rec3 = Entrez.read(BytesIO(xml_a))
+                self.assertEqual(rec3["Alpha"], "hello")
+        finally:
+            Parser.DataHandler.directory = orig_dir
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
