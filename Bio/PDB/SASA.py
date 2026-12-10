@@ -203,40 +203,39 @@ class ShrakeRupley:
         radii += self.probe_radius
         twice_maxradii = np.max(radii) * 2
 
+        # Find all potentially overlapping atom pairs in a single KDTree pass
+        radii_list = radii.tolist()
+        neighbors: list[list[int]] = [[] for _ in range(n_atoms)]
+        for pair in kdt.neighbor_search(twice_maxradii):
+            i = pair.index1
+            j = pair.index2
+            if pair.radius < radii_list[i] + radii_list[j]:
+                neighbors[i].append(j)
+                neighbors[j].append(i)
+
         # Calculate ASAs
-        asa_array = np.zeros((n_atoms, 1), dtype=np.int64)
-        ptset = set(range(self.n_points))
-        for i in range(n_atoms):
-            r_i = radii[i]
-
-            # Move sphere to atom
-            s_on_i = (np.array(self._sphere, copy=True) * r_i) + coords[i]
-            available_set = ptset.copy()
-
-            # KDtree for sphere points
-            kdt_sphere = KDTree(s_on_i, 10)
-
-            # Iterate over neighbors of atom i
-            for jj in kdt.search(coords[i], twice_maxradii):
-                j = jj.index
-                if i == j:
-                    continue
-
-                if jj.radius < (r_i + radii[j]):
-                    # Remove overlapping points on sphere from available set
-                    available_set -= {
-                        pt.index for pt in kdt_sphere.search(coords[j], radii[j])
-                    }
-
-            asa_array[i] = len(available_set)  # update counts
+        # A sphere point (coords[i] + r_i * u) is occluded by neighbor j iff
+        # ||r_i * u - (coords[j] - coords[i])||^2 <= r_j^2, which simplifies
+        # for unit u to: u . rel_nbr >= (r_i^2 + ||rel_nbr||^2 - r_j^2) / (2 * r_i).
+        n_points = self.n_points
+        sphere = self._sphere.astype(np.float64)
+        radii_sq = radii * radii
+        asa_array = np.full(n_atoms, n_points, dtype=np.int64)
+        for i, nbrs in enumerate(neighbors):
+            if not nbrs:
+                continue
+            rel_nbr = coords[nbrs] - coords[i]
+            d_sq = (rel_nbr * rel_nbr).sum(axis=1)
+            thresh = (radii_sq[i] + d_sq - radii_sq[nbrs]) / (2.0 * radii_list[i])
+            asa_array[i] = n_points - (sphere @ rel_nbr.T >= thresh).any(axis=1).sum()
 
         # Convert accessible point count to surface area in A**2
-        f = radii * radii * (4 * np.pi / self.n_points)
-        asa_array = asa_array * f[:, np.newaxis]
+        f = radii * radii * (4 * np.pi / n_points)
+        asa_array = asa_array * f
 
         # Set atom .sasa
         for i, atom in enumerate(atoms):
-            atom.sasa = asa_array[i, 0]
+            atom.sasa = asa_array[i]
 
         # Aggregate values per entity level if necessary
         if level != "A":

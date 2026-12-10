@@ -741,6 +741,36 @@ class CenterOfMassTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not have any atoms"):
                     entity.radius_of_gyration()
 
+    def test_mixed_empty_and_populated_children(self):
+        """Empty residues/chains alongside populated ones do not break traversal."""
+        structure = Structure("s")
+        model = Model(0)
+        structure.add(model)
+
+        empty_chain = Chain("A")
+        empty_chain.add(Residue((" ", 1, " "), "ALA", "    "))
+        model.add(empty_chain)
+
+        chain = Chain("B")
+        chain.add(Residue((" ", 1, " "), "ALA", "    "))  # empty residue first
+        res = Residue((" ", 2, " "), "ALA", "    ")
+        res.add(
+            Atom.Atom("C1", np.array([0.0, 0.0, 0.0]), 0.0, 1.0, " ", " C1 ", 1, "C")
+        )
+        res.add(
+            Atom.Atom("C2", np.array([2.0, 0.0, 0.0]), 0.0, 1.0, " ", " C2 ", 2, "C")
+        )
+        chain.add(res)
+        chain.add(Residue((" ", 3, " "), "GLY", "    "))  # empty residue last
+        model.add(chain)
+
+        self.assertTrue(np.allclose(structure.center_of_mass(), [1.0, 0.0, 0.0]))
+        self.assertAlmostEqual(structure.radius_of_gyration(), 1.0, places=6)
+        self.assertTrue(
+            np.allclose(chain.center_of_mass(geometric=True), [1.0, 0.0, 0.0])
+        )
+        self.assertAlmostEqual(chain.radius_of_gyration(geometric=True), 1.0, places=6)
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

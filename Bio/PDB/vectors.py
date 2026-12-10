@@ -290,7 +290,9 @@ class Vector:
 
     def __mul__(self, other):
         """Return Vector.Vector (dot product)."""
-        return sum(self._ar * other._ar)
+        a, b, c = self._ar.tolist()
+        d, e, f = other._ar.tolist()
+        return a * d + b * e + c * f
 
     def __truediv__(self, x):
         """Return Vector(coords/a)."""
@@ -300,12 +302,9 @@ class Vector:
     def __pow__(self, other):
         """Return VectorxVector (cross product) or Vectorxscalar."""
         if isinstance(other, Vector):
-            a, b, c = self._ar
-            d, e, f = other._ar
-            c1 = np.linalg.det(np.array(((b, c), (e, f))))
-            c2 = -np.linalg.det(np.array(((a, c), (d, f))))
-            c3 = np.linalg.det(np.array(((a, b), (d, e))))
-            return Vector(c1, c2, c3)
+            a, b, c = self._ar.tolist()
+            d, e, f = other._ar.tolist()
+            return Vector(b * f - c * e, c * d - a * f, a * e - b * d)
         else:
             a = self._ar * np.array(other)
             return Vector(a)
@@ -324,11 +323,13 @@ class Vector:
 
     def norm(self):
         """Return vector norm."""
-        return np.sqrt(sum(self._ar * self._ar))
+        x, y, z = self._ar.tolist()
+        return math.sqrt(x * x + y * y + z * z)
 
     def normsq(self):
         """Return square of vector norm."""
-        return abs(sum(self._ar * self._ar))
+        x, y, z = self._ar.tolist()
+        return abs(x * x + y * y + z * z)
 
     def normalize(self):
         """Normalize the Vector object.
@@ -337,8 +338,9 @@ class Vector:
         If you need to chain function calls or create a new object
         use the ``normalized`` method.
         """
-        if self.norm():
-            self._ar = self._ar / self.norm()
+        n = self.norm()
+        if n:
+            self._ar = self._ar / n
 
     def normalized(self):
         """Return a normalized copy of the Vector.
@@ -359,9 +361,12 @@ class Vector:
         if n1 == 0 or n2 == 0:
             raise ValueError("Cannot calculate an angle with a zero-length vector")
         c = (self * other) / (n1 * n2)
-        # Take care of roundoff errors
-        c = np.clip(c, -1, 1)
-        return np.arccos(c)
+        # Take care of roundoff errors while preserving NaN
+        if c > 1.0:
+            c = 1.0
+        elif c < -1.0:
+            c = -1.0
+        return math.acos(c)
 
     def get_array(self):
         """Return (a copy of) the array of coordinates."""

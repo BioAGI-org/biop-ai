@@ -442,6 +442,43 @@ class VectorTests(unittest.TestCase):
         result = vector_to_axis(line, point)
         self.assertTrue(np.array_equal(result.get_array(), expected_result.get_array()))
 
+    def test_cross_and_dot_product(self):
+        """Test cross product (**) and dot product (*) on general 3D vectors."""
+        u = Vector(1.5, -2.0, 3.25)
+        v = Vector(-4.0, 0.5, 2.0)
+
+        cross = u**v
+        expected = np.cross(u.get_array(), v.get_array())
+        np.testing.assert_allclose(cross.get_array(), expected, rtol=0, atol=1e-15)
+        # Anticommutativity and orthogonality
+        np.testing.assert_allclose(
+            (v**u).get_array(), (-cross).get_array(), rtol=0, atol=1e-15
+        )
+        self.assertAlmostEqual(cross * u, 0.0, places=14)
+        self.assertAlmostEqual(cross * v, 0.0, places=14)
+        self.assertAlmostEqual(
+            u * v, float(np.dot(u.get_array(), v.get_array())), places=14
+        )
+        # Scalar and sequence multiplication via **
+        np.testing.assert_allclose(
+            (u**-2.0).get_array(), [-3.0, 4.0, -6.5], rtol=0, atol=1e-15
+        )
+        np.testing.assert_allclose(
+            (u ** (2, -1, 4)).get_array(), [3.0, 2.0, 13.0], rtol=0, atol=1e-15
+        )
+
+    def test_norm_and_zero_normalize(self):
+        """Test norm, normsq, and normalizing a zero vector."""
+        v = Vector(3.0, -4.0, 12.0)
+        self.assertEqual(v.normsq(), 169.0)
+        self.assertEqual(v.norm(), 13.0)
+
+        zero = Vector(0.0, 0.0, 0.0)
+        self.assertEqual(zero.norm(), 0.0)
+        self.assertEqual(zero.normsq(), 0.0)
+        zero.normalize()
+        np.testing.assert_array_equal(zero.get_array(), [0.0, 0.0, 0.0])
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

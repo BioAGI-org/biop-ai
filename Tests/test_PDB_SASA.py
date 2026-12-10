@@ -8,11 +8,16 @@
 """Unit tests for the Bio.PDB.SASA module: Surface Accessibility Calculations."""
 
 import copy
+import math
 import pathlib
 import unittest
 import warnings
 
+import numpy as np
+
 from Bio.PDB import PDBParser
+from Bio.PDB.Atom import Atom
+from Bio.PDB.Residue import Residue
 from Bio.PDB.SASA import ShrakeRupley
 
 DATADIR = pathlib.Path(__file__).parent / "PDB"
@@ -152,6 +157,63 @@ class TestShrakeRupley(unittest.TestCase):
         self.assertEqual(len(r.child_list), 0)
         with self.assertRaisesRegex(ValueError, "Entity has no child atoms"):
             sasa.compute(r)
+
+    def test_single_isolated_atom(self):
+        """A single atom with no neighbors gets its full probe-expanded sphere area."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        atom = Atom("CA", np.array([0.0, 0.0, 0.0]), 0.0, 1.0, " ", " CA ", 1, "C")
+        res.add(atom)
+
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+        sr.compute(res, level="R")
+
+        r = sr.radii_dict["C"] + 1.4
+        expected = 4.0 * math.pi * r * r
+        self.assertAlmostEqual(atom.sasa, expected, places=6)
+        self.assertAlmostEqual(res.sasa, expected, places=6)
+
+    def test_non_overlapping_atoms(self):
+        """Atoms separated beyond the sum of their expanded radii do not occlude each other."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        a1 = Atom("C1", np.array([0.0, 0.0, 0.0]), 0.0, 1.0, " ", " C1 ", 1, "C")
+        a2 = Atom("O1", np.array([20.0, 0.0, 0.0]), 0.0, 1.0, " ", " O1 ", 2, "O")
+        res.add(a1)
+        res.add(a2)
+
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+        sr.compute(res, level="R")
+
+        r1 = sr.radii_dict["C"] + 1.4
+        r2 = sr.radii_dict["O"] + 1.4
+        self.assertAlmostEqual(a1.sasa, 4.0 * math.pi * r1 * r1, places=6)
+        self.assertAlmostEqual(a2.sasa, 4.0 * math.pi * r2 * r2, places=6)
+        self.assertAlmostEqual(res.sasa, a1.sasa + a2.sasa, places=6)
+
+    def test_coincident_atoms(self):
+        """Coincident atoms: equal radii fully occlude each other; larger encloses smaller."""
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+
+        # Equal radii at identical coordinates -> both fully occluded
+        res_eq = Residue((" ", 1, " "), "ALA", " ")
+        a1 = Atom("C1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " C1 ", 1, "C")
+        a2 = Atom("C2", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " C2 ", 2, "C")
+        res_eq.add(a1)
+        res_eq.add(a2)
+        sr.compute(res_eq, level="R")
+        self.assertEqual(a1.sasa, 0.0)
+        self.assertEqual(a2.sasa, 0.0)
+        self.assertEqual(res_eq.sasa, 0.0)
+
+        # Different radii at identical coordinates -> smaller occluded, larger fully exposed
+        res_diff = Residue((" ", 2, " "), "ALA", " ")
+        small = Atom("H1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " H1 ", 1, "H")
+        large = Atom("S1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " S1 ", 2, "S")
+        res_diff.add(small)
+        res_diff.add(large)
+        sr.compute(res_diff, level="R")
+        r_large = sr.radii_dict["S"] + 1.4
+        self.assertEqual(small.sasa, 0.0)
+        self.assertAlmostEqual(large.sasa, 4.0 * math.pi * r_large * r_large, places=6)
 
 
 if __name__ == "__main__":
