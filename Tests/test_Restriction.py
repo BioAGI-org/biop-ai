@@ -18,16 +18,20 @@ from Bio.Restriction import BsaI
 from Bio.Restriction import BsaXI
 from Bio.Restriction import BsmBI
 from Bio.Restriction import BspCNI
+from Bio.Restriction import BstXI
 from Bio.Restriction import CommOnly
 from Bio.Restriction import EarI
+from Bio.Restriction import EcoBLMcrX
 from Bio.Restriction import EcoRI
 from Bio.Restriction import EcoRV
 from Bio.Restriction import FormattedSeq
 from Bio.Restriction import KpnI
 from Bio.Restriction import McrI
 from Bio.Restriction import MluCI
+from Bio.Restriction import MspJI
 from Bio.Restriction import NdeI
 from Bio.Restriction import NonComm
+from Bio.Restriction import NotI
 from Bio.Restriction import Restriction
 from Bio.Restriction import RestrictionBatch
 from Bio.Restriction import SmaI
@@ -622,6 +626,83 @@ class TestPrintOutputs(unittest.TestCase):
         self.assertEqual(
             repr(batch),
             "RestrictionBatch(['Asp718I', 'EcoRI', 'KpnI', 'SmaI', 'SnaI'])",
+        )
+
+
+class TestSearchEdgeCases(unittest.TestCase):
+    """Tests for batch deduplication, overlapping, ambiguous, and circular search."""
+
+    def test_isoschizomers_different_cut_sites(self):
+        """Test batch deduplication preserves distinct cut sites for neoschizomers."""
+        seq = Seq("AAAAGGTACCAAAA")
+        batch = RestrictionBatch([KpnI, Asp718I, Acc65I])
+        hits = batch.search(seq)
+        self.assertEqual(hits[KpnI], [10])
+        self.assertEqual(hits[Asp718I], [6])
+        self.assertEqual(hits[Acc65I], [6])
+        # Returned lists must be independent per enzyme.
+        hits[Asp718I].append(999)
+        self.assertEqual(hits[Acc65I], [6])
+
+    def test_overlapping_matches_in_batch(self):
+        """Test overlapping matches for palindromic and non-palindromic sites."""
+        seq = Seq("CATGCACGCATGCATGCACGC")
+        batch = RestrictionBatch([SphI])
+        self.assertEqual(batch.search(seq)[SphI], [13, 17])
+
+        # Overlapping non-palindromic EarI sites on opposite strands
+        seq_ear = Seq("AAAACTCTTCGAAGAGAAAA")
+        self.assertEqual(
+            RestrictionBatch([EarI]).search(seq_ear)[EarI],
+            EarI.search(seq_ear),
+        )
+
+    def test_ambiguous_nonpalindromic_same_start(self):
+        """Test forward-branch priority when both strands match at the same index."""
+        # MspJI (CNNR): both C..[AG] and [CT]..G match "CAAG" at the same start.
+        seq_mspji = Seq("AAAAAAAAAA" + "CAAG" + "AAAAAAAAAAAAAAAAAAAA")
+        self.assertEqual(MspJI.search(seq_mspji), [24])
+        self.assertEqual(
+            RestrictionBatch([MspJI]).search(seq_mspji)[MspJI],
+            [24],
+        )
+        self.assertEqual(
+            RestrictionBatch([MspJI]).search(seq_mspji, linear=False)[MspJI],
+            MspJI.search(seq_mspji, linear=False),
+        )
+
+        # EcoBLMcrX (RCSRC): both branches match "GCGGC" at the same start.
+        seq_ecobl = Seq("AAAAAAAAAA" + "GCGGC" + "AAAAAAAAAAAAAAAAAAAA")
+        self.assertEqual(EcoBLMcrX.search(seq_ecobl), [13])
+        self.assertEqual(
+            RestrictionBatch([EcoBLMcrX]).search(seq_ecobl)[EcoBLMcrX],
+            [13],
+        )
+
+    def test_circular_boundary_wrapping_mixed_sizes(self):
+        """Test circular wrap caching across enzymes with different site sizes."""
+        # EcoRI (size 6) wraps across the circular origin (ends with G, starts with AATTC).
+        # BstXI (size 12) wraps across the origin if CCAAACGTTGG is split, here tested too.
+        seq = Seq("AATTCAAAAAGCGGCCGCAAAAAG")
+        batch = RestrictionBatch([EcoRI, NotI, BstXI])
+        hits = batch.search(seq, linear=False)
+        self.assertEqual(hits[EcoRI], [1])
+        self.assertEqual(hits[NotI], [13])
+        self.assertEqual(hits[BstXI], [])
+
+        # Topology change on FormattedSeq must be respected.
+        fseq = FormattedSeq(seq, linear=False)
+        self.assertEqual(EcoRI.search(fseq), [1])
+        fseq.linearise()
+        self.assertEqual(EcoRI.search(fseq), [])
+        fseq.circularise()
+        self.assertEqual(EcoRI.search(fseq), [1])
+
+        # Short circular sequence shorter than the recognition site size.
+        short_seq = Seq("GAAT")
+        self.assertEqual(
+            RestrictionBatch([EcoRI, BstXI]).search(short_seq, linear=False),
+            {EcoRI: [], BstXI: []},
         )
 
 
