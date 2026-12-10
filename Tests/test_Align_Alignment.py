@@ -4265,6 +4265,77 @@ assert (counts.identities, counts.mismatches) == (9, 1), counts
 class TestAlignmentVectorizedPaths(unittest.TestCase):
     """Tests for vectorized Alignment and MultipleSeqAlignment methods and fallbacks."""
 
+    def peak_memory(self, function):
+        """Return the result of function() and the peak memory it allocated."""
+        import tracemalloc
+
+        if tracemalloc.is_tracing():
+            self.skipTest("tracemalloc was already tracing")
+        tracemalloc.start()
+        try:
+            result = function()
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        return result, peak
+
+    @unittest.skipUnless(
+        platform.python_implementation() == "CPython", "needs tracemalloc"
+    )
+    def test_substitutions_skip_insertions(self):
+        # Only the 4 aligned letters are read; the 10 Mb insertion is not.
+        length = 10_000_000
+        sequence = Seq({0: b"AC", length + 2: b"GT"}, length=length + 4)
+        coordinates = np.array([[0, 2, length + 2, length + 4], [0, 2, 2, 4]])
+        alignment = Align.Alignment([sequence, Seq("ACGT")], coordinates)
+        m, peak = self.peak_memory(lambda: alignment.substitutions)
+        self.assertEqual(np.trace(m), 4.0)
+        self.assertEqual(m.sum(), 4.0)
+        self.assertLess(peak, 1_000_000)
+
+    @unittest.skipUnless(
+        platform.python_implementation() == "CPython", "needs tracemalloc"
+    )
+    def test_indices_frequencies_memory(self):
+        # No temporaries the size of the whole alignment beyond the output
+        length = 100_000
+        rng = np.random.default_rng(0)
+        letters = np.frombuffer(b"ACGT", np.uint8)
+        sequences = [Seq(rng.choice(letters, length).tobytes()) for _ in range(8)]
+        half = length // 2
+        coordinates = np.array(
+            [[0, half, half, length]] * 4 + [[0, half, length, length]] * 4
+        )
+        alignment = Align.Alignment(sequences, coordinates)
+        indices, peak = self.peak_memory(lambda: alignment.indices)
+        self.assertEqual(indices.shape, (8, 150_000))
+        self.assertLess(peak, 3 * indices.nbytes)
+        frequencies, peak = self.peak_memory(lambda: alignment.frequencies)
+        self.assertEqual(sorted(frequencies), ["-", "A", "C", "G", "T"])
+        self.assertLess(peak, 4 * sum(row.nbytes for row in frequencies.values()))
+
+    def test_msa_substitutions_non_ascii_bytes(self):
+        # Seq(b"\xe9A") is not text; the original loop raises on it
+        r1 = SeqRecord(Seq(b"\xe9A"), id="s1")
+        r2 = SeqRecord(Seq(b"AA"), id="s2")
+        msa = Align.MultipleSeqAlignment([r1, r2])
+        with self.assertRaises(UnicodeDecodeError):
+            msa.substitutions
+
+    def test_msa_substitutions_weight_subclass(self):
+        # Weights that are not built-in floats or ints take the original loop
+        class Weight(float):
+            def __mul__(self, other):
+                return 100.0
+
+            __rmul__ = __mul__
+
+        r1 = SeqRecord(Seq("AC"), id="s1", annotations={"weight": Weight(0.5)})
+        r2 = SeqRecord(Seq("AC"), id="s2", annotations={"weight": 0.5})
+        m = Align.MultipleSeqAlignment([r1, r2]).substitutions
+        self.assertEqual(m["A", "A"], 100.0)
+        self.assertEqual(m["C", "C"], 100.0)
+
     def test_msa_weighted_substitutions(self):
         r1 = SeqRecord(Seq("GTATC"), id="s1", annotations={"weight": 0.5})
         r2 = SeqRecord(Seq("AT--C"), id="s2", annotations={"weight": 0.8})
@@ -4402,9 +4473,10 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
             self.assertEqual(m["C", "C"], 0.0)
 
     def test_msa_substitutions_edge_cases(self):
-        # Empty MSA
+        # Empty MSA raises, as the original loop does
         empty = Align.MultipleSeqAlignment([])
-        self.assertEqual(empty.substitutions.shape, (0, 0))
+        with self.assertRaises(TypeError):
+            empty.substitutions
         # Single sequence MSA
         single = Align.MultipleSeqAlignment([SeqRecord(Seq("AC-GT"), id="s1")])
         m = single.substitutions
@@ -4501,11 +4573,14 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         self.assertEqual(m["G", "T"], 1.0)
 
     def test_empty_and_partially_defined_alignments(self):
-        # Empty alignment
+        # Empty alignment: same results and errors as the original loops
         empty = Align.Alignment([])
-        self.assertEqual(np.asarray(empty).shape, (0, 0))
-        self.assertEqual(empty.frequencies, {})
-        self.assertEqual(empty.indices.shape, (0, 0))
+        with self.assertRaises(ValueError):
+            np.asarray(empty)
+        with self.assertRaises(ValueError):
+            empty.frequencies
+        with self.assertRaises(IndexError):
+            empty.indices
         self.assertEqual(empty.inverse_indices, [])
         self.assertEqual(empty.substitutions.shape, (0, 0))
 
