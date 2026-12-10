@@ -452,45 +452,6 @@ _GC_WALLACE_BASESET = frozenset(_GC_WALLACE_BASES)
 _NN_BASES = ("A", "C", "G", "T", "I")
 _NN_BASESET = frozenset(_NN_BASES)
 _DNA_COMPLEMENT_TABLE = str.maketrans("ACGT", "TGCA")
-_BUILTIN_NN_TABLE_IDS = frozenset(
-    id(t)
-    for t in (
-        DNA_NN1,
-        DNA_NN2,
-        DNA_NN3,
-        DNA_NN4,
-        RNA_NN1,
-        RNA_NN2,
-        RNA_NN3,
-        R_DNA_NN1,
-    )
-)
-_BUILTIN_IMM_TABLE_IDS = frozenset((id(DNA_IMM1),))
-_PAIR_TABLE_CACHE: dict[
-    tuple[int, int], dict[tuple[str, str, str, str], tuple[float, float]]
-] = {}
-
-
-def _get_pair_table(nn_table, imm_table):
-    """Return a cached merged dinucleotide lookup dict for built-in tables (PRIVATE)."""
-    key = (id(nn_table), id(imm_table))
-    if key[0] not in _BUILTIN_NN_TABLE_IDS or key[1] not in _BUILTIN_IMM_TABLE_IDS:
-        return None
-    pair_table = _PAIR_TABLE_CACHE.get(key)
-    if pair_table is not None:
-        return pair_table
-    pair_table = {}
-    # Insert in reverse precedence order:
-    # imm_table[fwd] > imm_table[rev] > nn_table[fwd] > nn_table[rev]
-    for table in (nn_table, imm_table):
-        for k, v in table.items():
-            if len(k) == 5 and k[2] == "/":
-                pair_table[(k[4], k[3], k[1], k[0])] = v
-        for k, v in table.items():
-            if len(k) == 5 and k[2] == "/":
-                pair_table[(k[0], k[1], k[3], k[4])] = v
-    _PAIR_TABLE_CACHE[key] = pair_table
-    return pair_table
 
 
 def _check(seq, method):
@@ -1128,34 +1089,23 @@ def Tm_NN(
     delta_s += nn_table["init_G/C"][d_s] * GC
 
     # Finally, the 'zipping'
-    pair_table = _get_pair_table(nn_table, imm_table)
-    if pair_table is not None:
-        pair_get = pair_table.get
-        for key in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
-            val = pair_get(key)
-            if val is not None:
-                delta_h += val[0]
-                delta_s += val[1]
-            else:
-                _key_error(f"{key[0]}{key[1]}/{key[2]}{key[3]}", strict)
-    else:
-        imm_get = imm_table.get
-        nn_get = nn_table.get
-        for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
-            neighbors = f"{a1}{a2}/{b1}{b2}"
-            val = imm_get(neighbors)
+    imm_get = imm_table.get
+    nn_get = nn_table.get
+    for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
+        neighbors = f"{a1}{a2}/{b1}{b2}"
+        val = imm_get(neighbors)
+        if val is None:
+            rev = f"{b2}{b1}/{a2}{a1}"
+            val = imm_get(rev)
             if val is None:
-                rev = f"{b2}{b1}/{a2}{a1}"
-                val = imm_get(rev)
+                val = nn_get(neighbors)
                 if val is None:
-                    val = nn_get(neighbors)
+                    val = nn_get(rev)
                     if val is None:
-                        val = nn_get(rev)
-                        if val is None:
-                            _key_error(neighbors, strict)
-                            continue
-            delta_h += val[0]
-            delta_s += val[1]
+                        _key_error(neighbors, strict)
+                        continue
+        delta_h += val[0]
+        delta_s += val[1]
 
     k = (dnac1 - (dnac2 / 2.0)) * 1e-9
     if selfcomp:

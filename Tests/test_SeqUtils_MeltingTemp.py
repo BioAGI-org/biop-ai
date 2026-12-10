@@ -1050,6 +1050,18 @@ class MakeTableTests(unittest.TestCase):
         tm_rev = mt.Tm_NN(seq, imm_table=custom_imm_rev, saltcorr=0)
         self.assertAlmostEqual(tm_rev, tm_fwd, places=8)
 
+    def test_builtin_table_edited_in_place(self):
+        """Tm_NN reads the built-in tables live, so in-place edits take effect."""
+        seq = "ACGTAAGC"
+        before = mt.Tm_NN(seq)
+        old_value = mt.DNA_NN3["AA/TT"]
+        try:
+            mt.DNA_NN3["AA/TT"] = (-1.0, -1.0)
+            self.assertAlmostEqual(mt.Tm_NN(seq), 5.55, places=2)
+        finally:
+            mt.DNA_NN3["AA/TT"] = old_value
+        self.assertAlmostEqual(mt.Tm_NN(seq), before, places=8)
+
     def test_check_and_auto_complement_with_rna_and_inosine(self):
         """_check strips non-letters, converts U->T, and auto-complement handles I."""
         self.assertEqual(mt._check("10 acgu-I 20", "Tm_NN"), "ACGTI")

@@ -1376,7 +1376,6 @@ class GC123AndLCCTests(unittest.TestCase):
             seq_str,
             Seq(seq_str),
             MutableSeq(seq_str),
-            SeqRecord(Seq(seq_str)),
         ):
             with self.subTest(seq_type=type(obj).__name__):
                 actual = lcc_mult(obj, wsize)
@@ -1384,6 +1383,22 @@ class GC123AndLCCTests(unittest.TestCase):
                 for v1, v2 in zip(expected, actual):
                     self.assertAlmostEqual(v1, v2, places=12)
         self.assertEqual(lcc_mult("AAAAAAA", 4), [0.0, 0.0, 0.0, 0.0])
+
+    def test_lcc_input_handling_unchanged(self):
+        # bytes are not converted with str(), which would score their repr
+        with self.assertRaises(TypeError):
+            lcc_simp(b"ACGTACGT")
+        with self.assertRaises(TypeError):
+            lcc_mult(b"ACGTACGT", 3)
+        # No first window
+        with self.assertRaises(IndexError):
+            lcc_mult("", 3)
+        with self.assertRaises(IndexError):
+            lcc_mult("ACGT", 0)
+        # A window with no A, C, G or T scores int 0, not -0.0
+        for value in [lcc_simp(""), lcc_simp("NNNN"), *lcc_mult("NNNN", 2)]:
+            self.assertIsInstance(value, int)
+            self.assertEqual(value, 0)
 
 
 if __name__ == "__main__":

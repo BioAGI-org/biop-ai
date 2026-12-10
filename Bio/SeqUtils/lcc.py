@@ -9,6 +9,9 @@
 
 import math
 
+from Bio.Seq import MutableSeq
+from Bio.Seq import Seq
+
 
 def lcc_mult(seq, wsize):
     """Calculate Local Composition Complexity (LCC) values over sliding window.
@@ -24,8 +27,10 @@ def lcc_mult(seq, wsize):
     value of previous window as a base to compute the next one.
     """
     l4 = math.log(4)
-    s = str(seq.seq if hasattr(seq, "seq") else seq).upper()
-    compone = [0.0] + [
+    s = seq.upper()
+    if isinstance(s, (Seq, MutableSeq)):
+        s = str(s)  # much faster to slice and iterate
+    compone = [0] + [
         ((i + 1) / wsize) * math.log((i + 1) / wsize) / l4 for i in range(wsize)
     ]
     window = s[:wsize]
@@ -33,6 +38,9 @@ def lcc_mult(seq, wsize):
     cant_c = window.count("C")
     cant_t = window.count("T")
     cant_g = window.count("G")
+    if not s or wsize < 1:
+        # No first window to slide from (as before, an IndexError)
+        raise IndexError("string index out of range")
     term_a = compone[cant_a]
     term_c = compone[cant_c]
     term_t = compone[cant_t]
@@ -93,12 +101,12 @@ def lcc_simp(seq):
     Andrzej K Konopka (2005) Sequence Complexity and Composition
     https://doi.org/10.1038/npg.els.0005260
     """
-    s = str(seq.seq if hasattr(seq, "seq") else seq).upper()
-    wsize = len(s)
+    wsize = len(seq)
+    seq = seq.upper()
     l4 = math.log(4)
-    total = 0.0
+    total = 0
     for base in ("A", "C", "T", "G"):
-        count = s.count(base)
+        count = seq.count(base)
         if count:
             freq = count / wsize
             total += freq * math.log(freq) / l4

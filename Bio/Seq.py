@@ -3074,7 +3074,10 @@ def _get_fast_codon_table(
     fast_table = {}
     if stop_symbol is not None:
         for codon in codon_table.stop_codons:
-            if len(codon) == 3:
+            # A stop codon the full table can resolve (e.g. TAR in the
+            # dual-coding table 28) translates to its amino acid, as in the
+            # slow path below, which tries forward_table before stop_codons.
+            if len(codon) == 3 and codon not in forward_table:
                 fast_table[(codon[0], codon[1], codon[2])] = stop_symbol
     for codon, aa in base_forward.items():
         if len(codon) == 3:

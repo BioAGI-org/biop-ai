@@ -15,6 +15,7 @@ import support
 
 from Bio import BiopythonWarning
 from Bio import SeqIO
+from Bio.Data.CodonTable import ambiguous_generic_by_id
 from Bio.Data.CodonTable import CodonTable
 from Bio.Data.CodonTable import TranslationError
 from Bio.Data.IUPACData import ambiguous_dna_values
@@ -761,6 +762,28 @@ class StringMethodTests(unittest.TestCase):
             self.assertEqual(str(Seq("ATGTAATAG").translate(table=28, cds=True)), "MQ")
         with self.assertRaises(ValueError):
             Seq("ATGTAATAG").translate(table=28, to_stop=True)
+        # Ambiguous stop codons the table resolves to an amino acid (or X)
+        # in dual-coding tables 28 and 31 are not translated as stops
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", BiopythonWarning)
+            self.assertEqual(str(Seq("TARTRAUAR").translate(table=28)), "QXQ")
+            self.assertEqual(str(Seq("tartra").translate(table=28)), "QX")
+            self.assertEqual(
+                str(Seq("TARTRA").translate(table=28, stop_symbol="@")), "QX"
+            )
+            self.assertEqual(str(Seq("TAR").translate(table=31)), "E")
+            # Every listed stop codon of every table, one codon at a time
+            for table_id, table in ambiguous_generic_by_id.items():
+                for codon in table.stop_codons:
+                    if codon in table.forward_table:
+                        expected = table.forward_table[codon]
+                    else:
+                        expected = "@"
+                    with self.subTest(table=table_id, codon=codon):
+                        self.assertEqual(
+                            str(Seq(codon).translate(table=table_id, stop_symbol="@")),
+                            expected,
+                        )
         # Invalid codon still raises TranslationError
         with self.assertRaises(TranslationError):
             Seq("ATGTA?TTT").translate()
