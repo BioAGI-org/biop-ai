@@ -766,23 +766,8 @@ class BgzfReader:
         """Read method for the BGZF module."""
         if size < 0:
             raise NotImplementedError("Don't be greedy, that could be massive!")
-        if not size or not self._block_raw_length:
-            return "" if self._text else b""
 
-        # Fast path, the loop's first case: all within the current block.
-        # It skips building and joining a list (about 20% faster on reads).
-        if self._within_block_offset + size <= len(self._buffer):
-            # This may leave us right at the end of a block
-            # (lazy loading, don't load the next block unless we have too)
-            data = self._buffer[
-                self._within_block_offset : self._within_block_offset + size
-            ]
-            self._within_block_offset += size
-            if not data:
-                raise ValueError("Must be at least 1 byte")
-            return data
-
-        chunks = []
+        chunks = None  # Only made if the read spans blocks
         while size and self._block_raw_length:
             if self._within_block_offset + size <= len(self._buffer):
                 # This may leave us right at the end of a block
@@ -793,25 +778,34 @@ class BgzfReader:
                 self._within_block_offset += size
                 if not data:
                     raise ValueError("Must be at least 1 byte")
+                if chunks is None:
+                    return data  # The usual case, all within one block
                 chunks.append(data)
                 break
             else:
                 data = self._buffer[self._within_block_offset :]
                 size -= len(data)
                 self._load_block()  # will reset offsets
+                if chunks is None:
+                    chunks = []
                 chunks.append(data)
 
-        return ("" if self._text else b"").join(chunks)
+        return ("" if self._text else b"").join(chunks or ())
 
     def readline(self):
         """Read a single line for the BGZF file."""
-        if not self._block_raw_length:
-            return "" if self._text else b""
-
-        # Fast path, the loop's two newline cases on the current block.
-        # It skips building and joining a list (about 15% faster per line).
-        i = self._buffer.find(self._newline, self._within_block_offset)
-        if i != -1:
+        chunks = None  # Only made if the line spans blocks
+        while self._block_raw_length:
+            i = self._buffer.find(self._newline, self._within_block_offset)
+            # Three cases to consider,
+            if i == -1:
+                # No newline, need to read in more data
+                data = self._buffer[self._within_block_offset :]
+                self._load_block()  # will reset offsets
+                if chunks is None:
+                    chunks = []
+                chunks.append(data)
+                continue
             if i + 1 == len(self._buffer):
                 # Found new line, but right at end of block (SPECIAL)
                 data = self._buffer[self._within_block_offset :]
@@ -819,41 +813,17 @@ class BgzfReader:
                 self._load_block()  # will reset offsets
                 if not data:
                     raise ValueError("Must be at least 1 byte")
-                return data
-            # Found new line, not at end of block (easy case, no IO)
-            data = self._buffer[self._within_block_offset : i + 1]
-            self._within_block_offset = i + 1
-            # assert data.endswith(self._newline)
-            return data
-
-        # No newline in current block, accumulate across blocks
-        chunks = [self._buffer[self._within_block_offset :]]
-        self._load_block()  # will reset offsets
-        while self._block_raw_length:
-            i = self._buffer.find(self._newline, self._within_block_offset)
-            # Three cases to consider,
-            if i == -1:
-                # No newline, need to read in more data
-                chunks.append(self._buffer[self._within_block_offset :])
-                self._load_block()  # will reset offsets
-            elif i + 1 == len(self._buffer):
-                # Found new line, but right at end of block (SPECIAL)
-                data = self._buffer[self._within_block_offset :]
-                # Must now load the next block to ensure tell() works
-                self._load_block()  # will reset offsets
-                if not data:
-                    raise ValueError("Must be at least 1 byte")
-                chunks.append(data)
-                break
             else:
                 # Found new line, not at end of block (easy case, no IO)
                 data = self._buffer[self._within_block_offset : i + 1]
                 self._within_block_offset = i + 1
                 # assert data.endswith(self._newline)
-                chunks.append(data)
-                break
+            if chunks is None:
+                return data  # The usual case, all within one block
+            chunks.append(data)
+            break
 
-        return ("" if self._text else b"").join(chunks)
+        return ("" if self._text else b"").join(chunks or ())
 
     def __next__(self):
         """Return the next line."""
@@ -977,11 +947,11 @@ class BgzfWriter:
             # On output we could probably allow any encoding, as we
             # don't care about splitting unicode characters between blocks
             data = data.encode("latin-1")
-        # Appending through a memoryview copies the raw bytes of any buffer,
-        # even one whose items are wider than a byte (e.g. array("i")), and
-        # rejects non-buffers such as lists, as the old bytes concat did.
-        with memoryview(data) as view:
-            self._buffer += view
+        # This copies the raw bytes of any buffer, even one whose items are
+        # wider than a byte (e.g. array("i")), and rejects non-buffers such
+        # as lists, as the old bytes concat did. Calling __iadd__ directly
+        # stops a reflected add (e.g. a numpy array's) replacing the buffer.
+        self._buffer.__iadd__(data)
         if len(self._buffer) >= _bgzf_block_size:
             self._write_full_blocks()
 

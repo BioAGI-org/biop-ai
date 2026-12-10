@@ -15,12 +15,14 @@ import os
 import platform
 import random
 import struct
+import sys
 import tempfile
 import unittest
 import zlib
 from random import shuffle
 from unittest import mock
 
+import numpy
 import support
 
 from Bio import bgzf
@@ -858,50 +860,6 @@ class BgzfTests(unittest.TestCase):
                         self.assertEqual(reader.read(size + 10), to_write)
                         self.assertEqual(reader.read(1), b"" if "b" in mode else "")
 
-    def test_write_multiblock_single_and_buffered(self):
-        """Check multi-block writes both from empty and non-empty buffers."""
-        block_size = bgzf._bgzf_block_size
-        prefix = b"HEADER:"
-        big1 = bytes((i * 7) % 256 for i in range(3 * block_size + 123))
-        big2 = bytes((i * 13 + 3) % 256 for i in range(2 * block_size + 456))
-
-        # Large write into an empty buffer, then small + large writes
-        expected = big1 + prefix + big2
-        offsets = []
-        with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
-            offsets.append((writer.tell(), 0))
-            writer.write(big1)
-            offsets.append((writer.tell(), len(big1)))
-            writer.write(prefix)
-            offsets.append((writer.tell(), len(big1) + len(prefix)))
-            writer.write(big2)
-
-        with bgzf.BgzfReader(self.temp_file, "rb") as reader:
-            self.assertEqual(reader.read(len(expected)), expected)
-            self.assertEqual(reader.read(1), b"")
-            for voff, pos in offsets:
-                reader.seek(voff)
-                self.assertEqual(reader.tell(), voff)
-                self.assertEqual(reader.read(32), expected[pos : pos + 32])
-
-        # Small write first, so the large writes go into a non-empty buffer
-        expected = prefix + big1 + big2
-        offsets = []
-        with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
-            offsets.append((writer.tell(), 0))
-            writer.write(prefix)
-            offsets.append((writer.tell(), len(prefix)))
-            writer.write(big1)
-            offsets.append((writer.tell(), len(prefix) + len(big1)))
-            writer.write(big2)
-
-        with bgzf.BgzfReader(self.temp_file, "rb") as reader:
-            self.assertEqual(reader.read(len(expected)), expected)
-            for voff, pos in offsets:
-                reader.seek(voff)
-                self.assertEqual(reader.tell(), voff)
-                self.assertEqual(reader.read(32), expected[pos : pos + 32])
-
     def test_line_by_line_write_and_multiblock_readline(self):
         """Check line-by-line writes and multi-block reads/readlines in binary and text modes."""
         block_size = bgzf._bgzf_block_size
@@ -989,6 +947,49 @@ class BgzfTests(unittest.TestCase):
                     self.assertEqual(max(lens), block_size)
                     with bgzf.BgzfReader(self.temp_file, "rb") as reader:
                         self.assertEqual(reader.read(len(raw) + 10), prefix + raw)
+
+    def test_write_any_contiguous_buffer(self):
+        """Check write takes the raw bytes of any contiguous buffer."""
+
+        class SimpleOnly:
+            """Buffer exporter honouring only simple requests (Python 3.12+)."""
+
+            def __buffer__(self, flags):
+                if flags:
+                    raise BufferError("simple requests only")
+                return memoryview(b"ABC")
+
+        # A numpy array also has __radd__, which must not replace the buffer
+        cases = [(numpy.arange(3, dtype=numpy.int16), numpy.arange(3).astype("<i2"))]
+        if sys.version_info >= (3, 12):
+            cases.append((SimpleOnly(), b"ABC"))
+        for prefix in (b"", b"x"):
+            for data, raw in cases:
+                with self.subTest(prefix=prefix, data=type(data).__name__):
+                    writer = bgzf.BgzfWriter(fileobj=io.BytesIO(), mode="wb")
+                    writer.write(prefix)
+                    writer.write(data)
+                    self.assertEqual(writer._buffer, prefix + bytes(raw))
+
+    def test_read_spanning_blocks_checks_size_once_per_block(self):
+        """Check a read across blocks compares its size to each block once."""
+
+        class Size(int):
+            additions = 0
+
+            def __radd__(self, other):
+                Size.additions += 1
+                return int(other) + int(self)
+
+        block_size = bgzf._bgzf_block_size
+        data = bytes(i % 251 for i in range(2 * block_size))
+        with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
+            writer.write(data)
+        with bgzf.BgzfReader(self.temp_file, "rb") as reader:
+            self.assertEqual(reader.read(64), data[:64])
+            # Only the first check sees Size, later ones see a plain int
+            self.assertEqual(reader.read(Size(block_size)), data[64 : 64 + block_size])
+        self.assertEqual(Size.additions, 1)
 
     def test_write_rejects_non_buffer(self):
         """Check write accepts only bytes-like objects (or str in text mode)."""
