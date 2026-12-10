@@ -115,17 +115,88 @@ class _RestrictedDict(dict[str, Sequence[Any]]):
             self[key] = value
 
 
+_IMMUTABLE_ANNOTATION_TYPES: frozenset[type] = frozenset(
+    {str, int, float, bytes, bool, type(None)}
+)
+_MAX_FAST_COPY_DEPTH = 16
+
+
+class _FallbackDeepCopy(Exception):
+    """Sentinel raised when fast annotation copying must fall back to deepcopy."""
+
+
+def _fast_copy_annotation_value(value: Any, depth: int) -> Any:
+    """Fast-path deep copy for plain containers and immutable values (PRIVATE).
+
+    Raises ``_FallbackDeepCopy`` if ``value`` contains a non-plain type
+    (custom objects, subclasses, etc.) or exceeds ``_MAX_FAST_COPY_DEPTH``
+    (which also safely catches cyclic references), so the caller can fall back
+    to ``copy.deepcopy`` on the whole top-level value.
+    """
+    t = type(value)
+    if t in _IMMUTABLE_ANNOTATION_TYPES:
+        return value
+    if depth >= _MAX_FAST_COPY_DEPTH:
+        raise _FallbackDeepCopy
+    next_depth = depth + 1
+    if t is list:
+        return [
+            (
+                item
+                if type(item) in _IMMUTABLE_ANNOTATION_TYPES
+                else _fast_copy_annotation_value(item, next_depth)
+            )
+            for item in value
+        ]
+    if t is dict:
+        return {
+            (
+                k
+                if type(k) in _IMMUTABLE_ANNOTATION_TYPES
+                else _fast_copy_annotation_value(k, next_depth)
+            ): (
+                v
+                if type(v) in _IMMUTABLE_ANNOTATION_TYPES
+                else _fast_copy_annotation_value(v, next_depth)
+            )
+            for k, v in value.items()
+        }
+    if t is tuple:
+        return tuple(
+            [
+                (
+                    item
+                    if type(item) in _IMMUTABLE_ANNOTATION_TYPES
+                    else _fast_copy_annotation_value(item, next_depth)
+                )
+                for item in value
+            ]
+        )
+    raise _FallbackDeepCopy
+
+
 def _copy_annotation_value(value: Any) -> Any:
     """Return an independent copy of one annotation value (PRIVATE).
 
     Deep-copied so that mutating the copy cannot reach the original, which is
-    the whole point of ``_copy_annotations``. A value that cannot be deep-copied
-    - an open file handle, a lock, some user object that refuses ``pickle`` -
-    is returned unchanged rather than raised over: sharing such a value is
-    exactly what the shallow copy did before, so this narrows nothing, while
-    the lists that actually cause trouble (``keywords`` and the like) copy
-    cleanly.
+    the whole point of ``_copy_annotations``. Plain immutable values and nested
+    ``list``/``dict``/``tuple`` containers of them are copied directly without
+    ``copy.deepcopy`` dispatch overhead; custom objects, subclasses, and deeply
+    nested or cyclic structures fall back to ``copy.deepcopy``. A value that
+    cannot be deep-copied - an open file handle, a lock, some user object that
+    refuses ``pickle`` - is returned unchanged rather than raised over: sharing
+    such a value is exactly what the shallow copy did before, so this narrows
+    nothing, while the lists that actually cause trouble (``keywords`` and the
+    like) copy cleanly.
     """
+    t = type(value)
+    if t in _IMMUTABLE_ANNOTATION_TYPES:
+        return value
+    if t is list or t is dict or t is tuple:
+        try:
+            return _fast_copy_annotation_value(value, 0)
+        except _FallbackDeepCopy:
+            pass
     try:
         return copy.deepcopy(value)
     except Exception:
@@ -163,7 +234,14 @@ def _copy_annotations(annotations: dict[str, Any]) -> dict[str, Any]:
     the cost. The sequence and the features are much larger and are not touched
     by this helper.
     """
-    return {key: _copy_annotation_value(value) for key, value in annotations.items()}
+    return {
+        key: (
+            value
+            if type(value) in _IMMUTABLE_ANNOTATION_TYPES
+            else _copy_annotation_value(value)
+        )
+        for key, value in annotations.items()
+    }
 
 
 class SeqRecord:
@@ -602,7 +680,7 @@ class SeqRecord:
         >>> rec.seq[5]
         'K'
         """
-        if isinstance(index, numbers.Integral):
+        if type(index) is int:
             # NOTE - The sequence level annotation like the id, name, etc
             # do not really apply to a single character.  However, should
             # we try and expose any per-letter-annotation here?  If so how?
@@ -615,14 +693,7 @@ class SeqRecord:
             if self.seq is None:
                 raise ValueError("Seq in SeqRecord is None, we cannot slice it")
             parent_length = len(self)
-            try:
-                from BioSQL.BioSeq import DBSeqRecord
-
-                biosql_available = True
-            except ImportError:
-                biosql_available = False
-
-            if biosql_available and isinstance(self, DBSeqRecord):
+            if type(self) is SeqRecord:
                 answer = SeqRecord._from_validated(
                     self.seq[index],
                     id=self.id,
@@ -630,12 +701,27 @@ class SeqRecord:
                     description=self.description,
                 )
             else:
-                answer = self._from_validated(
-                    self.seq[index],
-                    id=self.id,
-                    name=self.name,
-                    description=self.description,
-                )
+                try:
+                    from BioSQL.BioSeq import DBSeqRecord
+
+                    biosql_available = True
+                except ImportError:
+                    biosql_available = False
+
+                if biosql_available and isinstance(self, DBSeqRecord):
+                    answer = SeqRecord._from_validated(
+                        self.seq[index],
+                        id=self.id,
+                        name=self.name,
+                        description=self.description,
+                    )
+                else:
+                    answer = self._from_validated(
+                        self.seq[index],
+                        id=self.id,
+                        name=self.name,
+                        description=self.description,
+                    )
             # TODO - The description may no longer apply.
             # It would be safer to change it to something
             # generic like "edited" or the default value.
@@ -675,10 +761,17 @@ class SeqRecord:
 
             # Slice all the values to match the sliced sequence
             # (this should also work with strides, even negative strides):
-            for key, value in self.letter_annotations.items():
-                answer.letter_annotations[key] = value[index]
+            if self._per_letter_annotations:
+                for key, value in self._per_letter_annotations.items():
+                    answer.letter_annotations[key] = value[index]
 
             return answer
+        elif isinstance(index, numbers.Integral):
+            if self.seq is None:
+                raise ValueError(
+                    "Seq in SeqRecord is None, it doesn't support indexing"
+                )
+            return self.seq[index]
         raise ValueError("Invalid index")
 
     def __iter__(self) -> Iterator[str]:
