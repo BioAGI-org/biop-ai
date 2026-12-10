@@ -307,6 +307,7 @@ class _CachedDTD:
         "items",
         "errors",
         "minimal_dtd",
+        "skipped_attlists",
         "child_urls",
         "file_stats",
         "local_dir_mtime",
@@ -319,6 +320,7 @@ class _CachedDTD:
         items,
         errors,
         minimal_dtd,
+        skipped_attlists,
         child_urls,
         file_stats,
         local_dir_mtime,
@@ -328,6 +330,7 @@ class _CachedDTD:
         self.items = items
         self.errors = errors
         self.minimal_dtd = minimal_dtd
+        self.skipped_attlists = skipped_attlists
         self.child_urls = child_urls
         self.file_stats = file_stats
         self.local_dir_mtime = local_dir_mtime
@@ -424,6 +427,23 @@ def _build_minimal_dtd(gen_entities, attlists):
     return "\n".join(lines).encode("utf-8")
 
 
+def _build_skipped_attlists(attlists):
+    """Build a DTD bytes buffer with the attributes _build_minimal_dtd leaves out.
+
+    These are CDATA attributes without a default. They do not change how a
+    document is read, but expat keeps the first declaration of an attribute,
+    so they still decide which declarations of a DTD loaded later count.
+    """
+    lines = []
+    for (elname, attname), (type_, default, required) in attlists.items():
+        if type_ == "CDATA" and default is None:
+            keyword = "#REQUIRED" if required else "#IMPLIED"
+            lines.append(f"<!ATTLIST {elname} {attname} CDATA {keyword}>")
+    if not lines:
+        return None
+    return "\n".join(lines).encode("utf-8")
+
+
 class DataHandlerMeta(type):
     """A metaclass is needed until Python supports @classproperty."""
 
@@ -505,6 +525,9 @@ class DataHandler(metaclass=DataHandlerMeta):
         # (element, attribute) pairs declared by those DTDs; expat ignores any
         # later declaration of the same pair. None if some came from the cache.
         self._dtd_chain_attlists = set()
+        # Attribute declarations left out of the cache entries this document
+        # used, to be declared before a later DTD is parsed in full.
+        self._skipped_attlists = []
         self.parser.StartDoctypeDeclHandler = self._startDoctypeDeclHandler
         self.schema_namespace = None
         self.namespace_level = Counter()
@@ -1372,12 +1395,21 @@ class DataHandler(metaclass=DataHandlerMeta):
                 if cached.minimal_dtd is not None:
                     parser = self.parser.ExternalEntityParserCreate(context)
                     parser.Parse(cached.minimal_dtd, True)
+                if cached.skipped_attlists is not None:
+                    self._skipped_attlists.append(cached.skipped_attlists)
                 self._add_to_dtd_chain(url, cached.file_stats)
                 self._dtd_chain_attlists = None
                 self.parser.StartElementHandler = self.startElementHandler
                 return 1
         elif self._dtd_recording is not None:
             self._dtd_recording.child_urls.append(url)
+        if is_top_level and self._skipped_attlists:
+            # Declare the attributes that the cached DTDs left out, so that
+            # this DTD's declarations of them are ignored, as without the cache.
+            for skipped in self._skipped_attlists:
+                parser = self.parser.ExternalEntityParserCreate(None)
+                parser.Parse(skipped, True)
+            self._skipped_attlists = []
 
         # NOTE: Since ``self.dtd_urls`` being non-empty has security
         #       consequences with the check above, we use a ``finally`` wrap
@@ -1497,6 +1529,7 @@ class DataHandler(metaclass=DataHandlerMeta):
                         minimal_dtd=_build_minimal_dtd(
                             recording.gen_entities, recording.attlists
                         ),
+                        skipped_attlists=_build_skipped_attlists(recording.attlists),
                         child_urls=tuple(recording.child_urls),
                         file_stats=tuple(recording.file_stats),
                         local_dir_mtime=local_dir_mtime,

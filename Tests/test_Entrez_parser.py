@@ -9283,6 +9283,66 @@ class DTDCacheTest(unittest.TestCase):
             self.assertEqual(Entrez.read(BytesIO(first)), {"Alpha": "first"})
             self.assertEqual(Entrez.read(BytesIO(second)), {"Alpha": "jats"})
 
+    def test_processing_meta_after_cached_document_dtd(self):
+        """A DTD parsed after a cached one keeps ignoring redeclared attributes."""
+        from Bio.Entrez import Parser
+
+        jats = "JATS-archivearticle1-3-mathml3.dtd"
+        self.use_local_dtds(
+            {
+                "first.dtd": "<!ELEMENT Root (Alpha)>\n"
+                "<!ELEMENT Alpha (#PCDATA)>\n"
+                "<!ATTLIST Alpha a CDATA #IMPLIED>\n",
+                jats: '<!ATTLIST Alpha a CDATA "jats" b CDATA "jats">\n',
+            }
+        )
+        meta = (
+            '<processing-meta tagset-family="jats" base-tagset="archiving"'
+            ' mathml-version="3.0"/>'
+        )
+        plain = self.make_doc("first.dtd", "<Root><Alpha>x</Alpha></Root>")
+        with_meta = self.make_doc("first.dtd", f"<Root>{meta}<Alpha>x</Alpha></Root>")
+        cold = Entrez.read(BytesIO(with_meta))
+        self.assertEqual(cold["Alpha"].attributes, {"b": "jats"})
+        Parser._DTD_CACHE.clear()
+        # The first read caches first.dtd on its own; the second takes it from
+        # the cache and then parses the JATS DTD in full.
+        Entrez.read(BytesIO(plain))
+        warm = Entrez.read(BytesIO(with_meta))
+        self.assertEqual(warm["Alpha"].attributes, {"b": "jats"})
+
+    def test_pmc_article_with_processing_meta_after_one_without(self):
+        """A JATS article read after an older PMC article parses as when cold."""
+        from Bio.Entrez import Parser
+
+        header = (
+            '<?xml version="1.0" ?>\n'
+            '<!DOCTYPE pmc-articleset PUBLIC "-//NLM//DTD ARTICLE SET 2.0//EN"'
+            ' "https://dtd.nlm.nih.gov/ncbi/pmc/articleset/nlm-articleset-2.0.dtd">\n'
+            '<pmc-articleset><article article-type="research-article">'
+        )
+        meta = (
+            '<processing-meta base-tagset="archiving" mathml-version="3.0"'
+            ' table-model="xhtml" tagset-family="jats"/>'
+        )
+        body = (
+            "<front><article-meta><contrib-group>"
+            '<contrib rid=" r1   r2 " contrib-type="author"><name>X</name></contrib>'
+            "</contrib-group></article-meta></front></article></pmc-articleset>"
+        )
+        old_style = (header + body).encode()
+        jats = (header + meta + body).encode()
+        cold = self.read_and_describe(jats)
+        contrib = Entrez.read(BytesIO(jats))[0]["front"]["article-meta"]
+        contrib = contrib["contrib-group"][0][0]
+        self.assertEqual(
+            contrib.attributes, {"rid": " r1   r2 ", "contrib-type": "author"}
+        )
+        Parser._DTD_CACHE.clear()
+        self.read_and_describe(old_style)
+        warm = self.read_and_describe(jats)
+        self.assertEqual(cold, warm)
+
     def test_subclass_does_not_use_cache(self):
         """A DataHandler subclass that overrides open_dtd_file gets its own DTD."""
         from Bio.Entrez import Parser
