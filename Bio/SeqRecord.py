@@ -115,9 +115,6 @@ class _RestrictedDict(dict[str, Sequence[Any]]):
             self[key] = value
 
 
-_IMMUTABLE_ANNOTATION_TYPES: frozenset[type] = frozenset(
-    {str, int, float, bytes, bool, type(None)}
-)
 _MAX_FAST_COPY_DEPTH = 16
 
 
@@ -125,25 +122,41 @@ class _FallbackDeepCopy(Exception):
     """Sentinel raised when fast annotation copying must fall back to deepcopy."""
 
 
+def _is_plain_type(t: type) -> bool:
+    """Return True for the exact types the fast annotation copy handles (PRIVATE)."""
+    return (
+        t is str
+        or t is int
+        or t is float
+        or t is bool
+        or t is bytes
+        or t is type(None)
+        or t is list
+        or t is dict
+        or t is tuple
+    )
+
+
 def _fast_copy_annotation_value(value: Any, seen: set[int], depth: int) -> Any:
     """Copy plain containers of immutable values like ``copy.deepcopy`` (PRIVATE).
 
-    Handles exact ``list``, ``dict`` and ``tuple`` instances holding the types
-    in ``_IMMUTABLE_ANNOTATION_TYPES``. Raises ``_FallbackDeepCopy`` for
-    anything else - other types, subclasses, a container met twice (shared or
-    cyclic, which ``copy.deepcopy`` keeps shared via its memo), or nesting
-    deeper than ``_MAX_FAST_COPY_DEPTH`` - so the caller can deep-copy the
-    whole top-level value instead. ``seen`` holds the ids of the containers
-    already visited.
+    Handles exact ``list``, ``dict`` and ``tuple`` instances holding exact
+    ``str``, ``int``, ``float``, ``bool``, ``bytes`` or ``None`` values. Types
+    are compared by identity only, never hashed, so a class with an unhashable
+    metaclass cannot break the check. Raises ``_FallbackDeepCopy`` for anything
+    else - other types, subclasses, a container met twice (shared or cyclic,
+    which ``copy.deepcopy`` keeps shared via its memo), or nesting deeper than
+    ``_MAX_FAST_COPY_DEPTH`` - so the caller can deep-copy the whole top-level
+    value instead. ``seen`` holds the ids of the containers already visited.
     """
     t = type(value)
-    if t in _IMMUTABLE_ANNOTATION_TYPES:
+    if t is str:
         return value
-    if (
-        (t is not list and t is not dict and t is not tuple)
-        or depth >= _MAX_FAST_COPY_DEPTH
-        or id(value) in seen
-    ):
+    if t is not list and t is not dict and t is not tuple:
+        if t is int or t is float or t is bool or t is bytes or value is None:
+            return value
+        raise _FallbackDeepCopy
+    if depth >= _MAX_FAST_COPY_DEPTH or id(value) in seen:
         raise _FallbackDeepCopy
     seen.add(id(value))
     depth += 1
@@ -179,13 +192,20 @@ def _copy_annotation_value(value: Any) -> Any:
     cleanly.
     """
     t = type(value)
-    if t in _IMMUTABLE_ANNOTATION_TYPES:
+    if t is str:
         return value
-    if t is list or t is dict or t is tuple:
+    # A list or tuple whose first item is some other type, such as the
+    # Reference objects in "references", goes straight to deepcopy rather than
+    # paying for a fast-path attempt that is bound to fail.
+    if t is dict or (
+        (t is list or t is tuple) and (not value or _is_plain_type(type(value[0])))
+    ):
         try:
             return _fast_copy_annotation_value(value, set(), 0)
         except _FallbackDeepCopy:
             pass
+    elif t is int or t is float or t is bool or t is bytes or value is None:
+        return value
     try:
         return copy.deepcopy(value)
     except Exception:
@@ -738,7 +758,7 @@ class SeqRecord:
                 if type(self) is SeqRecord
                 else self.letter_annotations
             )
-            if per_letter:
+            if per_letter is not None:
                 for key, value in per_letter.items():
                     answer.letter_annotations[key] = value[index]
 

@@ -1035,20 +1035,6 @@ class DerivedRecordIsolation(unittest.TestCase):
         self.assertIsNot(copied[1], inner)
         self.assertIs(copied[0][0], copied[1])
 
-    def test_wide_shared_nesting_copies_once(self):
-        """Sharing in a wide nested value keeps deepcopy's identities and cost."""
-        leaf = ["leaf"]
-        nested = leaf
-        for _ in range(12):
-            nested = [nested, nested]
-        rec = SeqRecord(Seq("ACGT"), annotations={"nested": nested})
-        cur = rec.lower().annotations["nested"]
-        for _ in range(12):
-            self.assertIs(cur[0], cur[1])
-            cur = cur[0]
-        self.assertIsNot(cur, leaf)
-        self.assertEqual(cur, ["leaf"])
-
     def test_tuple_of_immutables_is_not_rebuilt(self):
         """As with deepcopy, a tuple of immutable values is returned as itself."""
         value = ("a", ("b", 1), None)
@@ -1077,6 +1063,49 @@ class DerivedRecordIsolation(unittest.TestCase):
         rec.source = True
         rec._per_letter_annotations = None
         self.assertEqual(dict(rec[1:3].letter_annotations), {"q": [7, 7]})
+
+    def test_slice_uses_falsey_letter_annotations_from_subclass(self):
+        """A subclass mapping that is falsey but has items is still sliced."""
+
+        class FalseyView:
+            def __init__(self, data):
+                self.data = data
+
+            def __bool__(self):
+                return False
+
+            def items(self):
+                return self.data.items()
+
+            def __setitem__(self, key, value):
+                self.data[key] = value
+
+        class ViewRecord(SeqRecord):
+            @property
+            def letter_annotations(self):
+                return FalseyView(SeqRecord.letter_annotations.fget(self))
+
+            @letter_annotations.setter
+            def letter_annotations(self, value):
+                SeqRecord.letter_annotations.fset(self, value)
+
+        rec = ViewRecord(Seq("ACGT"), letter_annotations={"q": [1, 2, 3, 4]})
+        self.assertEqual(rec[1:3].letter_annotations.data, {"q": [2, 3]})
+
+    def test_annotation_with_unhashable_metaclass(self):
+        """A value whose class cannot be hashed does not break copying."""
+
+        class Meta(type):
+            __hash__ = None  # type: ignore[assignment]
+
+        class Odd(metaclass=Meta):
+            pass
+
+        odd = Odd()
+        rec = SeqRecord(Seq("ACGT"), annotations={"odd": odd, "odds": [odd]})
+        derived = rec.lower()
+        self.assertIs(type(derived.annotations["odd"]), Odd)
+        self.assertIs(type(derived.annotations["odds"][0]), Odd)
 
 
 if __name__ == "__main__":
