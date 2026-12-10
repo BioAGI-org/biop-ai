@@ -177,7 +177,8 @@ def GC123(seq):
     sequence gives zero throughout.
     """
     s = str(seq).upper()
-    gc = [0.0, 0.0, 0.0]
+    # int 0 for a position with nothing to count, as the old code returned
+    gc = [0, 0, 0]
     gcall = 0
     nall = 0
     for i in range(3):

@@ -1342,6 +1342,10 @@ class GC123AndLCCTests(unittest.TestCase):
         self.assertEqual(GC123("acGT"), (50.0, 0.0, 100.0, 100.0))
         self.assertEqual(GC123(Seq("ACTGTN")), (40.0, 50.0, 50.0, 0.0))
         self.assertEqual(GC123(MutableSeq("ACTGTN")), (40.0, 50.0, 50.0, 0.0))
+        # A position with no A/C/G/T gives int 0, as in the original code
+        self.assertEqual([type(x) for x in GC123("")], [float, int, int, int])
+        self.assertEqual([type(x) for x in GC123("AU")], [float, float, int, int])
+        self.assertEqual([type(x) for x in GC123("UAT")], [float, int, float, float])
 
     def test_molecular_weight_first_invalid_char_and_ds_monoisotopic(self):
         with self.assertRaises(ValueError) as cm:

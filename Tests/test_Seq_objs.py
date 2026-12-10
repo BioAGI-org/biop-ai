@@ -742,6 +742,21 @@ class StringMethodTests(unittest.TestCase):
         with self.assertRaises(UndefinedSequenceError):
             next(it)
 
+    def test_search_undecodable_bytes_pattern(self):
+        """Check a non-UTF-8 bytes pattern raises only when it matches."""
+        for sequence_type in (Seq, MutableSeq):
+            self.assertEqual(list(sequence_type("ACGT").search([b"\xff"])), [])
+            self.assertEqual(
+                list(sequence_type("ACACC").search(["", b"A\xc3"])),
+                [(i, "") for i in range(6)],
+            )
+            matches = sequence_type(b"A\xffC").search(["A", b"\xff"])
+            self.assertEqual(next(matches), (0, "A"))
+            with self.assertRaises(UnicodeDecodeError):
+                next(matches)
+        with self.assertRaises(UndefinedSequenceError):
+            list(Seq({0: "AC"}, length=6).search([b"\xff"]))
+
     def test_translate_fast_path_and_fallbacks(self):
         """Check translate fast path and slow-path fallbacks agree across options."""
         # Lowercase, custom stop_symbol, gap, to_stop, cds, dual-coding

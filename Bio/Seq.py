@@ -1118,7 +1118,7 @@ class _SeqAbstractBaseClass(ABC):
         """
         seen: set[bytes] = set()
         length_order: dict[int, int] = {}
-        patterns: list[tuple[int, bytes, str]] = []
+        patterns: list[tuple[int, bytes]] = []
         for index, sub in enumerate(subs):
             if isinstance(sub, (_SeqAbstractBaseClass, bytearray)):
                 sub = bytes(sub)
@@ -1134,7 +1134,9 @@ class _SeqAbstractBaseClass(ABC):
             seen.add(sub)
             length = len(sub)
             order = length_order.setdefault(length, len(length_order))
-            patterns.append((order, sub, sub.decode()))
+            # Decode only when a match is yielded, as before, so a pattern
+            # that is not valid UTF-8 raises only if it actually matches.
+            patterns.append((order, sub))
         if not patterns:
             return
         data = self._data
@@ -1143,7 +1145,7 @@ class _SeqAbstractBaseClass(ABC):
                 data = bytes(data)
             except UndefinedSequenceError:
                 subdict: dict[int, set[bytes]] = collections.defaultdict(set)
-                for _, sub, _ in patterns:
+                for _, sub in patterns:
                     subdict[len(sub)].add(sub)
                 for start in range(len(self) + 1):
                     for length, sub_set in subdict.items():
@@ -1156,31 +1158,31 @@ class _SeqAbstractBaseClass(ABC):
         n = len(data)
         find = data.find
         if len(patterns) == 1:
-            _, sub, decoded = patterns[0]
+            _, sub = patterns[0]
             pos = find(sub, 0)
             while pos != -1:
-                yield (pos, decoded)
+                yield (pos, sub.decode())
                 next_pos = pos + 1
                 if next_pos > n:
                     break
                 pos = find(sub, next_pos)
             return
-        heap: list[tuple[int, int, bytes, str]] = []
-        for order, sub, decoded in patterns:
+        heap: list[tuple[int, int, bytes]] = []
+        for order, sub in patterns:
             pos = find(sub, 0)
             if pos != -1:
-                heap.append((pos, order, sub, decoded))
+                heap.append((pos, order, sub))
         heapq.heapify(heap)
         heappop = heapq.heappop
         heapreplace = heapq.heapreplace
         while heap:
-            pos, order, sub, decoded = heap[0]
-            yield (pos, decoded)
+            pos, order, sub = heap[0]
+            yield (pos, sub.decode())
             next_pos = pos + 1
             if next_pos <= n:
                 nxt = find(sub, next_pos)
                 if nxt != -1:
-                    heapreplace(heap, (nxt, order, sub, decoded))
+                    heapreplace(heap, (nxt, order, sub))
                     continue
             heappop(heap)
 
