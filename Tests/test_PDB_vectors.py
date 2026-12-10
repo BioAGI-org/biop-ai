@@ -145,6 +145,20 @@ class VectorTests(unittest.TestCase):
                         calc_dihedral(*first, Vector(last)), expected
                     )
 
+    def test_calc_dihedral_exact_cross_product(self):
+        """Exactly planar or collinear integer points give pi or ValueError.
+
+        The cross product is computed exactly, so these no longer come back as
+        a rounding artefact (-pi, or pi from a tiny non-zero plane normal).
+        """
+        # (-1, -4, 0) lies on the line through (5, 0, 0) and (2, -1, 0).
+        collinear = ((5, 0, 0), (2, -1, 0), (-1, -4, 0), (4, 1, 0))
+        with self.assertRaises(ValueError):
+            calc_dihedral(*(Vector(point) for point in collinear))
+        # Four coplanar points in a trans arrangement.
+        trans = ((4, 3, 2), (5, 1, -1), (-2, 4, -2), (4, 0, -4))
+        self.assertEqual(calc_dihedral(*(Vector(point) for point in trans)), np.pi)
+
     def test_vector_to_axis_origin(self):
         """Project the origin without calculating an undefined angle."""
         with np.errstate(divide="raise", invalid="raise"):
