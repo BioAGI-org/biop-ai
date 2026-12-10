@@ -1413,6 +1413,304 @@ class TestsConverter(SeqIOConverterTestBaseClass, QualityIOTestBaseClass):
                 self.failure_check(filename, in_format, out_format)
 
 
+class TestQualPhredWriter(unittest.TestCase):
+    """Tests for QualPhredWriter formatting, wrapping, and edge cases."""
+
+    def test_long_qual_round_trip(self):
+        qualities = [i % 94 for i in range(5000)]
+        record = SeqRecord(
+            Seq("A" * len(qualities)),
+            id="long_qual",
+            description="long test",
+            letter_annotations={"phred_quality": qualities},
+        )
+        formatted = record.format("qual")
+        lines = formatted.splitlines()
+        self.assertEqual(lines[0], ">long_qual long test")
+        for line in lines[1:]:
+            self.assertLess(len(line), 60)
+        parsed = SeqIO.read(StringIO(formatted), "qual")
+        self.assertEqual(parsed.letter_annotations["phred_quality"], qualities)
+
+        buf = StringIO()
+        SeqIO.write([record], buf, "qual")
+        written = buf.getvalue()
+        wlines = written.splitlines()
+        self.assertEqual(wlines[0], ">long_qual long test")
+        for line in wlines[1:-1]:
+            self.assertLess(len(line), 60)
+        self.assertLessEqual(len(wlines[-1]), 60)
+        parsed2 = SeqIO.read(StringIO(written), "qual")
+        self.assertEqual(parsed2.letter_annotations["phred_quality"], qualities)
+
+    def test_wrap_small_and_none(self):
+        record = SeqRecord(
+            Seq("ACGTN"),
+            id="small_wrap",
+            description="",
+            letter_annotations={"phred_quality": [1, 2, 3, 40, 5]},
+        )
+        for wrap, expected_body in [
+            (1, "1\n2\n3\n40\n5\n"),
+            (3, "1\n2\n3\n40\n5\n"),
+            (4, "1 2\n3\n40\n5\n"),
+            (5, "1 2\n3 40\n5\n"),
+            (0, "1 2 3 40 5\n"),
+            (None, "1 2 3 40 5\n"),
+        ]:
+            with self.subTest(wrap=wrap):
+                buf = StringIO()
+                writer = QualityIO.QualPhredWriter(buf, wrap=wrap)
+                writer.write_record(record)
+                self.assertEqual(buf.getvalue(), f">small_wrap\n{expected_body}")
+
+    def test_exact_wrap_boundary_to_string_vs_write_record(self):
+        # 20 scores of "10" joined by spaces = 20*2 + 19 = 59 chars (< 60)
+        # 19 scores of "10" + "100" = 19*3 + 3 = 60 chars (== 60)
+        qualities = [10] * 19 + [100]
+        record = SeqRecord(
+            Seq("A" * 20),
+            id="boundary",
+            description="",
+            letter_annotations={"phred_quality": qualities},
+        )
+        # to_string uses strict < 60
+        self.assertEqual(
+            record.format("qual"),
+            ">boundary\n" + " ".join(["10"] * 19) + "\n100\n",
+        )
+        # write_record with wrap=60 allows <= 60 on the final line
+        buf = StringIO()
+        SeqIO.write([record], buf, "qual")
+        self.assertEqual(
+            buf.getvalue(),
+            ">boundary\n" + " ".join(["10"] * 19 + ["100"]) + "\n",
+        )
+
+    def test_empty_qualities(self):
+        record = SeqRecord(
+            Seq(""),
+            id="empty",
+            description="",
+            letter_annotations={"phred_quality": []},
+        )
+        self.assertEqual(record.format("qual"), ">empty\n")
+        buf = StringIO()
+        SeqIO.write([record], buf, "qual")
+        self.assertEqual(buf.getvalue(), ">empty\n\n")
+
+    def test_float_out_of_range_and_none_qualities(self):
+        rec_float = SeqRecord(
+            Seq("ACGT"),
+            id="floats",
+            description="",
+            letter_annotations={"phred_quality": [0.4, 10.6, 105.2, -1.2]},
+        )
+        self.assertEqual(rec_float.format("qual"), ">floats\n0 11 105 -1\n")
+        buf = StringIO()
+        SeqIO.write([rec_float], buf, "qual")
+        self.assertEqual(buf.getvalue(), ">floats\n0 11 105 -1\n")
+
+        rec_none = SeqRecord(
+            Seq("ACG"),
+            id="has_none",
+            description="",
+            letter_annotations={"phred_quality": [20, None, 30]},
+        )
+        with self.assertRaisesRegex(TypeError, "A quality value of None was found"):
+            rec_none.format("qual")
+        with self.assertRaisesRegex(TypeError, "A quality value of None was found"):
+            SeqIO.write([rec_none], StringIO(), "qual")
+
+
+class TestFastqQualityEncoding(unittest.TestCase):
+    """Tests for FASTQ quality string encoding fast paths and edge cases."""
+
+    def test_truncation_warnings(self):
+        cases = [
+            ("fastq", "phred_quality", 94, "max PHRED quality 93 in Sanger FASTQ"),
+            ("fastq", "phred_quality", 93.5, "max PHRED quality 93 in Sanger FASTQ"),
+            ("fastq", "phred_quality", 251, "max PHRED quality 93 in Sanger FASTQ"),
+            ("fastq", "phred_quality", 300, "max PHRED quality 93 in Sanger FASTQ"),
+            ("fastq", "solexa_quality", 94, "max PHRED quality 93 in Sanger FASTQ"),
+            ("fastq", "solexa_quality", 251, "max PHRED quality 93 in Sanger FASTQ"),
+            (
+                "fastq-illumina",
+                "phred_quality",
+                63,
+                "max PHRED quality 62 in Illumina FASTQ",
+            ),
+            (
+                "fastq-illumina",
+                "phred_quality",
+                251,
+                "max PHRED quality 62 in Illumina FASTQ",
+            ),
+            (
+                "fastq-illumina",
+                "solexa_quality",
+                63,
+                "max PHRED quality 62 in Illumina FASTQ",
+            ),
+            (
+                "fastq-solexa",
+                "solexa_quality",
+                63,
+                "max Solexa quality 62 in Solexa FASTQ",
+            ),
+            (
+                "fastq-solexa",
+                "solexa_quality",
+                251,
+                "max Solexa quality 62 in Solexa FASTQ",
+            ),
+            (
+                "fastq-solexa",
+                "phred_quality",
+                63,
+                "max Solexa quality 62 in Solexa FASTQ",
+            ),
+        ]
+        for fmt, key, high_score, msg_fragment in cases:
+            with self.subTest(fmt=fmt, key=key, high_score=high_score):
+                rec = SeqRecord(
+                    Seq("AC"),
+                    id="trunc",
+                    description="",
+                    letter_annotations={key: [20, high_score]},
+                )
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    out = rec.format(fmt)
+                self.assertTrue(
+                    any(
+                        issubclass(w.category, BiopythonWarning)
+                        and msg_fragment in str(w.message)
+                        for w in caught
+                    ),
+                    f"Expected warning containing {msg_fragment!r}, got {caught}",
+                )
+                # Last quality character must be truncated to '~' (ASCII 126)
+                self.assertEqual(out.splitlines()[3][-1], "~")
+
+    def test_solexa_negative_scores(self):
+        scores = [-5, -4, -3, -2, -1, 0, 10, 40, 62]
+        seq = Seq("A" * len(scores))
+        rec_list = SeqRecord(
+            seq,
+            id="sol_list",
+            description="",
+            letter_annotations={"solexa_quality": scores},
+        )
+        rec_arr = SeqRecord(
+            seq,
+            id="sol_arr",
+            description="",
+            letter_annotations={"solexa_quality": array.array("b", scores)},
+        )
+        for fmt in ("fastq", "fastq-illumina", "fastq-solexa"):
+            with self.subTest(fmt=fmt):
+                out_list = rec_list.format(fmt).splitlines()[3]
+                out_arr = rec_arr.format(fmt).splitlines()[3]
+                self.assertEqual(out_list, out_arr)
+                if fmt == "fastq-solexa":
+                    self.assertEqual(out_list, "".join(chr(s + 64) for s in scores))
+
+        # Score below -5 should emit a BiopythonWarning when converting to PHRED
+        rec_low = SeqRecord(
+            Seq("A"),
+            id="sol_low",
+            description="",
+            letter_annotations={"solexa_quality": [-6]},
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            rec_low.format("fastq")
+        self.assertTrue(
+            any(
+                issubclass(w.category, BiopythonWarning)
+                and "Solexa quality less than -5" in str(w.message)
+                for w in caught
+            )
+        )
+
+    def test_compact_array_round_trips(self):
+        cases = [
+            (
+                "fastq",
+                QualityIO.FastqPhredIterator,
+                "phred_quality",
+                list(range(94)),
+            ),
+            (
+                "fastq-illumina",
+                QualityIO.FastqIlluminaIterator,
+                "phred_quality",
+                list(range(63)),
+            ),
+            (
+                "fastq-solexa",
+                QualityIO.FastqSolexaIterator,
+                "solexa_quality",
+                list(range(-5, 63)),
+            ),
+        ]
+        for fmt, iterator_cls, key, scores in cases:
+            with self.subTest(fmt=fmt):
+                rec = SeqRecord(
+                    Seq("A" * len(scores)),
+                    id="compact_rt",
+                    description="",
+                    letter_annotations={key: array.array("b", scores)},
+                )
+                fastq_text = rec.format(fmt)
+                # Re-parse with compact=True and write again
+                parsed = next(iterator_cls(StringIO(fastq_text), compact=True))
+                self.assertIsInstance(parsed.letter_annotations[key], array.array)
+                self.assertEqual(parsed.letter_annotations[key].typecode, "b")
+                self.assertEqual(parsed.format(fmt), fastq_text)
+
+                # Also verify non-byte array('i') falls back cleanly without byte corruption
+                rec_int_arr = SeqRecord(
+                    Seq("A" * len(scores)),
+                    id="compact_rt",
+                    description="",
+                    letter_annotations={key: array.array("i", scores)},
+                )
+                self.assertEqual(rec_int_arr.format(fmt), fastq_text)
+
+    def test_none_and_float_fastq_encoding(self):
+        for fmt, key in [
+            ("fastq", "phred_quality"),
+            ("fastq-illumina", "phred_quality"),
+            ("fastq-solexa", "solexa_quality"),
+            ("fastq", "solexa_quality"),
+            ("fastq-solexa", "phred_quality"),
+        ]:
+            with self.subTest(fmt=fmt, key=key):
+                rec_none = SeqRecord(
+                    Seq("AC"),
+                    id="none_q",
+                    description="",
+                    letter_annotations={key: [20, None]},
+                )
+                with self.assertRaisesRegex(
+                    TypeError, "A quality value of None was found"
+                ):
+                    rec_none.format(fmt)
+
+        rec_float = SeqRecord(
+            Seq("ACG"),
+            id="float_q",
+            description="",
+            letter_annotations={"phred_quality": [10.4, 20.6, 30.0]},
+        )
+        self.assertEqual(
+            rec_float.format("fastq").splitlines()[3],
+            "".join(chr(q + 33) for q in (10, 21, 30)),
+        )
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
