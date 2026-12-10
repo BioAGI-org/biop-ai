@@ -8,6 +8,7 @@
 See also the doctests in bgzf.py which are called via run_tests.py
 """
 
+import array
 import gzip
 import io
 import os
@@ -863,9 +864,9 @@ class BgzfTests(unittest.TestCase):
         prefix = b"HEADER:"
         big1 = bytes((i * 7) % 256 for i in range(3 * block_size + 123))
         big2 = bytes((i * 13 + 3) % 256 for i in range(2 * block_size + 456))
-        expected = prefix + big1 + big2
 
-        # Direct large write (empty buffer) followed by small + large write (non-empty buffer)
+        # Large write into an empty buffer, then small + large writes
+        expected = big1 + prefix + big2
         offsets = []
         with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
             offsets.append((writer.tell(), 0))
@@ -874,18 +875,17 @@ class BgzfTests(unittest.TestCase):
             writer.write(prefix)
             offsets.append((writer.tell(), len(big1) + len(prefix)))
             writer.write(big2)
-            offsets.append((writer.tell(), len(expected)))
 
-        actual_expected = big1 + prefix + big2
         with bgzf.BgzfReader(self.temp_file, "rb") as reader:
-            self.assertEqual(reader.read(len(actual_expected)), actual_expected)
+            self.assertEqual(reader.read(len(expected)), expected)
             self.assertEqual(reader.read(1), b"")
-            for voff, pos in offsets[:-1]:
+            for voff, pos in offsets:
                 reader.seek(voff)
                 self.assertEqual(reader.tell(), voff)
-                self.assertEqual(reader.read(32), actual_expected[pos : pos + 32])
+                self.assertEqual(reader.read(32), expected[pos : pos + 32])
 
-        # Same sequence starting with non-empty buffer
+        # Small write first, so the large writes go into a non-empty buffer
+        expected = prefix + big1 + big2
         offsets = []
         with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
             offsets.append((writer.tell(), 0))
@@ -968,6 +968,71 @@ class BgzfTests(unittest.TestCase):
                     joined = (b"" if is_binary else "").join(chunks)
                     self.assertEqual(joined, full)
                     self.assertEqual(reader.read(1), b"" if is_binary else "")
+
+    def test_write_wide_item_buffer(self):
+        """Check buffers with items wider than a byte are written as raw bytes."""
+        block_size = bgzf._bgzf_block_size
+        # 280000 bytes, so more than one block; range() does not compress well
+        for items in ([7] * 70000, range(70000)):
+            data = array.array("i", items)
+            raw = data.tobytes()
+            for prefix in (b"", b"x"):
+                with self.subTest(prefix=prefix, items=type(items).__name__):
+                    with bgzf.BgzfWriter(self.temp_file, "wb") as writer:
+                        writer.write(prefix)
+                        writer.write(data)
+                    with gzip.open(self.temp_file, "rb") as gz:
+                        self.assertEqual(gz.read(), prefix + raw)
+                    with open(self.temp_file, "rb") as handle:
+                        lens = [b[3] for b in bgzf.BgzfBlocks(handle)]
+                    self.assertEqual(sum(lens), len(prefix + raw))
+                    self.assertEqual(max(lens), block_size)
+                    with bgzf.BgzfReader(self.temp_file, "rb") as reader:
+                        self.assertEqual(reader.read(len(raw) + 10), prefix + raw)
+
+    def test_write_rejects_non_buffer(self):
+        """Check write accepts only bytes-like objects (or str in text mode)."""
+        for prefix in (b"", b"x"):
+            for data in ([65, 66], [65] * bgzf._bgzf_block_size):
+                with self.subTest(prefix=prefix, length=len(data)):
+                    writer = bgzf.BgzfWriter(fileobj=io.BytesIO(), mode="wb")
+                    writer.write(prefix)
+                    with self.assertRaises(TypeError):
+                        writer.write(data)
+                    self.assertEqual(writer._buffer, prefix)
+
+    def test_write_failure_keeps_unwritten_data(self):
+        """Check data not yet written survives a failed write to the handle."""
+        block_size = bgzf._bgzf_block_size
+
+        class FlakyHandle(io.BytesIO):
+            blocks = 0
+
+            def write(self, data):
+                if data:  # The writer also makes an empty test write
+                    self.blocks += 1
+                    if self.blocks == 3:
+                        raise OSError("simulated write failure")
+                return super().write(data)
+
+            def close(self):
+                self.saved = self.getvalue()
+                super().close()
+
+        data = bytes(i % 251 for i in range(5 * block_size + 10))
+        for prefix in (b"", b"x"):
+            with self.subTest(prefix=prefix):
+                handle = FlakyHandle()
+                writer = bgzf.BgzfWriter(fileobj=handle, mode="wb")
+                writer.write(prefix)
+                with self.assertRaises(OSError):
+                    writer.write(data)
+                # Two blocks went out, the rest is still buffered
+                self.assertEqual(
+                    bytes(writer._buffer), (prefix + data)[2 * block_size :]
+                )
+                writer.close()  # The handle works again now
+                self.assertEqual(gzip.decompress(handle.saved), prefix + data)
 
 
 if __name__ == "__main__":
