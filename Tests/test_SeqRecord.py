@@ -994,7 +994,6 @@ class DerivedRecordIsolation(unittest.TestCase):
         self.assertIs(type(sliced), SeqRecord)
         self.assertEqual(str(sliced.seq), "GTAC")
         self.assertEqual(sliced.annotations, {"molecule_type": "DNA"})
-        self.assertIsNone(rec._per_letter_annotations)
         self.assertEqual(rec[0], "A")
 
         sub = CustomSeqRecord(
@@ -1006,6 +1005,78 @@ class DerivedRecordIsolation(unittest.TestCase):
         self.assertIs(type(sub_sliced), CustomSeqRecord)
         self.assertEqual(str(sub_sliced.seq), "CGTA")
         self.assertEqual(sub_sliced.letter_annotations["phred_quality"], [2, 3, 4, 5])
+
+    def test_shared_containers_stay_shared(self):
+        """A list or dict used twice in one value is copied once, as deepcopy does."""
+        inner = [1]
+        inner_dict = {"k": [1]}
+        rec = SeqRecord(
+            Seq("ACGT"),
+            annotations={
+                "list": [inner, inner],
+                "dict": {"x": inner_dict, "y": inner_dict},
+                "tuple": ([inner], inner),
+            },
+        )
+        derived = rec.lower()
+
+        copied = derived.annotations["list"]
+        self.assertIsNot(copied[0], inner)
+        self.assertIs(copied[0], copied[1])
+        copied[0].append(2)
+        self.assertEqual(copied, [[1, 2], [1, 2]])
+        self.assertEqual(inner, [1])
+
+        copied = derived.annotations["dict"]
+        self.assertIsNot(copied["x"], inner_dict)
+        self.assertIs(copied["x"], copied["y"])
+
+        copied = derived.annotations["tuple"]
+        self.assertIsNot(copied[1], inner)
+        self.assertIs(copied[0][0], copied[1])
+
+    def test_wide_shared_nesting_copies_once(self):
+        """Sharing in a wide nested value keeps deepcopy's identities and cost."""
+        leaf = ["leaf"]
+        nested = leaf
+        for _ in range(12):
+            nested = [nested, nested]
+        rec = SeqRecord(Seq("ACGT"), annotations={"nested": nested})
+        cur = rec.lower().annotations["nested"]
+        for _ in range(12):
+            self.assertIs(cur[0], cur[1])
+            cur = cur[0]
+        self.assertIsNot(cur, leaf)
+        self.assertEqual(cur, ["leaf"])
+
+    def test_tuple_of_immutables_is_not_rebuilt(self):
+        """As with deepcopy, a tuple of immutable values is returned as itself."""
+        value = ("a", ("b", 1), None)
+        rec = SeqRecord(Seq("ACGT"), annotations={"t": value, "in_list": [value]})
+        derived = rec.lower()
+        self.assertIs(derived.annotations["t"], value)
+        self.assertIs(derived.annotations["in_list"][0], value)
+
+    def test_slice_uses_overridden_letter_annotations_property(self):
+        """Slicing a subclass reads its letter_annotations property."""
+
+        class LazyRecord(SeqRecord):
+            source = False
+
+            @property
+            def letter_annotations(self):
+                if self._per_letter_annotations is None and self.source:
+                    self._per_letter_annotations = {"q": [7] * len(self)}
+                return SeqRecord.letter_annotations.fget(self)
+
+            @letter_annotations.setter
+            def letter_annotations(self, value):
+                SeqRecord.letter_annotations.fset(self, value)
+
+        rec = LazyRecord(Seq("ACGT"))
+        rec.source = True
+        rec._per_letter_annotations = None
+        self.assertEqual(dict(rec[1:3].letter_annotations), {"q": [7, 7]})
 
 
 if __name__ == "__main__":
