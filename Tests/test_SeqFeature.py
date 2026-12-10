@@ -1107,6 +1107,37 @@ class TestLocationAndExtractOptimizations(unittest.TestCase):
             ],
         )
 
+    def test_location_fromstring_single_part_compound(self):
+        """Test a join/order/bond with one plain range gives a SimpleLocation."""
+        for text, expected in [
+            ("join(1..5)", SimpleLocation(0, 5, strand=1)),
+            ("order(1..5)", SimpleLocation(0, 5, strand=1)),
+            ("bond(3..4)", SimpleLocation(2, 4, strand=1)),
+            ("complement(join(1..5))", SimpleLocation(0, 5, strand=-1)),
+            ("complement(order(1..5))", SimpleLocation(0, 5, strand=-1)),
+        ]:
+            with self.subTest(text=text):
+                loc = Location.fromstring(text, 100)
+                self.assertIs(type(loc), SimpleLocation)
+                self.assertEqual(loc, expected)
+                self.assertEqual(loc.strand, expected.strand)
+
+    def test_genbank_single_part_join_feature(self):
+        """Test reading a GenBank feature whose location is join(1..5)."""
+        record_text = """\
+LOCUS       TEST                      10 bp    DNA     linear   UNK 01-JAN-1980
+DEFINITION  test.
+ACCESSION   TEST
+VERSION     TEST
+FEATURES             Location/Qualifiers
+     CDS             join(1..5)
+ORIGIN
+        1 acgtacgtac
+//
+"""
+        record = SeqIO.read(StringIO(record_text), "genbank")
+        self.assertEqual(record.features[0].location, SimpleLocation(0, 5, strand=1))
+
     def test_compound_extract_str_seq_and_undefined_seq(self):
         """Test CompoundLocation.extract on str, Seq, and undefined Seq."""
         cloc = CompoundLocation(

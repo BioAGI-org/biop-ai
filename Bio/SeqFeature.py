@@ -992,7 +992,8 @@ class Location(ABC):
         for part in parts:
             span = _parse_exact_range(part)
             if span is not None:
-                locs.append(SimpleLocation(span[0], span[1], strand))
+                loc = SimpleLocation(span[0], span[1], strand)
+                locs.append(loc)
                 continue
             loc = SimpleLocation.fromstring(part, length, circular)
             if loc is None:
