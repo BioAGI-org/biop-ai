@@ -12,6 +12,7 @@ import warnings
 from io import BytesIO
 from io import StringIO
 
+import numpy as np
 import support
 from test_SeqIO import SeqIOConverterTestBaseClass
 from test_SeqIO import SeqIOTestBaseClass
@@ -1465,7 +1466,6 @@ class TestQualPhredWriter(unittest.TestCase):
                 self.assertEqual(buf.getvalue(), f">small_wrap\n{expected_body}")
 
     def test_exact_wrap_boundary_to_string_vs_write_record(self):
-        # 20 scores of "10" joined by spaces = 20*2 + 19 = 59 chars (< 60)
         # 19 scores of "10" + "100" = 19*3 + 3 = 60 chars (== 60)
         qualities = [10] * 19 + [100]
         record = SeqRecord(
@@ -1521,6 +1521,32 @@ class TestQualPhredWriter(unittest.TestCase):
             rec_none.format("qual")
         with self.assertRaisesRegex(TypeError, "A quality value of None was found"):
             SeqIO.write([rec_none], StringIO(), "qual")
+
+    def test_token_at_least_wrap_long(self):
+        # A single quality token as long as wrap must not loop forever
+        record = SeqRecord(
+            Seq("AC"),
+            id="big",
+            description="",
+            letter_annotations={"phred_quality": [1000000, 1]},
+        )
+        buf = StringIO()
+        QualityIO.QualPhredWriter(buf, wrap=6).write_record(record)
+        self.assertEqual(buf.getvalue(), ">big\n1000000\n1\n")
+
+    def test_numpy_qualities(self):
+        for qualities in (np.array([20.4, 30.0, 100]), np.array([20, 30, 100])):
+            with self.subTest(dtype=qualities.dtype):
+                record = SeqRecord(
+                    Seq("ACG"),
+                    id="np",
+                    description="",
+                    letter_annotations={"phred_quality": qualities},
+                )
+                self.assertEqual(record.format("qual"), ">np\n20 30 100\n")
+                buf = StringIO()
+                SeqIO.write([record], buf, "qual")
+                self.assertEqual(buf.getvalue(), ">np\n20 30 100\n")
 
 
 class TestFastqQualityEncoding(unittest.TestCase):
@@ -1709,6 +1735,51 @@ class TestFastqQualityEncoding(unittest.TestCase):
             rec_float.format("fastq").splitlines()[3],
             "".join(chr(q + 33) for q in (10, 21, 30)),
         )
+
+    def test_unhashable_quality_error(self):
+        record = SeqRecord(
+            Seq("AC"),
+            id="bad",
+            letter_annotations={"phred_quality": [20, [1]]},
+        )
+        with self.assertRaisesRegex(TypeError, "unhashable"):
+            record.format("fastq")
+
+    def test_numpy_qualities(self):
+        warning_msgs = {
+            "fastq": "Data loss - max PHRED quality 93 in Sanger FASTQ",
+            "fastq-illumina": "Data loss - max PHRED quality 62 in Illumina FASTQ",
+            "fastq-solexa": "Data loss - max Solexa quality 62 in Solexa FASTQ",
+        }
+        for fmt, msg in warning_msgs.items():
+            for key in ("phred_quality", "solexa_quality"):
+                for scores, warns in (
+                    ([30.4, 20.0, 40.6], False),
+                    ([30, 40, 100], True),
+                    ([30.0, 40.0, 100.0], True),
+                ):
+                    with self.subTest(fmt=fmt, key=key, scores=scores):
+                        # numpy arrays must encode exactly as the equivalent list
+                        expected = SeqRecord(
+                            Seq("ACG"),
+                            id="np",
+                            letter_annotations={key: scores},
+                        )
+                        record = SeqRecord(
+                            Seq("ACG"),
+                            id="np",
+                            letter_annotations={key: np.array(scores)},
+                        )
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", BiopythonWarning)
+                            expected_text = expected.format(fmt)
+                        with warnings.catch_warnings(record=True) as caught:
+                            warnings.simplefilter("always")
+                            self.assertEqual(record.format(fmt), expected_text)
+                        self.assertEqual(
+                            [str(w.message) for w in caught],
+                            [msg] if warns else [],
+                        )
 
 
 if __name__ == "__main__":

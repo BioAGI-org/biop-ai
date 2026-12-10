@@ -653,13 +653,13 @@ def _encode_quality_str(
     # lists, integer-valued floats, and other sequence types).
     try:
         return "".join(mapping[q] for q in qualities)
-    except (KeyError, TypeError):
+    except KeyError:
         pass
 
     # Fallback 2: slow path for floats, None, out-of-range values, etc.
     if None in qualities:
         raise TypeError("A quality value of None was found")
-    if qualities and max(qualities) >= max_score + 0.5:
+    if max(qualities) >= max_score + 0.5:
         warnings.warn(warning_msg, BiopythonWarning)
     if convert is None:
         return "".join(chr(min(126, int(round(q)) + offset)) for q in qualities)
