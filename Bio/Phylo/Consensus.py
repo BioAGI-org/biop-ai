@@ -597,27 +597,38 @@ def bootstrap(msa, times):
     i = 0
     while i < times:
         i += 1
-        if length and _is_plain_msa(msa, length):
-            cols = [random.randint(0, length - 1) for j in range(length)]
-            yield _resample_plain_msa(msa, cols)
-            continue
-        item = None
-        for j in range(length):
-            col = random.randint(0, length - 1)
-            if not item:
-                item = msa[:, col : col + 1]
-            else:
-                item += msa[:, col : col + 1]
-        yield item
+        yield _bootstrap_replicate(msa, length)
+
+
+def _bootstrap_replicate(msa, length):
+    """Return one bootstrap replicate of an alignment of the given length (PRIVATE).
+
+    The replicate adds up ``msa[:, col : col + 1]`` for ``length`` columns
+    drawn at random with replacement. A plain MultipleSeqAlignment is
+    resampled in one go instead, giving the same alignment.
+    """
+    if length and _is_plain_msa(msa, length):
+        cols = [random.randint(0, length - 1) for j in range(length)]
+        return _resample_plain_msa(msa, cols)
+    item = None
+    for j in range(length):
+        col = random.randint(0, length - 1)
+        if item is None:
+            item = msa[:, col : col + 1]
+        else:
+            item += msa[:, col : col + 1]
+    return item
 
 
 def _is_plain_msa(msa, length):
     """Check if _resample_plain_msa gives the same replicate as slicing (PRIVATE).
 
     That is a MultipleSeqAlignment without column annotations, whose rows
-    are plain SeqRecord objects with a fully defined Seq of the given length
-    and no features or per-letter annotations. Anything else goes through
-    slicing and adding the columns, which handles all of that.
+    are plain SeqRecord objects with a fully defined Seq of the given length,
+    no features or per-letter annotations, and no molecule type or a str one
+    (slicing copies any other value, which the replicate would share).
+    Anything else goes through slicing and adding the columns, which handles
+    all of that.
     """
     return (
         isinstance(msa, MultipleSeqAlignment)
@@ -629,6 +640,7 @@ def _is_plain_msa(msa, length):
             and len(rec.seq) == length
             and not rec.features
             and not rec.letter_annotations
+            and type(rec.annotations.get("molecule_type", "")) is str
             for rec in msa
         )
     )
@@ -674,17 +686,7 @@ def bootstrap_trees(alignment, times, tree_constructor):
     if isinstance(alignment, MultipleSeqAlignment):
         length = len(alignment[0])
         for i in range(times):
-            if length and _is_plain_msa(alignment, length):
-                cols = [random.randint(0, length - 1) for j in range(length)]
-                bootstrapped_alignment = _resample_plain_msa(alignment, cols)
-            else:
-                bootstrapped_alignment = None
-                for j in range(length):
-                    col = random.randint(0, length - 1)
-                    if bootstrapped_alignment is None:
-                        bootstrapped_alignment = alignment[:, col : col + 1]
-                    else:
-                        bootstrapped_alignment += alignment[:, col : col + 1]
+            bootstrapped_alignment = _bootstrap_replicate(alignment, length)
             tree = tree_constructor.build_tree(bootstrapped_alignment)
             yield tree
     else:

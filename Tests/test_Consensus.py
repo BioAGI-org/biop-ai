@@ -464,8 +464,11 @@ class BootstrapTest(unittest.TestCase):
             reps_ann = list(Consensus.bootstrap(msa_ann, 2))
         finally:
             random.setstate(state)
-        for rep, rep_ann in zip(reps, reps_ann):
+        self.assertEqual(len(reps_ann), 2)
+        for rep, rep_ann, cols in zip(reps, reps_ann, expected_cols):
             self.assertEqual([str(r.seq) for r in rep], [str(r.seq) for r in rep_ann])
+            for rec in rep_ann:
+                self.assertEqual(rec.letter_annotations["phred_quality"], cols)
 
     def test_bootstrap_alignment(self):
         aln = Align.read(StringIO(">a\nACGT\n>b\nAGGT\n"), "fasta")
@@ -532,6 +535,22 @@ class BootstrapTest(unittest.TestCase):
                     self.assertEqual(rec.dbxrefs, exp_rec.dbxrefs)
             self.assertEqual(reps[0][0].annotations, {"molecule_type": "DNA"})
             self.assertEqual(reps[0][0].dbxrefs, [])
+
+    def test_bootstrap_copies_molecule_type(self):
+        # Slicing copies a molecule type that is not a str, so a replicate
+        # must not share it with the record it came from.
+        molecule_type = ["DNA"]
+        msa = MultipleSeqAlignment(
+            [
+                SeqRecord(
+                    Seq("ACGT"), id="a", annotations={"molecule_type": molecule_type}
+                ),
+                SeqRecord(Seq("AGGT"), id="b"),
+            ]
+        )
+        rep = next(Consensus.bootstrap(msa, 1))
+        self.assertEqual(rep[0].annotations["molecule_type"], ["DNA"])
+        self.assertIsNot(rep[0].annotations["molecule_type"], molecule_type)
 
 
 if __name__ == "__main__":

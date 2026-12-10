@@ -403,6 +403,64 @@ class DistanceCalculatorTest(unittest.TestCase):
         self.assertIs(type(dm["A", "B"]), int)
         self.assertEqual(dm["A", "B"], 1)
 
+    def test_alignment_rows_that_are_not_strings(self):
+        # Rows are scored as the row accessor gives them: a gap in a
+        # MutableSeq row is None, not "-", so it is not skipped, and a codon
+        # alignment's rows differ in length.
+        import numpy as np
+
+        from Bio.Seq import MutableSeq
+        from Bio.Seq import Seq
+        from Bio.SeqRecord import SeqRecord
+
+        seqs = [
+            SeqRecord(MutableSeq("AC"), id="a"),
+            SeqRecord(MutableSeq("AGC"), id="b"),
+        ]
+        aln = Align.Alignment(seqs, np.array([[0, 1, 1, 2], [0, 1, 2, 3]]))
+        calc = DistanceCalculator("identity", skip_letters=("-",))
+        self.assertEqual(calc.get_distance(aln)["a", "b"], 0.33333333333333337)
+
+        aligner = Align.CodonAligner()
+        aln = aligner.align(
+            SeqRecord(Seq("MSR"), id="pro"), SeqRecord(Seq("ATGTCTCGT"), id="dna")
+        )[0]
+        self.assertEqual(
+            DistanceCalculator("identity").get_distance(aln)["pro", "dna"], 1.0
+        )
+
+    def test_custom_scoring_matrices(self):
+        # A matrix numpy cannot score exactly is scored by _pairwise
+        import numpy as np
+
+        from Bio.Align import substitution_matrices
+
+        def distance(fasta, matrix):
+            calc = DistanceCalculator("identity", skip_letters=("-",))
+            calc.scoring_matrix = matrix
+            return calc.get_distance(AlignIO.read(StringIO(fasta), "fasta"))["a", "b"]
+
+        # A dict keyed by pairs of letters
+        identity = {(x, y): int(x == y) for x in "ACGT" for y in "ACGT"}
+        self.assertEqual(distance(">a\nAC-T\n>b\nAGCT\n", identity), 1 - 2 / 3)
+        # int64 entries too large for float64 to hold exactly
+        matrix = substitution_matrices.Array("ACGT", dims=2, dtype=np.int64)
+        matrix["A", "A"] = 2**60 + 1
+        matrix["C", "C"] = -(2**60) + 2
+        matrix["A", "C"] = 1
+        self.assertEqual(distance(">a\nAC\n>b\nCA\n", matrix), 1 - 1 / 3)
+        # An infinite entry, only ever paired with a skipped letter
+        matrix = substitution_matrices.Array("ACGT", dims=2)
+        matrix["A", "A"] = 1
+        matrix["G", "G"] = np.inf
+        self.assertEqual(distance(">a\nAG\n>b\nA-\n", matrix), 0.0)
+
+    def test_skip_letters_iterator(self):
+        # As in _pairwise, an iterator is used up by the first lookups
+        msa = AlignIO.read(StringIO(">a\nA-\n>b\nAC\n"), "fasta")
+        calc = DistanceCalculator("identity", skip_letters=iter("-"))
+        self.assertEqual(calc.get_distance(msa)["a", "b"], 0.5)
+
 
 class DistanceTreeConstructorTest(unittest.TestCase):
     """Test DistanceTreeConstructor."""
@@ -666,6 +724,40 @@ class DistanceTreeConstructorTest(unittest.TestCase):
         tree = self.constructor.wpgma(dm)
         self.assertEqual(
             tree.find_any(name="Inner2").branch_length, 0.057692307692307654
+        )
+
+    def test_distances_not_python_floats(self):
+        # Distances other than finite Python ints and floats with a zero
+        # diagonal are handled by the scalar code, in their own arithmetic.
+        from fractions import Fraction
+
+        import numpy as np
+
+        f = np.float32
+        dm = DistanceMatrix(["A", "B", "C"], [[0], [f(0.1), 0], [f(0.2), f(0.3), 0]])
+        self.assertEqual(self.constructor.nj(dm).find_any(name="A").branch_length, 0)
+
+        third = Fraction(1, 3)
+        dm = DistanceMatrix(
+            ["A", "B", "C", "D"],
+            [
+                [0],
+                [third, 0],
+                [2 * third, third + Fraction(1, 10**20), 0],
+                [1, 1, 1, 0],
+            ],
+        )
+        for method in (self.constructor.upgma, self.constructor.wpgma):
+            inner1 = method(dm).find_any(name="Inner1")
+            self.assertEqual([c.name for c in inner1.clades], ["B", "A"])
+
+        # NJ adds the diagonal into its row sums
+        dm = DistanceMatrix(
+            ["A", "B", "C", "D"], [[0], [0.5, 0], [0.1, 0.2, 0], [0.4, 0.3, 0.6, 0]]
+        )
+        dm.matrix[2][2] = 5.0
+        self.assertEqual(
+            self.constructor.nj(dm).find_any(name="C").branch_length, 1.275
         )
 
 
