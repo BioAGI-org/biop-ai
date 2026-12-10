@@ -228,15 +228,29 @@ class TestShrakeRupley(unittest.TestCase):
         self.assertAlmostEqual(s[1].sasa, 8336.167464393144, places=6)
 
     def test_near_tie_sphere_point(self):
-        """A sphere point on a neighbour's surface to ~1e-8 is classified as before.
-
-        The float32 sphere points are not exactly unit length; ignoring
-        that flipped one point of this atom.
-        """
+        """A sphere point on a neighbour's surface to ~1e-8 is classified as before."""
         s = MMCIFParser(QUIET=True).get_structure("X", DATADIR / "4ZHL.cif")
         ShrakeRupley(n_points=500, probe_radius=0.5).compute(s, level="S")
         atom = s[0]["U"][("W", 310, " ")]["O"]
         self.assertAlmostEqual(atom.sasa, 19.587362726145507, places=6)
+
+    def test_translated_coincident_atoms(self):
+        """Ties far from the origin are classified on the translated sphere."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        for name in ("C1", "C2"):
+            res.add(Atom(name, np.array([1000.0, 0, 0]), 0, 1, " ", name, 1, "C"))
+        ShrakeRupley(n_points=1).compute(res, level="A")
+        for atom in res:
+            self.assertAlmostEqual(atom.sasa, 120.76282160399161, places=6)
+
+    def test_non_positive_radius(self):
+        """An overlapping neighbour with a non-positive radius is rejected."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        res.add(Atom("C1", np.array([0.0, 0, 0]), 0, 1, " ", "C1", 1, "C"))
+        res.add(Atom("O1", np.array([1.0, 0, 0]), 0, 1, " ", "O1", 2, "O"))
+        sr = ShrakeRupley(radii_dict={"C": 1.7, "O": -1.4})
+        with self.assertRaisesRegex(ValueError, "Radius must be positive"):
+            sr.compute(res, level="A")
 
 
 if __name__ == "__main__":

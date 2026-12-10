@@ -203,38 +203,42 @@ class ShrakeRupley:
         radii += self.probe_radius
         twice_maxradii = np.max(radii) * 2
 
-        # Find all potentially overlapping atom pairs in a single KDTree pass
-        radii_list = radii.tolist()
-        neighbors: list[list[int]] = [[] for _ in range(n_atoms)]
-        for pair in kdt.neighbor_search(twice_maxradii):
-            i = pair.index1
-            j = pair.index2
-            if pair.radius < radii_list[i] + radii_list[j]:
-                neighbors[i].append(j)
-                neighbors[j].append(i)
-
         # Calculate ASAs
-        # A sphere point (coords[i] + r_i * u) is occluded by neighbor j iff
-        # ||r_i * u - rel||^2 <= r_j^2, with rel = coords[j] - coords[i].
-        # Expanding the square gives
-        #     2 r_i (u . rel) - r_i^2 ||u||^2 >= ||rel||^2 - r_j^2.
-        # The sphere points are float32, so ||u||^2 is only approximately 1.
-        # Keeping that term makes points that lie exactly on a neighbour's
-        # surface (e.g. coincident atoms) come out as with the distance test.
+        radii_list = radii.tolist()
         n_points = self.n_points
-        sphere = self._sphere.astype(np.float64)
-        u_sq = (sphere * sphere).sum(axis=1)[:, np.newaxis]
-        radii_sq = radii * radii
         asa_array = np.full(n_atoms, n_points, dtype=np.int64)
-        for i, nbrs in enumerate(neighbors):
+        for i in range(n_atoms):
+            r_i = radii_list[i]
+
+            # Neighbors of atom i whose spheres overlap it
+            nbrs = [
+                j
+                for jj in kdt.search(coords[i], twice_maxradii)
+                if (j := jj.index) != i and jj.radius < r_i + radii_list[j]
+            ]
             if not nbrs:
                 continue
-            r_i = radii_list[i]
-            rel_nbr = coords[nbrs] - coords[i]
-            d_sq = (rel_nbr * rel_nbr).sum(axis=1)
-            lhs = (2.0 * r_i) * (sphere @ rel_nbr.T) - (r_i * r_i) * u_sq
-            occluded = (lhs >= d_sq - radii_sq[nbrs]).any(axis=1)
-            asa_array[i] = n_points - occluded.sum()
+            r_nbrs = radii[nbrs]
+            if (r_nbrs <= 0).any():
+                raise ValueError("Radius must be positive.")
+
+            # Move sphere to atom
+            s_on_i = self._sphere * radii[i] + coords[i]
+
+            # A sphere point is occluded if it is within the radius of any
+            # neighbor, by the same squared-distance test as KDTree.search
+            sx, sy, sz = s_on_i.T
+            cx, cy, cz = coords[nbrs].T
+            d_sq = sx[:, np.newaxis] - cx
+            d_sq *= d_sq
+            dy = sy[:, np.newaxis] - cy
+            dy *= dy
+            d_sq += dy
+            dz = sz[:, np.newaxis] - cz
+            dz *= dz
+            d_sq += dz
+            occluded = (d_sq <= r_nbrs * r_nbrs).any(axis=1)
+            asa_array[i] = n_points - np.count_nonzero(occluded)
 
         # Convert accessible point count to surface area in A**2
         f = radii * radii * (4 * np.pi / n_points)

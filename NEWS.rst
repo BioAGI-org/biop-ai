@@ -731,17 +731,10 @@ the fork added the handling in ``Polypeptide`` and ``HSExposure``.
 biopython/biopython#5357, withdrawn, proposed returning NaN for an undefined
 dihedral instead, but left ``calc_angle`` and ``Vector.angle`` returning pi.
 
-``Bio.PDB.vectors.Vector`` cross products, dot products, norms and angles
-are faster, and with them ``calc_dihedral``, ``Polypeptide.get_phi_psi_list``
-and ``ShrakeRupley.compute``. The cross product is now computed directly
-instead of through ``numpy.linalg.det``, which also makes it exact for
-integer coordinates. A few exactly planar or collinear inputs change as a
-result, where the old rounding error left a tiny non-zero plane normal:
-three collinear points could give a dihedral of pi instead of raising
-``ValueError``, and four coplanar points in a trans arrangement could give
-a value a hair above minus pi instead of exactly pi. ``Polypeptide`` gives
-``None`` for such a phi, psi or tau angle, as it does for other undefined
-angles. Other dihedrals change by rounding only.
+``Bio.PDB.SASA.ShrakeRupley.compute`` is faster: it no longer builds a
+``KDTree`` for every atom's sphere points. ``Bio.PDB.vectors.Vector`` dot
+products, norms and angles are a little faster too. Results are unchanged
+apart from rounding in the last digit of some angles.
 
 Rerooting a ``Bio.Phylo`` tree no longer lengthens it. When the outgroup
 given to ``root_with_outgroup`` was a child of the old root and

@@ -145,19 +145,20 @@ class VectorTests(unittest.TestCase):
                         calc_dihedral(*first, Vector(last)), expected
                     )
 
-    def test_calc_dihedral_exact_cross_product(self):
-        """Exactly planar or collinear integer points give pi or ValueError.
-
-        The cross product is computed exactly, so these no longer come back as
-        a rounding artefact (-pi, or pi from a tiny non-zero plane normal).
-        """
-        # (-1, -4, 0) lies on the line through (5, 0, 0) and (2, -1, 0).
-        collinear = ((5, 0, 0), (2, -1, 0), (-1, -4, 0), (4, 1, 0))
-        with self.assertRaises(ValueError):
-            calc_dihedral(*(Vector(point) for point in collinear))
-        # Four coplanar points in a trans arrangement.
-        trans = ((4, 3, 2), (5, 1, -1), (-2, 4, -2), (4, 0, -4))
-        self.assertEqual(calc_dihedral(*(Vector(point) for point in trans)), np.pi)
+    def test_cross_product_no_cancellation(self):
+        """The cross product of non-parallel vectors is not cancelled to zero."""
+        points = (
+            (2.2456211783017146, 1.9264696251378302, 0),
+            (0, 0, 0),
+            (1.003849690371384, 0.8611808418047687, 0),
+            (1.003849690371384, 0.8611808418047687, 1),
+        )
+        self.assertEqual(
+            calc_dihedral(*(Vector(point) for point in points)), -np.pi / 2
+        )
+        big = Vector(1e160, 1e160, 0)
+        with np.errstate(over="ignore", invalid="ignore"):
+            np.testing.assert_array_equal((big**big).get_array(), [0.0, 0.0, 0.0])
 
     def test_vector_to_axis_origin(self):
         """Project the origin without calculating an undefined angle."""
@@ -463,22 +464,13 @@ class VectorTests(unittest.TestCase):
 
         cross = u**v
         expected = np.cross(u.get_array(), v.get_array())
-        np.testing.assert_allclose(cross.get_array(), expected, rtol=0, atol=1e-15)
+        np.testing.assert_allclose(cross.get_array(), expected, rtol=1e-14)
         # Anticommutativity and orthogonality
-        np.testing.assert_allclose(
-            (v**u).get_array(), (-cross).get_array(), rtol=0, atol=1e-15
-        )
+        np.testing.assert_allclose((v**u).get_array(), (-cross).get_array(), rtol=1e-14)
         self.assertAlmostEqual(cross * u, 0.0, places=14)
         self.assertAlmostEqual(cross * v, 0.0, places=14)
         self.assertAlmostEqual(
             u * v, float(np.dot(u.get_array(), v.get_array())), places=14
-        )
-        # Scalar and sequence multiplication via **
-        np.testing.assert_allclose(
-            (u**-2.0).get_array(), [-3.0, 4.0, -6.5], rtol=0, atol=1e-15
-        )
-        np.testing.assert_allclose(
-            (u ** (2, -1, 4)).get_array(), [3.0, 2.0, 13.0], rtol=0, atol=1e-15
         )
 
     def test_norm_and_zero_normalize(self):

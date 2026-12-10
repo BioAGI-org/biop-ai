@@ -302,9 +302,12 @@ class Vector:
     def __pow__(self, other):
         """Return VectorxVector (cross product) or Vectorxscalar."""
         if isinstance(other, Vector):
-            a, b, c = self._ar.tolist()
-            d, e, f = other._ar.tolist()
-            return Vector(b * f - c * e, c * d - a * f, a * e - b * d)
+            a, b, c = self._ar
+            d, e, f = other._ar
+            c1 = np.linalg.det(np.array(((b, c), (e, f))))
+            c2 = -np.linalg.det(np.array(((a, c), (d, f))))
+            c3 = np.linalg.det(np.array(((a, b), (d, e))))
+            return Vector(c1, c2, c3)
         else:
             a = self._ar * np.array(other)
             return Vector(a)
