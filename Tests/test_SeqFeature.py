@@ -1044,6 +1044,172 @@ class TestExtract(unittest.TestCase):
         self.assertEqual(feature.location.extract(record).features, [])
 
 
+class TestLocationAndExtractOptimizations(unittest.TestCase):
+    """Tests for SimpleLocation, ExactPosition, Location.fromstring, and CompoundLocation.extract."""
+
+    def test_simple_location_and_exact_position(self):
+        """Test SimpleLocation fast paths, validation, and subclassing."""
+        loc = SimpleLocation(10, 50, strand=1)
+        self.assertIsInstance(loc.start, ExactPosition)
+        self.assertIsInstance(loc.end, ExactPosition)
+        self.assertEqual(loc.start, 10)
+        self.assertEqual(loc.end, 50)
+        self.assertEqual(loc.strand, 1)
+
+        with self.assertRaises(ValueError):
+            SimpleLocation(50, 10, strand=1)
+        with self.assertRaises(ValueError):
+            SimpleLocation(10, 50, strand=2)
+        with self.assertRaises(TypeError):
+            SimpleLocation("10", 50)
+        with self.assertRaises(TypeError):
+            SimpleLocation(10, "50")
+
+        self.assertEqual(ExactPosition(5, 0), 5)
+        with self.assertRaises(AttributeError):
+            ExactPosition(5, 1)
+
+        class CustomSimpleLocation(SimpleLocation):
+            seen_strand = None
+
+            @property
+            def strand(self):
+                return self._strand
+
+            @strand.setter
+            def strand(self, value):
+                CustomSimpleLocation.seen_strand = value
+                self._strand = value
+
+        custom = CustomSimpleLocation(1, 5, strand=-1)
+        self.assertEqual(custom.strand, -1)
+        self.assertEqual(CustomSimpleLocation.seen_strand, -1)
+
+    def test_location_fromstring_fast_paths(self):
+        """Test Location.fromstring on simple, complement, and compound locations."""
+        loc = Location.fromstring("123..456", 1000)
+        self.assertEqual(loc, SimpleLocation(122, 456, strand=1))
+
+        loc_comp = Location.fromstring("complement(123..456)", 1000)
+        self.assertEqual(loc_comp, SimpleLocation(122, 456, strand=-1))
+
+        loc_unstranded = Location.fromstring("123..456", 1000, stranded=False)
+        self.assertEqual(loc_unstranded, SimpleLocation(122, 456, strand=None))
+
+        loc_join = Location.fromstring("complement(join(1..10,20..30,40..50))", 100)
+        self.assertIsInstance(loc_join, CompoundLocation)
+        self.assertEqual(
+            loc_join.parts,
+            [
+                SimpleLocation(39, 50, strand=-1),
+                SimpleLocation(19, 30, strand=-1),
+                SimpleLocation(0, 10, strand=-1),
+            ],
+        )
+
+    def test_compound_extract_str_seq_and_undefined_seq(self):
+        """Test CompoundLocation.extract on str, Seq, and undefined Seq."""
+        cloc = CompoundLocation(
+            [
+                SimpleLocation(0, 4, strand=1),
+                SimpleLocation(8, 12, strand=-1),
+                SimpleLocation(16, 20, strand=1),
+            ]
+        )
+        seq_str = "AAAACCCCGGGGTTTTACGT"
+        expected = "AAAACCCCACGT"
+        self.assertEqual(cloc.extract(seq_str), expected)
+        self.assertIs(type(cloc.extract(seq_str)), str)
+
+        seq_obj = Seq.Seq(seq_str)
+        extracted_seq = cloc.extract(seq_obj)
+        self.assertEqual(extracted_seq, Seq.Seq(expected))
+        self.assertIs(type(extracted_seq), Seq.Seq)
+
+        undef_seq = Seq.Seq(None, length=20)
+        extracted_undef = cloc.extract(undef_seq)
+        self.assertEqual(len(extracted_undef), 12)
+        self.assertIsInstance(extracted_undef, Seq.Seq)
+
+    def test_compound_extract_seqrecord_matches_reduce(self):
+        """Test CompoundLocation.extract on SeqRecord matches pairwise __add__."""
+        import functools
+
+        seq = Seq.Seq("ACGT" * 50)
+        parts = [SimpleLocation(i * 10, i * 10 + 6, strand=1) for i in range(15)]
+        cloc = CompoundLocation(parts)
+        rec = SeqRecord.SeqRecord(
+            seq,
+            id="REC1",
+            name="NAME1",
+            description="desc",
+            annotations={"molecule_type": "DNA", "shared_list": [1, 2]},
+            dbxrefs=["DB:1", "DB:2"],
+            letter_annotations={
+                "phred_quality": list(range(len(seq))),
+                "sec_struct": "H" * len(seq),
+                "tup": tuple(range(len(seq))),
+            },
+            features=[
+                SeqFeature(SimpleLocation(i * 10 + 1, i * 10 + 4, 1), type="misc")
+                for i in range(15)
+            ],
+        )
+        extracted = cloc.extract(rec)
+        expected = functools.reduce(
+            lambda x, y: x + y, [loc.extract(rec) for loc in cloc.parts]
+        )
+        self.assertEqual(extracted.seq, expected.seq)
+        self.assertEqual(extracted.id, expected.id)
+        self.assertEqual(extracted.name, expected.name)
+        self.assertEqual(extracted.description, expected.description)
+        self.assertEqual(extracted.annotations, expected.annotations)
+        self.assertEqual(extracted.dbxrefs, expected.dbxrefs)
+        self.assertEqual(extracted.letter_annotations, expected.letter_annotations)
+        self.assertEqual(
+            [str(f.location) for f in extracted.features],
+            [str(f.location) for f in expected.features],
+        )
+
+    def test_compound_extract_seqrecord_differing_references(self):
+        """Test CompoundLocation.extract with multiple SeqRecord references."""
+        rec1 = SeqRecord.SeqRecord(
+            Seq.Seq("AAACCCGGG"),
+            id="R1",
+            name="N1",
+            description="D1",
+            annotations={"common": "yes", "diff": "a", "only1": 1},
+            dbxrefs=["X:1", "X:2"],
+            letter_annotations={"q": [1] * 9, "only1": "a" * 9},
+        )
+        rec2 = SeqRecord.SeqRecord(
+            Seq.Seq("TTTGGGCCC"),
+            id="R2",
+            name="N1",
+            description="D2",
+            annotations={"common": "yes", "diff": "b", "only2": 2},
+            dbxrefs=["X:2", "X:3"],
+            letter_annotations={"q": [2] * 9, "only2": "b" * 9},
+        )
+        cloc = CompoundLocation(
+            [
+                SimpleLocation(0, 3, strand=1, ref="R1"),
+                SimpleLocation(0, 3, strand=1, ref="R2"),
+                SimpleLocation(6, 9, strand=1, ref="R1"),
+            ]
+        )
+        extracted = cloc.extract(rec1, references={"R1": rec1, "R2": rec2})
+        self.assertEqual(str(extracted.seq), "AAATTTGGG")
+        self.assertEqual(extracted.id, "<unknown id>")
+        self.assertEqual(extracted.name, "N1")
+        self.assertEqual(extracted.description, "<unknown description>")
+        self.assertEqual(extracted.annotations, {})
+        self.assertEqual(extracted.dbxrefs, [])
+        self.assertEqual(
+            extracted.letter_annotations, {"q": [1, 1, 1, 2, 2, 2, 1, 1, 1]}
+        )
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)

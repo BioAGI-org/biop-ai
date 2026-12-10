@@ -84,6 +84,98 @@ from Bio.Seq import Seq
 if TYPE_CHECKING:
     from Bio.SeqRecord import SeqRecord
 
+_int_new = int.__new__
+_VALID_STRANDS = (+1, -1, 0, None)
+
+
+def _join_seqrecords(parts: list["SeqRecord"]) -> "SeqRecord":
+    """Join two or more SeqRecord objects in linear time, matching SeqRecord.__add__."""
+    from Bio.SeqRecord import _copy_annotation_value
+
+    first = parts[0]
+    if first.seq is None:
+        raise ValueError("Left operand seq=None, can't add")
+    for p in parts[1:]:
+        if p.seq is None:
+            raise ValueError("Right SeqRecord has seq=None, can't add")
+
+    seqs = [p.seq for p in parts]
+    if all(type(s) is Seq and type(s._data) is bytes for s in seqs):
+        seq: Any = Seq(b"".join(s._data for s in seqs))  # type: ignore[misc]
+    elif all(type(s) is str for s in seqs):
+        seq = "".join(seqs)  # type: ignore[arg-type]
+    else:
+        seq = functools.reduce(lambda x, y: x + y, seqs)
+
+    features = first.features[:]
+    offset = len(first)
+    dbxrefs = first.dbxrefs[:]
+    seen_dbxrefs: set[str] | None = set(dbxrefs) if len(parts) > 2 else None
+    for p in parts[1:]:
+        if p.features:
+            features.extend(f._shift(offset) for f in p.features)
+        offset += len(p)
+        if p.dbxrefs:
+            if seen_dbxrefs is not None:
+                for ref in p.dbxrefs:
+                    if ref not in seen_dbxrefs:
+                        seen_dbxrefs.add(ref)
+                        dbxrefs.append(ref)
+            else:
+                for ref in p.dbxrefs:
+                    if ref not in dbxrefs:
+                        dbxrefs.append(ref)
+
+    answer = first._from_validated(seq, features=features, dbxrefs=dbxrefs)
+
+    first_id = first.id
+    if all(p.id == first_id for p in parts[1:]):
+        answer.id = first_id
+    first_name = first.name
+    if all(p.name == first_name for p in parts[1:]):
+        answer.name = first_name
+    first_desc = first.description
+    if all(p.description == first_desc for p in parts[1:]):
+        answer.description = first_desc
+
+    if first.annotations:
+        rest_annotations = [p.annotations for p in parts[1:]]
+        for k, v in first.annotations.items():
+            if all(k in ann and ann[k] == v for ann in rest_annotations):
+                answer.annotations[k] = _copy_annotation_value(v)
+
+    if first.letter_annotations:
+        rest_letter = [p.letter_annotations for p in parts[1:]]
+        for k, v in first.letter_annotations.items():
+            if all(k in la for la in rest_letter):
+                vals = [v, *(la[k] for la in rest_letter)]
+                v_type = type(v)
+                try:
+                    if v_type is list and all(type(x) is list for x in vals):
+                        combined: Any = []
+                        for x in vals:
+                            combined.extend(x)
+                    elif v_type is str and all(type(x) is str for x in vals):
+                        combined = "".join(vals)  # type: ignore[arg-type]
+                    elif v_type is tuple and all(type(x) is tuple for x in vals):
+                        combined = tuple(x for sub in vals for x in sub)
+                    else:
+                        combined = functools.reduce(lambda x, y: x + y, vals)  # type: ignore[operator]
+                except TypeError as exc:
+                    bad_type = next(
+                        (type(x).__name__ for x in vals[1:] if type(x) is not v_type),
+                        type(vals[1]).__name__,
+                    )
+                    raise TypeError(
+                        f"Failed to concatenate per-letter annotation {k!r}: the two "
+                        f"records hold incompatible types for it ({v_type.__name__} "
+                        f"and {bad_type})"
+                    ) from exc
+                dict.__setitem__(answer.letter_annotations, k, combined)
+
+    return answer
+
+
 # A position method that returns its own class, as Bio/PDB/Entity.py does.
 # The bounds are given only to the type checker: at runtime a string bound
 # makes Python 3.14's typing import annotationlib and ast (see Bio/Seq.py).
@@ -956,13 +1048,36 @@ class Location(ABC):
             parts = _split(text[5:-1])[1::2]
             # assert parts[0] == "" and parts[-1] == ""
         else:
+            # Fast path for the most common INSDC location: "start..end"
+            dot = text.find("..")
+            if dot > 0:
+                try:
+                    start = int(text[:dot]) - 1
+                    end = int(text[dot + 2 :])
+                except ValueError:
+                    pass
+                else:
+                    if 0 <= start < end:
+                        return SimpleLocation(start, end, strand)
             loc = SimpleLocation.fromstring(text, length, circular)
             loc.strand = strand
-            if strand == -1:
+            if strand == -1 and isinstance(loc, CompoundLocation):
                 loc.parts.reverse()
             return loc
         locs: list[SimpleLocation] = []
         for part in parts:
+            dot = part.find("..")
+            if dot > 0:
+                try:
+                    start = int(part[:dot]) - 1
+                    end = int(part[dot + 2 :])
+                except ValueError:
+                    pass
+                else:
+                    if 0 <= start < end:
+                        loc = SimpleLocation(start, end, strand)
+                        locs.append(loc)
+                        continue
             loc = SimpleLocation.fromstring(part, length, circular)
             if loc is None:
                 break
@@ -971,7 +1086,10 @@ class Location(ABC):
                     raise LocationParserError(f"double complement in '{text}'?")
             else:
                 loc.strand = strand
-            locs.extend(loc.parts)
+            if type(loc) is SimpleLocation:
+                locs.append(loc)
+            else:
+                locs.extend(loc.parts)
         else:
             if len(locs) == 1:
                 return loc
@@ -1135,28 +1253,44 @@ class SimpleLocation(Location):
 
         """
         # TODO - Check 0 <= start <= end (<= length of reference)
-        if isinstance(start, Position):
-            self._start: Position = start
-        elif isinstance(start, int):
-            self._start = ExactPosition(start)
+        if type(start) is int and type(end) is int:
+            if start > end:
+                raise ValueError(
+                    f"End location ({end}) must be greater than "
+                    f"or equal to start location ({start})"
+                )
+            self._start: Position = _int_new(ExactPosition, start)
+            self._end: Position = _int_new(ExactPosition, end)
         else:
-            raise TypeError(f"start={start!r} {type(start)}")
-        if isinstance(end, Position):
-            self._end: Position = end
-        elif isinstance(end, int):
-            self._end = ExactPosition(end)
+            if type(start) is int:
+                _start: Position = _int_new(ExactPosition, start)
+            elif type(start) is ExactPosition or isinstance(start, Position):
+                _start = start
+            elif isinstance(start, int):
+                _start = _int_new(ExactPosition, start)
+            else:
+                raise TypeError(f"start={start!r} {type(start)}")
+            if type(end) is int:
+                _end: Position = _int_new(ExactPosition, end)
+            elif type(end) is ExactPosition or isinstance(end, Position):
+                _end = end
+            elif isinstance(end, int):
+                _end = _int_new(ExactPosition, end)
+            else:
+                raise TypeError(f"end={end!r} {type(end)}")
+            if isinstance(_start, int) and isinstance(_end, int) and _start > _end:
+                raise ValueError(
+                    f"End location ({_end}) must be greater than "
+                    f"or equal to start location ({_start})"
+                )
+            self._start = _start
+            self._end = _end
+        if type(self) is SimpleLocation:
+            if strand not in _VALID_STRANDS:
+                raise ValueError(f"Strand should be +1, -1, 0 or None, not {strand!r}")
+            self._strand = strand
         else:
-            raise TypeError(f"end={end!r} {type(end)}")
-        if (
-            isinstance(self.start, int)
-            and isinstance(self.end, int)
-            and self.start > self.end
-        ):
-            raise ValueError(
-                f"End location ({self.end}) must be greater than "
-                f"or equal to start location ({self.start})"
-            )
-        self.strand = strand
+            self.strand = strand
         self.ref = ref
         self.ref_db = ref_db
 
@@ -1173,15 +1307,16 @@ class SimpleLocation(Location):
         else:
             strand = None
         # Try simple cases first for speed
-        try:
-            s, e = text.split("..")
-            start = int(s) - 1
-            end = int(e)
-        except ValueError:
-            pass
-        else:
-            if 0 <= start < end:
-                return SimpleLocation(start, end, strand)
+        dot = text.find("..")
+        if dot > 0:
+            try:
+                start = int(text[:dot]) - 1
+                end = int(text[dot + 2 :])
+            except ValueError:
+                pass
+            else:
+                if 0 <= start < end:
+                    return SimpleLocation(start, end, strand)
         # Try general case
         try:
             ref, text = text.split(":")
@@ -1284,7 +1419,7 @@ class SimpleLocation(Location):
 
     def _set_strand(self, value: int | None) -> None:
         """Set function for the strand property (PRIVATE)."""
-        if value not in [+1, -1, 0, None]:
+        if value not in _VALID_STRANDS:
             raise ValueError(f"Strand should be +1, -1, 0 or None, not {value!r}")
         self._strand = value
 
@@ -2113,8 +2248,20 @@ class CompoundLocation(Location):
         parts = [
             loc.extract(parent_sequence, references=references) for loc in self.parts
         ]
-        f_seq = functools.reduce(lambda x, y: x + y, parts)
-        return f_seq
+        first = parts[0]
+        first_type = type(first)
+        if first_type is str:
+            if all(type(p) is str for p in parts):
+                return "".join(parts)  # type: ignore[arg-type]
+        elif first_type is Seq:
+            if all(type(p) is Seq and type(p._data) is bytes for p in parts):
+                return Seq(b"".join(p._data for p in parts))  # type: ignore[misc,union-attr]
+        else:
+            from Bio.SeqRecord import SeqRecord
+
+            if first_type is SeqRecord and all(type(p) is SeqRecord for p in parts):
+                return _join_seqrecords(parts)  # type: ignore[arg-type]
+        return functools.reduce(lambda x, y: x + y, parts)
 
 
 class Position(ABC):
@@ -2271,7 +2418,7 @@ class ExactPosition(int, Position):
         """Create an ExactPosition object."""
         if extension != 0:
             raise AttributeError(f"Non-zero extension {extension} for exact position.")
-        return int.__new__(cls, position)
+        return _int_new(cls, position)
 
     # Must define this on Python 3.8 onwards because we redefine __repr__
     def __str__(self) -> str:
