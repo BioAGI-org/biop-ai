@@ -17,6 +17,7 @@ from Bio import BiopythonWarning
 from Bio import GenBank
 from Bio import SeqIO
 from Bio.Seq import Seq
+from Bio.SeqFeature import CompoundLocation
 from Bio.SeqFeature import SeqFeature
 from Bio.SeqFeature import SimpleLocation
 from Bio.SeqRecord import SeqRecord
@@ -617,6 +618,101 @@ class ConvertTestsInsdc(SeqIOConverterTestBaseClass):
                 if in_format != fmt:
                     continue
                 self.check_conversion(filename, in_format, out_format)
+
+
+class TestInsdcWriterWrappingAndSequence(unittest.TestCase):
+    """Tests for INSDC writer location wrapping, qualifier wrapping, and sequence output."""
+
+    def test_large_compound_location_no_recursion_error(self):
+        """Writing a >2,000-exon CompoundLocation does not hit RecursionError."""
+        num_exons = 2500
+        parts = [SimpleLocation(i * 10, i * 10 + 5, strand=1) for i in range(num_exons)]
+        feature = SeqFeature(CompoundLocation(parts), type="CDS")
+        record = SeqRecord(
+            Seq("A" * (num_exons * 10 + 10)),
+            id="MANY_EXONS",
+            annotations={"molecule_type": "DNA"},
+            features=[feature],
+        )
+        for fmt in ("genbank", "embl"):
+            with self.subTest(fmt=fmt):
+                text = record.format(fmt)
+                for line in text.splitlines():
+                    self.assertLessEqual(len(line), 80)
+                parsed = SeqIO.read(StringIO(text), fmt)
+                self.assertEqual(len(parsed.features), 1)
+                self.assertEqual(len(parsed.features[0].location.parts), num_exons)
+                self.assertEqual(parsed.features[0].location, feature.location)
+
+    def test_wrap_location_unbreakable_warns(self):
+        """A location segment longer than the line width with no comma warns."""
+        from Bio.SeqIO.InsdcIO import GenBankWriter
+
+        writer = GenBankWriter(StringIO())
+        long_loc = "1..10," + "x" * 70
+        with self.assertWarns(BiopythonWarning):
+            wrapped = writer._wrap_location(long_loc)
+        self.assertEqual(wrapped, "1..10,\n" + " " * 21 + "x" * 70)
+
+    def test_long_qualifiers_with_and_without_spaces(self):
+        """Long qualifiers wrap cleanly at <=80 columns and round-trip."""
+        note_with_spaces = " ".join(f"word{i}" for i in range(400))
+        translation_no_spaces = "M" + "ACDEFGHIKLMNPQRSTVWY" * 100
+        anticodon = (
+            "(pos:complement(join("
+            + ",".join(f"{i}..{i + 2}" for i in range(1, 200, 5))
+            + ")),aa:Leu,seq:tag)"
+        )
+        feature = SeqFeature(
+            SimpleLocation(0, 100, strand=1),
+            type="CDS",
+            qualifiers={
+                "note": [note_with_spaces],
+                "translation": [translation_no_spaces],
+                "anticodon": [anticodon],
+            },
+        )
+        record = SeqRecord(
+            Seq("A" * 100),
+            id="LONG_QUAL",
+            annotations={"molecule_type": "DNA"},
+            features=[feature],
+        )
+        for fmt in ("genbank", "embl", "imgt"):
+            with self.subTest(fmt=fmt):
+                text = record.format(fmt)
+                for line in text.splitlines():
+                    self.assertLessEqual(len(line), 80)
+                parsed = SeqIO.read(StringIO(text), fmt)
+                quals = parsed.features[0].qualifiers
+                self.assertEqual(quals["note"], [note_with_spaces])
+                self.assertEqual(quals["translation"], [translation_no_spaces])
+                self.assertEqual(quals["anticodon"], [anticodon])
+
+    def test_sequence_writing_lengths_and_chunking(self):
+        """GenBank and EMBL sequence writers handle empty, partial, exact, and multi-chunk lengths."""
+        # 60,065 bp spans >1,000 lines (chunk boundary) plus a partial final line
+        for length in (0, 1, 10, 59, 60, 61, 120, 60065):
+            raw_seq = ("ACGTacgtNN" * (length // 10 + 1))[:length]
+            record = SeqRecord(
+                Seq(raw_seq),
+                id="SEQTEST",
+                annotations={"molecule_type": "DNA"},
+            )
+            for fmt in ("genbank", "embl"):
+                with self.subTest(fmt=fmt, length=length):
+                    text = record.format(fmt)
+                    if fmt == "embl":
+                        lower = raw_seq.lower()
+                        expected_sq = (
+                            f"SQ   Sequence {length} BP; "
+                            f"{lower.count('a')} A; {lower.count('c')} C; "
+                            f"{lower.count('g')} G; {lower.count('t')} T; "
+                            f"{length - sum(lower.count(b) for b in 'acgt')} other;"
+                        )
+                        self.assertIn(expected_sq, text)
+                    parsed = SeqIO.read(StringIO(text), fmt)
+                    self.assertEqual(str(parsed.seq).lower(), raw_seq.lower())
 
 
 if __name__ == "__main__":

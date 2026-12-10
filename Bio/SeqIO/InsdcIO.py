@@ -468,57 +468,64 @@ class _InsdcWriter(SequenceWriter):
                 quote = False
             else:
                 quote = True
+        indent_str = self.QUALIFIER_INDENT_STR
+        max_content = self.MAX_WIDTH - self.QUALIFIER_INDENT
         if quote:
-            line = f'{self.QUALIFIER_INDENT_STR}/{key}="{value}"'
+            text = f'/{key}="{value}"'
         else:
-            line = f"{self.QUALIFIER_INDENT_STR}/{key}={value}"
-        if len(line) <= self.MAX_WIDTH:
-            self.handle.write(line + "\n")
+            text = f"/{key}={value}"
+        text_len = len(text)
+        if text_len <= max_content:
+            self.handle.write(f"{indent_str}{text}\n")
             return
-        while line.lstrip():
-            if len(line) <= self.MAX_WIDTH:
-                self.handle.write(line + "\n")
-                return
+
+        no_space = key in _NO_SPACE_QUALIFIERS
+        lines = []
+        pos = 0
+        while pos < text_len:
+            if text_len - pos <= max_content:
+                lines.append(f"{indent_str}{text[pos:]}\n")
+                break
             # Insert line break...
-            if key in _NO_SPACE_QUALIFIERS:
+            if no_space:
                 # The parsers join these lines with no space, so break
                 # after the last comma that fits, as the NCBI does, or
                 # failing that at the width limit (a break at a space
                 # would lose the space):
-                index = (
-                    line.rfind(",", self.QUALIFIER_INDENT, self.MAX_WIDTH) + 1
-                    or self.MAX_WIDTH
-                )
+                comma = text.rfind(",", pos, pos + max_content)
+                cut = comma + 1 if comma != -1 else pos + max_content
             else:
-                for index in range(
-                    min(len(line) - 1, self.MAX_WIDTH), self.QUALIFIER_INDENT + 1, -1
-                ):
-                    if line[index] == " ":
-                        break
-                if line[index] != " ":
-                    # No nice place to break...
-                    index = self.MAX_WIDTH
-            assert index <= self.MAX_WIDTH  # noqa: S101
-            self.handle.write(line[:index] + "\n")
-            line = self.QUALIFIER_INDENT_STR + line[index:].lstrip()
+                space = text.rfind(" ", pos + 2, pos + max_content + 1)
+                cut = space if space != -1 else pos + max_content
+            lines.append(f"{indent_str}{text[pos:cut]}\n")
+            pos = cut
+            while pos < text_len and text[pos].isspace():
+                pos += 1
+        else:
+            if indent_str.lstrip():
+                lines.append(f"{indent_str}\n")
+        self.handle.write("".join(lines))
 
     def _wrap_location(self, location):
         """Split a feature location into lines (break at commas) (PRIVATE)."""
-        # TODO - Rewrite this not to recurse!
         length = self.MAX_WIDTH - self.QUALIFIER_INDENT
-        if len(location) <= length:
+        loc_len = len(location)
+        if loc_len <= length:
             return location
-        index = location[:length].rfind(",")
-        if index == -1:
-            # No good place to split (!)
-            warnings.warn(f"Couldn't split location:\n{location}", BiopythonWarning)
-            return location
-        return (
-            location[: index + 1]
-            + "\n"
-            + self.QUALIFIER_INDENT_STR
-            + self._wrap_location(location[index + 1 :])
-        )
+        parts = []
+        start = 0
+        while loc_len - start > length:
+            index = location.rfind(",", start, start + length)
+            if index == -1:
+                # No good place to split (!)
+                warnings.warn(
+                    f"Couldn't split location:\n{location[start:]}", BiopythonWarning
+                )
+                break
+            parts.append(location[start : index + 1])
+            start = index + 1
+        parts.append(location[start:])
+        return f"\n{self.QUALIFIER_INDENT_STR}".join(parts)
 
     def _clean_qualifiers(self, feature, record, index):
         """Return the feature with stray line breaks in qualifiers replaced (PRIVATE).
@@ -1195,14 +1202,54 @@ class GenBankWriter(_InsdcWriter):
         # Catches sequence being None:
         data = data.lower()
         seq_len = len(data)
-        self.handle.write("ORIGIN\n")
-        for line_number in range(0, seq_len, self.LETTERS_PER_LINE):
-            self.handle.write(str(line_number + 1).rjust(self.SEQUENCE_INDENT))
-            for words in range(
-                line_number, min(line_number + self.LETTERS_PER_LINE, seq_len), 10
-            ):
-                self.handle.write(f" {data[words : words + 10]}")
-            self.handle.write("\n")
+        handle = self.handle
+        handle.write("ORIGIN\n")
+        letters_per_line = self.LETTERS_PER_LINE
+        indent = self.SEQUENCE_INDENT
+        if letters_per_line == 60:
+            full_len = seq_len - (seq_len % 60)
+            chunk_step = 60 * 1000
+            line_fmt = f"%{indent}d %s %s %s %s %s %s\n"
+            for chunk_start in range(0, full_len, chunk_step):
+                chunk_end = min(chunk_start + chunk_step, full_len)
+                handle.write(
+                    "".join(
+                        [
+                            line_fmt
+                            % (
+                                i + 1,
+                                data[i : i + 10],
+                                data[i + 10 : i + 20],
+                                data[i + 20 : i + 30],
+                                data[i + 30 : i + 40],
+                                data[i + 40 : i + 50],
+                                data[i + 50 : i + 60],
+                            )
+                            for i in range(chunk_start, chunk_end, 60)
+                        ]
+                    )
+                )
+            if full_len < seq_len:
+                parts = [f"{full_len + 1:>{indent}}"]
+                for words in range(full_len, seq_len, 10):
+                    parts.append(f" {data[words : words + 10]}")
+                parts.append("\n")
+                handle.write("".join(parts))
+        else:
+            chunk = []
+            for line_number in range(0, seq_len, letters_per_line):
+                parts = [f"{line_number + 1:>{indent}}"]
+                for words in range(
+                    line_number, min(line_number + letters_per_line, seq_len), 10
+                ):
+                    parts.append(f" {data[words : words + 10]}")
+                parts.append("\n")
+                chunk.append("".join(parts))
+                if len(chunk) >= 1000:
+                    handle.write("".join(chunk))
+                    chunk.clear()
+            if chunk:
+                handle.write("".join(chunk))
 
     def write_record(self, record):
         """Write a single record to the output file."""
@@ -1386,10 +1433,10 @@ class EmblWriter(_InsdcWriter):
         molecule_type = record.annotations.get("molecule_type")
         if molecule_type is not None and "DNA" in molecule_type:
             # TODO - What if we have RNA?
-            a_count = data.count("A") + data.count("a")
-            c_count = data.count("C") + data.count("c")
-            g_count = data.count("G") + data.count("g")
-            t_count = data.count("T") + data.count("t")
+            a_count = data.count("a")
+            c_count = data.count("c")
+            g_count = data.count("g")
+            t_count = data.count("t")
             other = seq_len - (a_count + c_count + g_count + t_count)
             handle.write(
                 "SQ   Sequence %i BP; %i A; %i C; %i G; %i T; %i other;\n"
@@ -1398,32 +1445,58 @@ class EmblWriter(_InsdcWriter):
         else:
             handle.write("SQ   \n")
 
-        for line_number in range(seq_len // self.LETTERS_PER_LINE):
-            handle.write("    ")  # Just four, not five
-            for block in range(self.BLOCKS_PER_LINE):
-                index = (
-                    self.LETTERS_PER_LINE * line_number + self.LETTERS_PER_BLOCK * block
-                )
-                handle.write(f" {data[index : index + self.LETTERS_PER_BLOCK]}")
-            handle.write(
-                str((line_number + 1) * self.LETTERS_PER_LINE).rjust(
-                    self.POSITION_PADDING
-                )
-            )
-            handle.write("\n")
-        if seq_len % self.LETTERS_PER_LINE:
-            # Final (partial) line
-            line_number = seq_len // self.LETTERS_PER_LINE
-            handle.write("    ")  # Just four, not five
-            for block in range(self.BLOCKS_PER_LINE):
-                index = (
-                    self.LETTERS_PER_LINE * line_number + self.LETTERS_PER_BLOCK * block
-                )
+        letters_per_block = self.LETTERS_PER_BLOCK
+        blocks_per_line = self.BLOCKS_PER_LINE
+        letters_per_line = self.LETTERS_PER_LINE
+        pos_pad = self.POSITION_PADDING
+        if letters_per_block == 10 and blocks_per_line == 6 and letters_per_line == 60:
+            full_len = seq_len - (seq_len % 60)
+            chunk_step = 60 * 1000
+            line_fmt = f"     %s %s %s %s %s %s%{pos_pad}d\n"
+            for chunk_start in range(0, full_len, chunk_step):
+                chunk_end = min(chunk_start + chunk_step, full_len)
                 handle.write(
-                    f" {data[index : index + self.LETTERS_PER_BLOCK]}".ljust(11)
+                    "".join(
+                        [
+                            line_fmt
+                            % (
+                                data[i : i + 10],
+                                data[i + 10 : i + 20],
+                                data[i + 20 : i + 30],
+                                data[i + 30 : i + 40],
+                                data[i + 40 : i + 50],
+                                data[i + 50 : i + 60],
+                                i + 60,
+                            )
+                            for i in range(chunk_start, chunk_end, 60)
+                        ]
+                    )
                 )
-            handle.write(str(seq_len).rjust(self.POSITION_PADDING))
-            handle.write("\n")
+        else:
+            chunk = []
+            for line_number in range(seq_len // letters_per_line):
+                parts = ["    "]  # Just four, not five
+                base = letters_per_line * line_number
+                for block in range(blocks_per_line):
+                    index = base + letters_per_block * block
+                    parts.append(f" {data[index : index + letters_per_block]}")
+                parts.append(f"{(line_number + 1) * letters_per_line:>{pos_pad}}\n")
+                chunk.append("".join(parts))
+                if len(chunk) >= 1000:
+                    handle.write("".join(chunk))
+                    chunk.clear()
+            if chunk:
+                handle.write("".join(chunk))
+        if seq_len % letters_per_line:
+            # Final (partial) line
+            line_number = seq_len // letters_per_line
+            parts = ["    "]  # Just four, not five
+            base = letters_per_line * line_number
+            for block in range(blocks_per_line):
+                index = base + letters_per_block * block
+                parts.append(f" {data[index : index + letters_per_block]}".ljust(11))
+            parts.append(f"{seq_len:>{pos_pad}}\n")
+            handle.write("".join(parts))
 
     def _write_single_line(self, tag, text):
         assert len(tag) == 2  # noqa: S101
