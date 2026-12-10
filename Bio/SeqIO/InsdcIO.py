@@ -502,6 +502,9 @@ class _InsdcWriter(SequenceWriter):
             while pos < text_len and text[pos].isspace():
                 pos += 1
         else:
+            # Kept from the old loop: when only whitespace is left after a
+            # break, EMBL and IMGT (indent "FT   ...") write one bare FT line;
+            # GenBank (indent of spaces only) writes nothing.
             if indent_str.lstrip():
                 lines.append(f"{indent_str}\n")
         self.handle.write("".join(lines))
