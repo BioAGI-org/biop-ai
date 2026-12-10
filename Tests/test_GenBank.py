@@ -9721,6 +9721,21 @@ class QualifierAndFooterEdgeCases(unittest.TestCase):
         rec = SeqIO.read(StringIO(gb_text), "genbank")
         self.assertEqual(str(rec.seq), "ATGCATGCATGCGCATGCATGCAT")
 
+    def test_version_line_with_two_gi(self):
+        """Test only the first GI number is kept from a VERSION line."""
+        gb_text = (
+            "LOCUS       T1                         3 bp    DNA     linear   UNA 01-JAN-2020\n"
+            "ACCESSION   T1\n"
+            "VERSION     T1.1 GI:123 GI:456\n"
+            "ORIGIN\n"
+            "        1 acg\n"
+            "//\n"
+        )
+        rec = SeqIO.read(StringIO(gb_text), "genbank")
+        self.assertEqual(rec.annotations["sequence_version"], 1)
+        self.assertEqual(rec.annotations["gi"], "123")
+        self.assertEqual(next(GenBank.parse(StringIO(gb_text))).gi, "123")
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

@@ -1325,6 +1325,9 @@ class GenBankScanner(InsdcScanner):
                 )
                 line = "//"
                 break
+            # Fast path for the standard ORIGIN layout: a right-aligned base
+            # number in columns 0-8, a space in column 9, sequence after it.
+            # Any other line falls through to the validating code below.
             if (
                 len(line) > 10
                 and line[9] == " "
@@ -1332,6 +1335,7 @@ class GenBankScanner(InsdcScanner):
                 and line[8].isdigit()
             ):
                 if line[-1] == "\n" and line[-2].isalpha():
+                    # Nothing to strip but the newline, so skip rstrip().
                     append(line[10:-1])
                 else:
                     append(line[10:].rstrip())
@@ -1799,7 +1803,8 @@ class GenBankScanner(InsdcScanner):
                     if " GI:" not in data:
                         consumer.version(data)
                     else:
-                        ver, gi = data.split(" GI:", 1)
+                        # No maxsplit: a second " GI:" must not end up in gi.
+                        ver, gi = data.split(" GI:")[:2]
                         if self.debug:
                             print("Version [" + ver + "], gi [" + gi + "]")
                         consumer.version(ver)

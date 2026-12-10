@@ -88,92 +88,23 @@ _int_new = int.__new__
 _VALID_STRANDS = (+1, -1, 0, None)
 
 
-def _join_seqrecords(parts: list["SeqRecord"]) -> "SeqRecord":
-    """Join two or more SeqRecord objects in linear time, matching SeqRecord.__add__."""
-    from Bio.SeqRecord import _copy_annotation_value
+def _parse_exact_range(text: str) -> tuple[int, int] | None:
+    """Parse a plain INSDC range like "123..456" to Python coordinates (PRIVATE).
 
-    first = parts[0]
-    if first.seq is None:
-        raise ValueError("Left operand seq=None, can't add")
-    for p in parts[1:]:
-        if p.seq is None:
-            raise ValueError("Right SeqRecord has seq=None, can't add")
-
-    seqs = [p.seq for p in parts]
-    if all(type(s) is Seq and type(s._data) is bytes for s in seqs):
-        seq: Any = Seq(b"".join(s._data for s in seqs))  # type: ignore[misc]
-    elif all(type(s) is str for s in seqs):
-        seq = "".join(seqs)  # type: ignore[arg-type]
-    else:
-        seq = functools.reduce(lambda x, y: x + y, seqs)
-
-    features = first.features[:]
-    offset = len(first)
-    dbxrefs = first.dbxrefs[:]
-    seen_dbxrefs: set[str] | None = set(dbxrefs) if len(parts) > 2 else None
-    for p in parts[1:]:
-        if p.features:
-            features.extend(f._shift(offset) for f in p.features)
-        offset += len(p)
-        if p.dbxrefs:
-            if seen_dbxrefs is not None:
-                for ref in p.dbxrefs:
-                    if ref not in seen_dbxrefs:
-                        seen_dbxrefs.add(ref)
-                        dbxrefs.append(ref)
-            else:
-                for ref in p.dbxrefs:
-                    if ref not in dbxrefs:
-                        dbxrefs.append(ref)
-
-    answer = first._from_validated(seq, features=features, dbxrefs=dbxrefs)
-
-    first_id = first.id
-    if all(p.id == first_id for p in parts[1:]):
-        answer.id = first_id
-    first_name = first.name
-    if all(p.name == first_name for p in parts[1:]):
-        answer.name = first_name
-    first_desc = first.description
-    if all(p.description == first_desc for p in parts[1:]):
-        answer.description = first_desc
-
-    if first.annotations:
-        rest_annotations = [p.annotations for p in parts[1:]]
-        for k, v in first.annotations.items():
-            if all(k in ann and ann[k] == v for ann in rest_annotations):
-                answer.annotations[k] = _copy_annotation_value(v)
-
-    if first.letter_annotations:
-        rest_letter = [p.letter_annotations for p in parts[1:]]
-        for k, v in first.letter_annotations.items():
-            if all(k in la for la in rest_letter):
-                vals = [v, *(la[k] for la in rest_letter)]
-                v_type = type(v)
-                try:
-                    if v_type is list and all(type(x) is list for x in vals):
-                        combined: Any = []
-                        for x in vals:
-                            combined.extend(x)
-                    elif v_type is str and all(type(x) is str for x in vals):
-                        combined = "".join(vals)  # type: ignore[arg-type]
-                    elif v_type is tuple and all(type(x) is tuple for x in vals):
-                        combined = tuple(x for sub in vals for x in sub)
-                    else:
-                        combined = functools.reduce(lambda x, y: x + y, vals)  # type: ignore[operator]
-                except TypeError as exc:
-                    bad_type = next(
-                        (type(x).__name__ for x in vals[1:] if type(x) is not v_type),
-                        type(vals[1]).__name__,
-                    )
-                    raise TypeError(
-                        f"Failed to concatenate per-letter annotation {k!r}: the two "
-                        f"records hold incompatible types for it ({v_type.__name__} "
-                        f"and {bad_type})"
-                    ) from exc
-                dict.__setitem__(answer.letter_annotations, k, combined)
-
-    return answer
+    Returns (start, end) counted from zero, or None for anything else (fuzzy
+    ends, a reference, a reversed or empty range, ...), which the caller then
+    hands to the general parser.
+    """
+    dot = text.find("..")
+    if dot > 0:
+        try:
+            start = int(text[:dot]) - 1
+            end = int(text[dot + 2 :])
+        except ValueError:
+            return None
+        if 0 <= start < end:
+            return start, end
+    return None
 
 
 # A position method that returns its own class, as Bio/PDB/Entity.py does.
@@ -1049,16 +980,9 @@ class Location(ABC):
             # assert parts[0] == "" and parts[-1] == ""
         else:
             # Fast path for the most common INSDC location: "start..end"
-            dot = text.find("..")
-            if dot > 0:
-                try:
-                    start = int(text[:dot]) - 1
-                    end = int(text[dot + 2 :])
-                except ValueError:
-                    pass
-                else:
-                    if 0 <= start < end:
-                        return SimpleLocation(start, end, strand)
+            span = _parse_exact_range(text)
+            if span is not None:
+                return SimpleLocation(span[0], span[1], strand)
             loc = SimpleLocation.fromstring(text, length, circular)
             loc.strand = strand
             if strand == -1 and isinstance(loc, CompoundLocation):
@@ -1066,18 +990,10 @@ class Location(ABC):
             return loc
         locs: list[SimpleLocation] = []
         for part in parts:
-            dot = part.find("..")
-            if dot > 0:
-                try:
-                    start = int(part[:dot]) - 1
-                    end = int(part[dot + 2 :])
-                except ValueError:
-                    pass
-                else:
-                    if 0 <= start < end:
-                        loc = SimpleLocation(start, end, strand)
-                        locs.append(loc)
-                        continue
+            span = _parse_exact_range(part)
+            if span is not None:
+                locs.append(SimpleLocation(span[0], span[1], strand))
+                continue
             loc = SimpleLocation.fromstring(part, length, circular)
             if loc is None:
                 break
@@ -1264,7 +1180,7 @@ class SimpleLocation(Location):
         else:
             if type(start) is int:
                 _start: Position = _int_new(ExactPosition, start)
-            elif type(start) is ExactPosition or isinstance(start, Position):
+            elif isinstance(start, Position):
                 _start = start
             elif isinstance(start, int):
                 _start = _int_new(ExactPosition, start)
@@ -1272,7 +1188,7 @@ class SimpleLocation(Location):
                 raise TypeError(f"start={start!r} {type(start)}")
             if type(end) is int:
                 _end: Position = _int_new(ExactPosition, end)
-            elif type(end) is ExactPosition or isinstance(end, Position):
+            elif isinstance(end, Position):
                 _end = end
             elif isinstance(end, int):
                 _end = _int_new(ExactPosition, end)
@@ -1286,6 +1202,7 @@ class SimpleLocation(Location):
             self._start = _start
             self._end = _end
         if type(self) is SimpleLocation:
+            # The check in _set_strand, inlined; a subclass may override strand.
             if strand not in _VALID_STRANDS:
                 raise ValueError(f"Strand should be +1, -1, 0 or None, not {strand!r}")
             self._strand = strand
@@ -1307,16 +1224,9 @@ class SimpleLocation(Location):
         else:
             strand = None
         # Try simple cases first for speed
-        dot = text.find("..")
-        if dot > 0:
-            try:
-                start = int(text[:dot]) - 1
-                end = int(text[dot + 2 :])
-            except ValueError:
-                pass
-            else:
-                if 0 <= start < end:
-                    return SimpleLocation(start, end, strand)
+        span = _parse_exact_range(text)
+        if span is not None:
+            return SimpleLocation(span[0], span[1], strand)
         # Try general case
         try:
             ref, text = text.split(":")
@@ -2248,8 +2158,9 @@ class CompoundLocation(Location):
         parts = [
             loc.extract(parent_sequence, references=references) for loc in self.parts
         ]
-        first = parts[0]
-        first_type = type(first)
+        # Join in one pass where that gives the same result as adding the
+        # parts left to right, which copies the growing result each time.
+        first_type = type(parts[0])
         if first_type is str:
             if all(type(p) is str for p in parts):
                 return "".join(parts)  # type: ignore[arg-type]
@@ -2257,9 +2168,10 @@ class CompoundLocation(Location):
             if all(type(p) is Seq and type(p._data) is bytes for p in parts):
                 return Seq(b"".join(p._data for p in parts))  # type: ignore[misc,union-attr]
         else:
+            from Bio.SeqRecord import _join_seqrecords
             from Bio.SeqRecord import SeqRecord
 
-            if first_type is SeqRecord and all(type(p) is SeqRecord for p in parts):
+            if first_type is SeqRecord:
                 return _join_seqrecords(parts)  # type: ignore[arg-type]
         return functools.reduce(lambda x, y: x + y, parts)
 
@@ -2416,6 +2328,8 @@ class ExactPosition(int, Position):
         cls: type[_ExactPositionT], position: int, extension: int = 0
     ) -> _ExactPositionT:
         """Create an ExactPosition object."""
+        # SimpleLocation.__init__ skips this for plain ints (int.__new__), so
+        # a new check here must be added there too.
         if extension != 0:
             raise AttributeError(f"Non-zero extension {extension} for exact position.")
         return _int_new(cls, position)

@@ -1209,6 +1209,32 @@ class TestLocationAndExtractOptimizations(unittest.TestCase):
             extracted.letter_annotations, {"q": [1, 1, 1, 2, 2, 2, 1, 1, 1]}
         )
 
+    def _extract_from_three_records(self, values):
+        """Extract one 3 bp part from each of three records with letter annotation q."""
+        records = {
+            f"r{i}": SeqRecord.SeqRecord(
+                Seq.Seq("ACG"), letter_annotations={} if q is None else {"q": q}
+            )
+            for i, q in enumerate(values)
+        }
+        cloc = CompoundLocation(
+            [SimpleLocation(0, 3, strand=1, ref=ref) for ref in records]
+        )
+        return cloc.extract(records["r0"], references=records)
+
+    def test_compound_extract_seqrecord_letter_annotation_errors(self):
+        """Test the join raises as adding the parts one by one does."""
+        import numpy as np
+
+        # list + ndarray adds element-wise, so it is ndarray + str that fails.
+        with self.assertRaisesRegex(TypeError, r"\(ndarray and str\)"):
+            self._extract_from_three_records([[1, 2, 3], np.array([1, 2, 3]), "abc"])
+        # The first two records clash, even though the third lacks the key.
+        with self.assertRaisesRegex(TypeError, r"\(list and str\)"):
+            self._extract_from_three_records([[1, 2, 3], "abc", None])
+        extracted = self._extract_from_three_records([[1, 2, 3], [4, 5, 6], None])
+        self.assertEqual(extracted.letter_annotations, {})
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
