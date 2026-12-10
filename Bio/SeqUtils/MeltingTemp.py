@@ -428,6 +428,71 @@ def make_table(oldtable=None, values=None):
     return table
 
 
+_NON_AZ_RE = re.compile(r"[^A-Z]")
+_GC_WALLACE_BASES = (
+    "A",
+    "B",
+    "C",
+    "D",
+    "G",
+    "H",
+    "I",
+    "K",
+    "M",
+    "N",
+    "R",
+    "S",
+    "T",
+    "V",
+    "W",
+    "X",
+    "Y",
+)
+_GC_WALLACE_BASESET = frozenset(_GC_WALLACE_BASES)
+_NN_BASES = ("A", "C", "G", "T", "I")
+_NN_BASESET = frozenset(_NN_BASES)
+_DNA_COMPLEMENT_TABLE = str.maketrans("ACGT", "TGCA")
+_BUILTIN_NN_TABLE_IDS = frozenset(
+    id(t)
+    for t in (
+        DNA_NN1,
+        DNA_NN2,
+        DNA_NN3,
+        DNA_NN4,
+        RNA_NN1,
+        RNA_NN2,
+        RNA_NN3,
+        R_DNA_NN1,
+    )
+)
+_BUILTIN_IMM_TABLE_IDS = frozenset((id(DNA_IMM1),))
+_PAIR_TABLE_CACHE: dict[
+    tuple[int, int], dict[tuple[str, str, str, str], tuple[float, float]]
+] = {}
+
+
+def _get_pair_table(nn_table, imm_table):
+    """Return a cached merged dinucleotide lookup dict for built-in tables (PRIVATE)."""
+    key = (id(nn_table), id(imm_table))
+    if key[0] not in _BUILTIN_NN_TABLE_IDS or key[1] not in _BUILTIN_IMM_TABLE_IDS:
+        return None
+    pair_table = _PAIR_TABLE_CACHE.get(key)
+    if pair_table is not None:
+        return pair_table
+    pair_table = {}
+    # Insert in reverse precedence order:
+    # imm_table[fwd] > imm_table[rev] > nn_table[fwd] > nn_table[rev]
+    for table in (nn_table, imm_table):
+        for k, v in table.items():
+            if len(k) == 5 and k[2] == "/":
+                pair_table[(k[4], k[3], k[1], k[0])] = v
+        for k, v in table.items():
+            if len(k) == 5 and k[2] == "/":
+                pair_table[(k[0], k[1], k[3], k[4])] = v
+    _PAIR_TABLE_CACHE[key] = pair_table
+    return pair_table
+
+
 def _check(seq, method):
     """Return a sequence which fulfills the requirements of the given method (PRIVATE).
 
@@ -448,37 +513,20 @@ def _check(seq, method):
     'ACGTTGCAAGTCCATGGTAC'
 
     """
-    # Remove all non-alphabetic characters
-    seq = re.sub(r"[^A-Z]", "", seq.upper())
-    seq = str(Seq.Seq(seq).back_transcribe())
+    # Remove all non-alphabetic characters and back-transcribe U -> T
+    seq = _NON_AZ_RE.sub("", seq.upper()).replace("U", "T")
     if method in ("Tm_GC", "Tm_Wallace"):
-        baseset = (
-            "A",
-            "B",
-            "C",
-            "D",
-            "G",
-            "H",
-            "I",
-            "K",
-            "M",
-            "N",
-            "R",
-            "S",
-            "T",
-            "V",
-            "W",
-            "X",
-            "Y",
-        )
-    if method == "Tm_NN":
-        baseset = ("A", "C", "G", "T", "I")
+        bases = _GC_WALLACE_BASES
+        baseset = _GC_WALLACE_BASESET
+    elif method == "Tm_NN":
+        bases = _NN_BASES
+        baseset = _NN_BASESET
 
-    bad = sorted({base for base in seq if base not in baseset})
-    if bad:
+    if not baseset.issuperset(seq):
+        bad = sorted(set(seq) - baseset)
         raise ValueError(
             f"characters {', '.join(bad)} in the sequence are not valid for {method}; "
-            f"allowed characters are {', '.join(baseset)}"
+            f"allowed characters are {', '.join(bases)}"
         )
     return seq
 
@@ -961,11 +1009,16 @@ def Tm_NN(
     if not c_seq:
         # c_seq must be provided by user if dangling ends or mismatches should
         # be taken into account. Otherwise take perfect complement.
-        c_seq = Seq.Seq(seq).complement()
-    c_seq = str(c_seq)
-    if check:
-        seq = _check(seq, "Tm_NN")
-        c_seq = _check(c_seq, "Tm_NN")
+        if check:
+            seq = _check(seq, "Tm_NN")
+            c_seq = seq.translate(_DNA_COMPLEMENT_TABLE)
+        else:
+            c_seq = str(Seq.Seq(seq).complement())
+    else:
+        c_seq = str(c_seq)
+        if check:
+            seq = _check(seq, "Tm_NN")
+            c_seq = _check(c_seq, "Tm_NN")
     tmp_seq = seq
     tmp_cseq = c_seq
     delta_h = 0
@@ -1045,7 +1098,12 @@ def Tm_NN(
     delta_s += nn_table["init"][d_s]
 
     # Type: Duplex with no (allA/T) or at least one (oneG/C) GC pair
-    if SeqUtils.gc_fraction(tmp_seq, "ignore") == 0:
+    has_gc = (
+        ("G" in tmp_seq or "C" in tmp_seq)
+        if check
+        else SeqUtils.gc_fraction(tmp_seq, "ignore") != 0
+    )
+    if not has_gc:
         delta_h += nn_table["init_allA/T"][d_h]
         delta_s += nn_table["init_allA/T"][d_s]
     else:
@@ -1070,27 +1128,34 @@ def Tm_NN(
     delta_s += nn_table["init_G/C"][d_s] * GC
 
     # Finally, the 'zipping'
-    for basenumber in range(len(tmp_seq) - 1):
-        neighbors = (
-            tmp_seq[basenumber : basenumber + 2]
-            + "/"
-            + tmp_cseq[basenumber : basenumber + 2]
-        )
-        if neighbors in imm_table:
-            delta_h += imm_table[neighbors][d_h]
-            delta_s += imm_table[neighbors][d_s]
-        elif neighbors[::-1] in imm_table:
-            delta_h += imm_table[neighbors[::-1]][d_h]
-            delta_s += imm_table[neighbors[::-1]][d_s]
-        elif neighbors in nn_table:
-            delta_h += nn_table[neighbors][d_h]
-            delta_s += nn_table[neighbors][d_s]
-        elif neighbors[::-1] in nn_table:
-            delta_h += nn_table[neighbors[::-1]][d_h]
-            delta_s += nn_table[neighbors[::-1]][d_s]
-        else:
-            # We haven't found the key...
-            _key_error(neighbors, strict)
+    pair_table = _get_pair_table(nn_table, imm_table)
+    if pair_table is not None:
+        pair_get = pair_table.get
+        for key in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
+            val = pair_get(key)
+            if val is not None:
+                delta_h += val[0]
+                delta_s += val[1]
+            else:
+                _key_error(f"{key[0]}{key[1]}/{key[2]}{key[3]}", strict)
+    else:
+        imm_get = imm_table.get
+        nn_get = nn_table.get
+        for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
+            neighbors = f"{a1}{a2}/{b1}{b2}"
+            val = imm_get(neighbors)
+            if val is None:
+                rev = f"{b2}{b1}/{a2}{a1}"
+                val = imm_get(rev)
+                if val is None:
+                    val = nn_get(neighbors)
+                    if val is None:
+                        val = nn_get(rev)
+                        if val is None:
+                            _key_error(neighbors, strict)
+                            continue
+            delta_h += val[0]
+            delta_s += val[1]
 
     k = (dnac1 - (dnac2 / 2.0)) * 1e-9
     if selfcomp:

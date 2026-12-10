@@ -1035,6 +1035,40 @@ class MakeTableTests(unittest.TestCase):
         self.assertEqual(table["init_A/T"], (2.3, 4.1))
         self.assertEqual(table["AA/TT"], mt.DNA_NN2["AA/TT"])
 
+    def test_imm_table_precedence_over_nn_table_for_custom_tables(self):
+        """Custom imm_table entries take precedence over nn_table (forward and reversed)."""
+        seq = "ACGTACGT"
+        base_tm = mt.Tm_NN(seq, saltcorr=0)
+        # Override forward key "AC/TG" in custom imm_table
+        custom_imm_fwd = dict(mt.DNA_IMM1)
+        custom_imm_fwd["AC/TG"] = (-20.0, -50.0)
+        tm_fwd = mt.Tm_NN(seq, imm_table=custom_imm_fwd, saltcorr=0)
+        self.assertNotAlmostEqual(tm_fwd, base_tm, places=3)
+        # Override reversed key "GT/CA" (which is "AC/TG"[::-1]) in custom imm_table
+        custom_imm_rev = dict(mt.DNA_IMM1)
+        custom_imm_rev["GT/CA"] = (-20.0, -50.0)
+        tm_rev = mt.Tm_NN(seq, imm_table=custom_imm_rev, saltcorr=0)
+        self.assertAlmostEqual(tm_rev, tm_fwd, places=8)
+
+    def test_check_and_auto_complement_with_rna_and_inosine(self):
+        """_check strips non-letters, converts U->T, and auto-complement handles I."""
+        self.assertEqual(mt._check("10 acgu-I 20", "Tm_NN"), "ACGTI")
+        with self.assertRaises(ValueError) as cm:
+            mt._check("ACGTZN", "Tm_NN")
+        self.assertIn("N, Z", str(cm.exception))
+        # Auto-generated c_seq for RNA with lowercase matches explicit DNA
+        self.assertAlmostEqual(
+            mt.Tm_NN("acguugcaaguccaugguac"),
+            mt.Tm_NN("ACGTTGCAAGTCCATGGTAC"),
+            places=8,
+        )
+        # Auto-generated c_seq with inosine matches explicit complement
+        self.assertAlmostEqual(
+            mt.Tm_NN("ACGTIACGT"),
+            mt.Tm_NN("ACGTIACGT", c_seq="TGCAITGCA"),
+            places=8,
+        )
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

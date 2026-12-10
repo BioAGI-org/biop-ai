@@ -34,8 +34,6 @@ from math import sin
 
 from Bio.Data import IUPACData
 from Bio.Data.CodonTable import standard_dna_table
-from Bio.Seq import complement
-from Bio.Seq import complement_rna
 from Bio.Seq import Seq
 from Bio.Seq import translate
 
@@ -178,33 +176,21 @@ def GC123(seq):
     A value is zero when there is no A, C, G or T to count, so an empty
     sequence gives zero throughout.
     """
-    d = {}
-    for nt in ["A", "T", "G", "C"]:
-        d[nt] = [0, 0, 0]
-
-    for i in range(0, len(seq), 3):
-        codon = seq[i : i + 3]
-        if len(codon) < 3:
-            codon += "  "
-        for pos in range(3):
-            for nt in ["A", "T", "G", "C"]:
-                if codon[pos] == nt or codon[pos] == nt.lower():
-                    d[nt][pos] += 1
-    gc = {}
+    s = str(seq).upper()
+    gc = [0.0, 0.0, 0.0]
     gcall = 0
     nall = 0
     for i in range(3):
-        try:
-            n = d["G"][i] + d["C"][i] + d["T"][i] + d["A"][i]
-            gc[i] = (d["G"][i] + d["C"][i]) * 100.0 / n
-        except Exception:  # TODO - ValueError?
-            gc[i] = 0
+        sub = s[i::3]
+        gc_i = sub.count("G") + sub.count("C")
+        n = gc_i + sub.count("A") + sub.count("T")
+        if n:
+            gc[i] = gc_i * 100.0 / n
+        gcall += gc_i
+        nall += n
 
-        gcall = gcall + d["G"][i] + d["C"][i]
-        nall = nall + n
-
-    gcall = 100.0 * gcall / nall if nall else 0.0
-    return gcall, gc[0], gc[1], gc[2]
+    gcall_pct = 100.0 * gcall / nall if nall else 0.0
+    return gcall_pct, gc[0], gc[1], gc[2]
 
 
 def GC_skew(seq, window=100):
@@ -533,23 +519,32 @@ def molecular_weight(
     else:
         water = 18.0153
 
-    try:
-        weight = sum(weight_table[x] for x in seq) - (len(seq) - 1) * water
-        if circular:
-            weight -= water
-    except KeyError as e:
-        raise ValueError(
-            f"'{e}' is not a valid unambiguous letter for {seq_type}"
-        ) from None
+    counts = {letter: seq.count(letter) for letter in weight_table}
+    if sum(counts.values()) != len(seq):
+        for x in seq:
+            if x not in weight_table:
+                raise ValueError(
+                    f"'{x!r}' is not a valid unambiguous letter for {seq_type}"
+                )
+
+    weight = (
+        sum(counts[letter] * w for letter, w in weight_table.items())
+        - (len(seq) - 1) * water
+    )
+    if circular:
+        weight -= water
 
     if double_stranded:
         if seq_type == "protein":
             raise ValueError("protein sequences cannot be double-stranded")
         elif seq_type == "DNA":
-            seq = complement(seq)
+            comp = {"A": "T", "T": "A", "C": "G", "G": "C"}
         elif seq_type == "RNA":
-            seq = complement_rna(seq)
-        weight += sum(weight_table[x] for x in seq) - (len(seq) - 1) * water
+            comp = {"A": "U", "U": "A", "C": "G", "G": "C"}
+        weight += (
+            sum(counts[letter] * weight_table[comp[letter]] for letter in weight_table)
+            - (len(seq) - 1) * water
+        )
         if circular:
             weight -= water
 

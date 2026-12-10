@@ -708,6 +708,63 @@ class StringMethodTests(unittest.TestCase):
                         list(sequence_type("").search([substring])), [(0, "")]
                     )
 
+    def test_search_edge_cases(self):
+        """Check search deduplication, tie-breaking, overlapping, and undefined sequences."""
+        for sequence_type in (Seq, MutableSeq):
+            # Overlapping matches and duplicate patterns across types
+            self.assertEqual(
+                list(sequence_type("AAAA").search(["AA", Seq("AA"), b"AA", "AAA"])),
+                [(0, "AA"), (0, "AAA"), (1, "AA"), (1, "AAA"), (2, "AA")],
+            )
+            # Tie-breaking follows first-seen order of pattern length
+            self.assertEqual(
+                list(sequence_type("CCCA").search(["AAA", "CC", "CCC"])),
+                [(0, "CCC"), (0, "CC"), (1, "CC")],
+            )
+            # Empty pattern mixed with non-empty patterns
+            self.assertEqual(
+                list(sequence_type("ABA").search(["", "A"])),
+                [(0, ""), (0, "A"), (1, ""), (2, ""), (2, "A"), (3, "")],
+            )
+            with self.assertRaises(TypeError):
+                list(sequence_type("ACGT").search([123]))
+
+        # Undefined and partially defined sequences
+        undef = Seq(None, length=4)
+        self.assertEqual(list(undef.search([])), [])
+        self.assertEqual(list(undef.search([""])), [(i, "") for i in range(5)])
+        with self.assertRaises(UndefinedSequenceError):
+            list(undef.search(["A"]))
+        partial = Seq({0: "AC"}, length=5)
+        it = partial.search(["AC"])
+        self.assertEqual(next(it), (0, "AC"))
+        with self.assertRaises(UndefinedSequenceError):
+            next(it)
+
+    def test_translate_fast_path_and_fallbacks(self):
+        """Check translate fast path and slow-path fallbacks agree across options."""
+        # Lowercase, custom stop_symbol, gap, to_stop, cds, dual-coding
+        self.assertEqual(str(Seq("atgttttaa").translate()), "MF*")
+        self.assertEqual(str(Seq("atgttttaa").translate(stop_symbol="@")), "MF@")
+        self.assertEqual(str(Seq("atgttttaa").translate(to_stop=True)), "MF")
+        self.assertEqual(str(Seq("atgttttaa").translate(cds=True)), "MF")
+        self.assertEqual(str(Seq("ATGTAA").translate(cds=True)), "M")
+        self.assertEqual(str(Seq("ATG---TTT").translate(gap="-")), "M-F")
+        self.assertEqual(str(Seq("ATGTTT---TAA").translate(gap="-")), "MF-*")
+        self.assertEqual(str(Seq("ATG---TAA").translate(gap="-", cds=True)), "M-")
+        # Ambiguous codon triggers fallback and preserves pos_stop / X
+        self.assertEqual(str(Seq("ATGTANTTT").translate()), "MXF")
+        # Dual-coding table (28: TAA/TAG/TGA code for Q/W as well as STOP)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", BiopythonWarning)
+            self.assertEqual(str(Seq("ATGTAATAG").translate(table=28)), "MQQ")
+            self.assertEqual(str(Seq("ATGTAATAG").translate(table=28, cds=True)), "MQ")
+        with self.assertRaises(ValueError):
+            Seq("ATGTAATAG").translate(table=28, to_stop=True)
+        # Invalid codon still raises TranslationError
+        with self.assertRaises(TranslationError):
+            Seq("ATGTA?TTT").translate()
+
     def test_MutableSeq_setitem(self):
         """Check setting sequence contents of a MutableSeq object."""
         m = MutableSeq("ABCD")

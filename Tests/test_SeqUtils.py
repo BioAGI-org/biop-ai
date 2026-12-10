@@ -1332,6 +1332,60 @@ class IsoelectricPointTests(unittest.TestCase):
         self.assertAlmostEqual(protein.pi(), 14.0, places=3)
 
 
+class GC123AndLCCTests(unittest.TestCase):
+    """Edge-case tests for GC123, molecular_weight, lcc_mult, and lcc_simp."""
+
+    def test_gc123_edge_cases(self):
+        self.assertEqual(GC123(""), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(GC123("NNNN"), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(GC123("G"), (100.0, 100.0, 0.0, 0.0))
+        self.assertEqual(GC123("acGT"), (50.0, 0.0, 100.0, 100.0))
+        self.assertEqual(GC123(Seq("ACTGTN")), (40.0, 50.0, 50.0, 0.0))
+        self.assertEqual(GC123(MutableSeq("ACTGTN")), (40.0, 50.0, 50.0, 0.0))
+
+    def test_molecular_weight_first_invalid_char_and_ds_monoisotopic(self):
+        with self.assertRaises(ValueError) as cm:
+            molecular_weight("ACZXT", "DNA")
+        self.assertIn("''Z''", str(cm.exception))
+        # Invalid letter on protein fails before double_stranded check
+        with self.assertRaises(ValueError) as cm:
+            molecular_weight("MKZ", "protein", double_stranded=True)
+        self.assertIn("''Z''", str(cm.exception))
+        # Double-stranded monoisotopic DNA and RNA match sum of both strands
+        for seq_type, seq, comp_fn in (
+            ("DNA", "ACGTTGCAA", complement),
+            ("RNA", "ACGUUGCAA", complement_rna),
+        ):
+            with self.subTest(seq_type=seq_type):
+                self.assertAlmostEqual(
+                    molecular_weight(
+                        seq, seq_type, double_stranded=True, monoisotopic=True
+                    ),
+                    molecular_weight(seq, seq_type, monoisotopic=True)
+                    + molecular_weight(comp_fn(seq), seq_type, monoisotopic=True),
+                    places=6,
+                )
+
+    def test_lcc_mult_matches_lcc_simp(self):
+        seq_str = "acgtACGTttttGGGGccaaTAGC"
+        wsize = 6
+        expected = [
+            lcc_simp(seq_str[i : i + wsize]) for i in range(len(seq_str) - wsize + 1)
+        ]
+        for obj in (
+            seq_str,
+            Seq(seq_str),
+            MutableSeq(seq_str),
+            SeqRecord(Seq(seq_str)),
+        ):
+            with self.subTest(seq_type=type(obj).__name__):
+                actual = lcc_mult(obj, wsize)
+                self.assertEqual(len(actual), len(expected))
+                for v1, v2 in zip(expected, actual):
+                    self.assertAlmostEqual(v1, v2, places=12)
+        self.assertEqual(lcc_mult("AAAAAAA", 4), [0.0, 0.0, 0.0, 0.0])
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
