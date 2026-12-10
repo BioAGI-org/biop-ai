@@ -4282,6 +4282,81 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         self.assertAlmostEqual(m["C", "C"], 0.4 + 0.5 + 0.8)
         # Symmetry
         self.assertTrue(np.allclose(np.asarray(m), np.asarray(m).T))
+        # Same float sums as the original pair loop, bit for bit
+        self.assertEqual(repr(m["T", "T"]), repr(2.2))
+        self.assertEqual(m["G", "G"], 0.0)
+
+    def test_msa_weighted_substitutions_exact_zero(self):
+        r1 = SeqRecord(Seq("AACAC"), id="s1", annotations={"weight": 0.3})
+        r2 = SeqRecord(Seq("CCCCA"), id="s2", annotations={"weight": 0.7})
+        m = Align.MultipleSeqAlignment([r1, r2]).substitutions
+        # No pair of A's, so exactly 0.0, not a tiny or negative rounding error
+        self.assertEqual(repr(float(m["A", "A"])), "0.0")
+        self.assertEqual(repr(float(m["C", "C"])), "0.21")
+        self.assertNotIn("-0.0", str(m))
+
+    def test_msa_substitutions_non_numeric_weight(self):
+        for weight in ("2", None):
+            r1 = SeqRecord(Seq("AC"), id="s1", annotations={"weight": weight})
+            r2 = SeqRecord(Seq("AG"), id="s2")
+            msa = Align.MultipleSeqAlignment([r1, r2])
+            with self.assertRaises(TypeError):
+                msa.substitutions
+            with self.assertRaises(TypeError):
+                msa.alignment.frequencies
+
+    def test_frequencies_zero_length(self):
+        # zero-length BED records keep their (empty) gap row
+        path = support.DATA / "Blat" / "bigbedtest.bed"
+        alignments = [a for a in Align.parse(path, "bed") if a.length == 0]
+        self.assertEqual(len(alignments), 3)
+        for alignment in alignments:
+            frequencies = alignment.frequencies
+            self.assertEqual(list(frequencies), ["-"])
+            self.assertEqual(frequencies["-"].shape, (0,))
+            self.assertEqual(frequencies["-"].dtype, np.float64)
+
+    def test_frequencies_own_their_data(self):
+        aln = Align.Alignment(
+            [Seq("ACGT"), Seq("ACT")], np.array([[0, 2, 3, 4], [0, 2, 2, 3]])
+        )
+        frequencies = aln.frequencies
+        self.assertEqual(list(frequencies), ["A", "C", "G", "T", "-"])
+        for value in frequencies.values():
+            self.assertTrue(value.flags.owndata)
+            self.assertEqual(value.dtype, np.float64)
+            self.assertEqual(value.shape, (4,))
+
+    def test_uint64_coordinates(self):
+        coordinates = np.array([[0, 2, 2, 4], [0, 2, 3, 5]], dtype=np.uint64)
+        aln = Align.Alignment([Seq("ACGT"), Seq("ACAGT")], coordinates)
+        self.assertTrue(
+            np.array_equal(
+                np.asarray(aln),
+                np.array(
+                    [[b"A", b"C", b"-", b"G", b"T"], [b"A", b"C", b"A", b"G", b"T"]]
+                ),
+            )
+        )
+        frequencies = aln.frequencies
+        self.assertTrue(
+            np.array_equal(frequencies["A"], np.array([2.0, 0.0, 1.0, 0.0, 0.0]))
+        )
+        self.assertTrue(
+            np.array_equal(frequencies["-"], np.array([0.0, 0.0, 1.0, 0.0, 0.0]))
+        )
+        indices = aln.indices
+        self.assertEqual(indices.dtype, np.dtype(int))
+        self.assertTrue(
+            np.array_equal(indices, np.array([[0, 1, -1, 2, 3], [0, 1, 2, 3, 4]]))
+        )
+        inverse_indices = aln.inverse_indices
+        self.assertTrue(np.array_equal(inverse_indices[0], np.array([0, 1, 3, 4])))
+        self.assertTrue(np.array_equal(inverse_indices[1], np.array([0, 1, 2, 3, 4])))
+        m = aln.substitutions
+        self.assertEqual(m["A", "A"], 1.0)
+        self.assertEqual(m["G", "G"], 1.0)
+        self.assertEqual(m.sum(), 4.0)
 
     def test_msa_substitutions_edge_cases(self):
         # Empty MSA
@@ -4322,7 +4397,7 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
 
     def test_reverse_strand_vectorized_methods(self):
         # target:  1 AACTG 6
-        # query:   5 AA-TG 1 (reverse complement of "CATT" inside "XCATTX")
+        # query:   5 AA-TG 1 (reverse complement of "CATT" inside "TCATTA")
         target = SeqRecord(Seq("GAACTGG"), id="t", annotations={"weight": 2.0})
         query = SeqRecord(Seq("TCATTA"), id="q", annotations={"weight": 0.5})
         coords = np.array([[1, 3, 4, 6], [5, 3, 3, 1]])
@@ -4410,7 +4485,7 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         self.assertEqual(m["G", "G"], 1.0)
         self.assertEqual(m["T", "T"], 1.0)
 
-        # Partially-defined Seq where coordinates span an undefined gap via negative step
+        # Partially-defined Seq where an insertion runs over undefined sequence
         s_partial = Seq({0: b"AC", 6: b"GT"}, length=8)
         aln_p = Align.Alignment(
             [s_partial, Seq("ACGT")], np.array([[0, 2, 6, 8], [0, 2, 2, 4]])
