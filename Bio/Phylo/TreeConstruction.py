@@ -328,19 +328,7 @@ class DistanceMatrix(_Matrix):
     def __setitem__(self, item, value):
         """Set Matrix's items to values."""
         _Matrix.__setitem__(self, item, value)
-        if isinstance(item, int):
-            self.matrix[item][item] = 0
-        elif isinstance(item, str):
-            index = self.names.index(item)
-            self.matrix[index][index] = 0
-        else:
-            row, col = item
-            if row == col:
-                index = row if isinstance(row, int) else self.names.index(row)
-                self.matrix[index][index] = 0
-            elif isinstance(row, int) and (row % len(self)) == (col % len(self)):
-                index = row % len(self)
-                self.matrix[index][index] = 0
+        self._set_zero_diagonal()
 
     def _set_zero_diagonal(self):
         """Set all diagonal elements to zero (PRIVATE)."""
@@ -374,6 +362,25 @@ class DistanceMatrix(_Matrix):
 
 # Shim for compatibility with Biopython<1.70 (#1304)
 _DistanceMatrix = DistanceMatrix
+
+
+def _sequential_sum(values):
+    """Sum each row of a 2D array from left to right (PRIVATE).
+
+    ``values.sum(axis=1)`` uses pairwise summation, which can round
+    differently in the last bit from adding the values one at a time, as the
+    pure Python code did. That last bit decides ties in the tree
+    construction methods, so the order of the additions is kept here.
+    """
+    return np.cumsum(values, axis=1)[:, -1]
+
+
+def _distances_list(dists, max_score_is_zero):
+    """Return distances as a list, with int 1 where max_score is 0 (PRIVATE)."""
+    dists = dists.tolist()
+    if max_score_is_zero.any():
+        return [1 if z else d for z, d in zip(max_score_is_zero.tolist(), dists)]
+    return dists
 
 
 class DistanceCalculator:
@@ -660,23 +667,17 @@ class DistanceCalculator:
                         if code >= 256:
                             raise ValueError
                         skip_bytes.append(code)
-                    elif isinstance(ch, (bytes, bytearray)) and len(ch) == 1:
-                        skip_bytes.append(ch[0])
                     else:
                         raise ValueError
                 if self.scoring_matrix is not None:
                     alphabet = self.scoring_matrix.alphabet
                     if isinstance(alphabet, str):
                         alpha_bytes = alphabet.encode("latin1")
-                    elif isinstance(alphabet, (bytes, bytearray)):
-                        alpha_bytes = bytes(alphabet)
                     else:
                         alpha_codes = []
                         for c in alphabet:
                             if isinstance(c, str) and len(c) == 1 and ord(c) < 256:
                                 alpha_codes.append(ord(c))
-                            elif isinstance(c, (bytes, bytearray)) and len(c) == 1:
-                                alpha_codes.append(c[0])
                             else:
                                 raise ValueError
                         alpha_bytes = bytes(alpha_codes)
@@ -720,8 +721,8 @@ class DistanceCalculator:
                         max_scores = mask.sum(axis=1)
                         matches = ((arr[start:end] == row1) & mask).sum(axis=1)
                         safe_max = np.where(max_scores == 0, 1, max_scores)
-                        dists = np.where(max_scores == 0, 1.0, 1.0 - matches / safe_max)
-                        row_out[start:end] = dists.tolist()
+                        dists = 1.0 - matches / safe_max
+                        row_out[start:end] = _distances_list(dists, max_scores == 0)
             return dm
 
         alpha_idx = np.frombuffer(alpha_bytes, dtype=np.uint8)
@@ -754,7 +755,7 @@ class DistanceCalculator:
         self_scores = diag[arr]
         has_skips = not bool(not_skip.all())
         if not has_skips:
-            self_sums = self_scores.sum(axis=1)
+            self_sums = _sequential_sum(self_scores)
 
         for i1 in range(1, n):
             row1 = arr[i1]
@@ -763,19 +764,19 @@ class DistanceCalculator:
                 end = min(start + block, i1)
                 rows2 = arr[start:end]
                 if is_alignment:
-                    scores = lut[row1, rows2].sum(axis=1)
+                    scores = _sequential_sum(lut[row1, rows2])
                 else:
-                    scores = lut[rows2, row1].sum(axis=1)
+                    scores = _sequential_sum(lut[rows2, row1])
                 if has_skips:
                     mask = not_skip[start:end] & not_skip[i1]
-                    max_score1 = (mask * self_scores[i1]).sum(axis=1)
-                    max_score2 = (mask * self_scores[start:end]).sum(axis=1)
+                    max_score1 = _sequential_sum(mask * self_scores[i1])
+                    max_score2 = _sequential_sum(mask * self_scores[start:end])
                     max_scores = np.maximum(max_score1, max_score2)
                 else:
                     max_scores = np.maximum(self_sums[i1], self_sums[start:end])
                 safe_max = np.where(max_scores == 0, 1.0, max_scores)
-                dists = np.where(max_scores == 0, 1.0, 1.0 - scores / safe_max)
-                row_out[start:end] = dists.tolist()
+                dists = 1.0 - scores / safe_max
+                row_out[start:end] = _distances_list(dists, max_scores == 0)
 
         return dm
 
@@ -992,7 +993,12 @@ class DistanceTreeConstructor(TreeConstructor):
             # update node list and heights
             clades[min_j] = inner_clade
             del clades[min_i]
-            heights[min_j] = half_dist
+            # Same sum as the clade height used to be computed from, so the
+            # branch lengths match to the last bit
+            heights[min_j] = max(
+                heights[min_i] + clade1.branch_length,
+                heights[min_j] + clade2.branch_length,
+            )
             del heights[min_i]
 
             # rebuild distance matrix,
@@ -1061,7 +1067,7 @@ class DistanceTreeConstructor(TreeConstructor):
         m = n
         while m > 2:
             # calculate nodeDist
-            node_dist = D[:m, :m].sum(axis=1) / (m - 2)
+            node_dist = _sequential_sum(D[:m, :m]) / (m - 2)
 
             # find minimum distance pair (first in row-major lower-triangle order)
             q_mat = D[:m, :m] - node_dist[:, None] - node_dist[None, :]
@@ -1116,15 +1122,6 @@ class DistanceTreeConstructor(TreeConstructor):
             root = clades[1]
 
         return BaseTree.Tree(root, rooted=False)
-
-    def _height_of(self, clade):
-        """Calculate clade height -- the longest path to any terminal (PRIVATE)."""
-        if clade.is_terminal():
-            height = 0
-        else:
-            height = max(self._height_of(c) + c.branch_length for c in clade.clades)
-
-        return height
 
 
 # #################### Tree Scoring and Searching Classes #####################

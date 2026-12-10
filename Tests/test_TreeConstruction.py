@@ -151,6 +151,18 @@ class DistanceMatrixTest(unittest.TestCase):
         self.assertEqual(dm[3, 1], 15)
         self.assertEqual([dm[i, i] for i in range(len(dm))], [0, 0, 0, 0])
 
+    def test_setitem_keeps_whole_diagonal_zero(self):
+        # Every assignment zeroes the whole diagonal, as the class docstring
+        # says, including negative indices and earlier direct edits.
+        dm = DistanceMatrix(["a", "b", "c"])
+        dm[-1, 1] = 5
+        self.assertEqual(dm.matrix, [[0], [0, 0], [0, 0, 0]])
+        dm[-1] = [1, 2, 3]
+        self.assertEqual(dm.matrix, [[0], [0, 0], [0, 0, 0]])
+        dm.matrix[1][1] = 9
+        dm[2, 0] = 4
+        self.assertEqual(dm.matrix, [[0], [0, 0], [4, 0, 0]])
+
 
 class DistanceCalculatorTest(unittest.TestCase):
     """Test DistanceCalculator."""
@@ -336,7 +348,7 @@ class DistanceCalculatorTest(unittest.TestCase):
         dm_msa = calc.get_distance(msa)
         for i in range(len(msa)):
             for j in range(i + 1, len(msa)):
-                self.assertAlmostEqual(
+                self.assertEqual(
                     dm_msa[msa[i].id, msa[j].id], calc._pairwise(msa[i], msa[j])
                 )
 
@@ -344,10 +356,52 @@ class DistanceCalculatorTest(unittest.TestCase):
         dm_aln = calc.get_distance(aln)
         for i1 in range(len(aln)):
             for i2 in range(i1):
-                self.assertAlmostEqual(
+                self.assertEqual(
                     dm_aln[aln.sequences[i1].id, aln.sequences[i2].id],
                     calc._pairwise(aln[i1], aln[i2]),
                 )
+
+    def test_non_integer_scoring_matrix_exact(self):
+        # The scores must be added in column order, as _pairwise does, or
+        # they can differ in the last bit for matrices with non-integer
+        # entries, and that last bit decides ties when building trees.
+        fasta = ">S0\nVRAKVGTNSW\n>S1\nALLLKCNVRN\n>S2\nLENEFGSLDR\n>S3\nVR-KVGT-SW\n"
+        msa = AlignIO.read(StringIO(fasta), "fasta")
+        aln = Align.read(StringIO(fasta), "fasta")
+        for model in ("gonnet1992", "dayhoff"):
+            calc = DistanceCalculator(model)
+            dm_msa = calc.get_distance(msa)
+            dm_aln = calc.get_distance(aln)
+            for i1 in range(len(msa)):
+                for i2 in range(i1):
+                    with self.subTest(model=model, i1=i1, i2=i2):
+                        self.assertEqual(
+                            dm_msa[i1, i2], calc._pairwise(msa[i2], msa[i1])
+                        )
+                        self.assertEqual(
+                            dm_aln[i1, i2], calc._pairwise(aln[i1], aln[i2])
+                        )
+
+    def test_bytes_skip_letters_are_not_letters(self):
+        # A letter of a sequence is a str, so it is never equal to bytes:
+        # bytes in skip_letters skip nothing.
+        msa = AlignIO.read(StringIO(">A\nNGNG-NR\n>B\nRCRGYRW\n"), "fasta")
+        calc = DistanceCalculator("identity", skip_letters=(b"-",))
+        self.assertEqual(calc.get_distance(msa)["A", "B"], 0.8571428571428572)
+        calc = DistanceCalculator("blosum62", skip_letters=(b"-",))
+        with self.assertRaisesRegex(ValueError, "Bad letter '-'"):
+            calc.get_distance(msa)
+
+    def test_all_columns_skipped_gives_int_one(self):
+        # As _pairwise, the distance is the int 1 when max_score is 0
+        msa = AlignIO.read(StringIO(">A\n-T-\n>B\nT--\n>C\nTTA\n"), "fasta")
+        dm = DistanceCalculator("identity", skip_letters="-N").get_distance(msa)
+        self.assertIs(type(dm["A", "B"]), int)
+        self.assertEqual(dm["A", "B"], 1)
+        self.assertIs(type(dm["C", "B"]), float)
+        dm = DistanceCalculator("blastn").get_distance(msa)
+        self.assertIs(type(dm["A", "B"]), int)
+        self.assertEqual(dm["A", "B"], 1)
 
 
 class DistanceTreeConstructorTest(unittest.TestCase):
@@ -553,6 +607,66 @@ class DistanceTreeConstructorTest(unittest.TestCase):
         tree1 = self.constructor.nj(dm1)
         self.assertFalse(tree1.rooted)
         self.assertEqual(tree1.root.name, "Solo")
+
+    def test_nj_ties_from_identity_distances(self):
+        # Identity distances tie often, so the row sums of the distance
+        # matrix must be added in the same order as before, or a tie in the
+        # last bit breaks the other way and the topology changes.
+        fasta = (
+            ">S0\nCAAGTTCGCCCCCGTGCCCA\n"
+            ">S1\nTAAGAGCACCTCCGTGCCAA\n"
+            ">S2\nTAGGACCACCCCCGTGCTCA\n"
+            ">S3\nTAAGACCTCCCCCGTGCCCA\n"
+            ">S4\nTAAGACCACCCCCGGGCCCA\n"
+            ">S5\nTAAGACCCGCCCCGTGACCA\n"
+            ">S6\nTAAGACCACCCCCGTGCCCA\n"
+            ">S7\nTAAGACCACCCCCGTGCCCA\n"
+        )
+        msa = AlignIO.read(StringIO(fasta), "fasta")
+        dm = DistanceCalculator("identity").get_distance(msa)
+        tree = self.constructor.nj(dm)
+        self.assertEqual(
+            format(tree, "newick").strip(),
+            "(((S4:0.05,(((S5:0.125,S3:0.025)Inner1:0.005,S0:0.17)Inner2:0.0125,"
+            "S1:0.1375)Inner3:0.0125)Inner4:5.5511151e-17,S2:0.1)Inner5:0,"
+            "S6:0,S7:0)Inner6:0;",
+        )
+        self.assertEqual(
+            [(c.name, c.branch_length) for c in tree.find_clades()],
+            [
+                ("Inner6", 0),
+                ("Inner5", 0.0),
+                ("Inner4", 5.551115123125783e-17),
+                ("S4", 0.04999999999999999),
+                ("Inner3", 0.012499999999999956),
+                ("Inner2", 0.012499999999999997),
+                ("Inner1", 0.004999999999999977),
+                ("S5", 0.125),
+                ("S3", 0.025000000000000022),
+                ("S0", 0.17),
+                ("S1", 0.1375),
+                ("S2", 0.09999999999999998),
+                ("S6", 0.0),
+                ("S7", 0.0),
+            ],
+        )
+
+    def test_wpgma_branch_lengths_exact(self):
+        # A clade's height is the longest path to a tip, as a sum of branch
+        # lengths, which is not always exactly half the merge distance.
+        dm = DistanceMatrix(
+            ["T0", "T1", "T2", "T3"],
+            [
+                [0],
+                [0.9230769230769231, 0],
+                [0.9230769230769231, 0.7692307692307693, 0],
+                [0.6153846153846154, 0.23076923076923078, 0.9230769230769231, 0],
+            ],
+        )
+        tree = self.constructor.wpgma(dm)
+        self.assertEqual(
+            tree.find_any(name="Inner2").branch_length, 0.057692307692307654
+        )
 
 
 class ParsimonyScorerTest(unittest.TestCase):

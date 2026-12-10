@@ -18,9 +18,13 @@ from Bio import AlignIO
 from Bio import Phylo
 from Bio.Phylo import BaseTree
 from Bio.Phylo import Consensus
+from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo.Consensus import _BitString
 from Bio.Phylo.TreeConstruction import DistanceCalculator
 from Bio.Phylo.TreeConstruction import DistanceTreeConstructor
+from Bio.Seq import MutableSeq
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 temp_dir = tempfile.mkdtemp()
 
@@ -211,6 +215,28 @@ class ConsensusTest(unittest.TestCase):
             [support_tree.find_any(name="Delta"), support_tree.find_any(name="Epsilon")]
         )
         self.assertEqual(clade.confidence, 2 * 100.0 / 3)
+
+    def test_clades_in_preorder(self):
+        # The clades are listed in preorder, as tree.find_clades gives them
+        tree = read_newick("((A,B),(C,(D,E)));")
+        names = ["A", "B", "C", "D", "E"]
+        self.assertEqual(
+            list(Consensus._tree_to_bitstrs(tree, names).values()),
+            ["11111", "11000", "00111", "00011"],
+        )
+        self.assertEqual(
+            list(Consensus._count_clades([tree])[0]),
+            ["11111", "11000", "00111", "00011"],
+        )
+
+    def test_equal_topology_unary_clade(self):
+        # A clade with one child has the same bitstring as that child, and
+        # the branch length of the child, found last in preorder, is kept.
+        unary = read_newick("(((A,B):0.1):0.5,C);")
+        self.assertTrue(Consensus._equal_topology(unary, read_newick("((A,B):0.1,C);")))
+        self.assertFalse(
+            Consensus._equal_topology(unary, read_newick("((A,B):0.5,C);"))
+        )
 
 
 class TipOrderTest(unittest.TestCase):
@@ -440,6 +466,72 @@ class BootstrapTest(unittest.TestCase):
             random.setstate(state)
         for rep, rep_ann in zip(reps, reps_ann):
             self.assertEqual([str(r.seq) for r in rep], [str(r.seq) for r in rep_ann])
+
+    def test_bootstrap_alignment(self):
+        aln = Align.read(StringIO(">a\nACGT\n>b\nAGGT\n"), "fasta")
+        state = random.getstate()
+        try:
+            random.seed(1)
+            reps = list(Consensus.bootstrap(aln, 2))
+        finally:
+            random.setstate(state)
+        self.assertEqual(len(reps), 2)
+        for rep in reps:
+            self.assertIsInstance(rep, Align.Alignment)
+            self.assertEqual(rep.shape, (2, 4))
+
+    def test_bootstrap_same_records_as_slicing(self):
+        # Each replicate is what adding up the sliced columns gives: slicing
+        # keeps a record's id, name, description and molecule type only,
+        # keeps the class of its seq, and drops the alignment annotations.
+        records = [
+            SeqRecord(
+                Seq("ACGTAC"),
+                id="a",
+                name="na",
+                description="da",
+                annotations={"molecule_type": "DNA", "foo": 1},
+                dbxrefs=["x:1"],
+            ),
+            SeqRecord(MutableSeq("AGGTCC"), id="b"),
+            SeqRecord(Seq("TTGTCA"), id="c"),
+        ]
+        for msa in (
+            MultipleSeqAlignment(records, annotations={"tool": "x"}),
+            MultipleSeqAlignment(records[::2], annotations={"tool": "x"}),
+        ):
+            state = random.getstate()
+            try:
+                random.seed(5)
+                reps = list(Consensus.bootstrap(msa, 2.5))
+                random.seed(5)
+                expected = []
+                for i in range(3):
+                    item = None
+                    for j in range(len(msa[0])):
+                        col = random.randint(0, len(msa[0]) - 1)
+                        if item is None:
+                            item = msa[:, col : col + 1]
+                        else:
+                            item += msa[:, col : col + 1]
+                    expected.append(item)
+            finally:
+                random.setstate(state)
+            # times=2.5 still gives 3 replicates, as the while loop did
+            self.assertEqual(len(reps), 3)
+            for rep, exp in zip(reps, expected):
+                self.assertEqual(rep.annotations, {})
+                self.assertEqual(rep.annotations, exp.annotations)
+                for rec, exp_rec in zip(rep, exp):
+                    self.assertIs(type(rec.seq), type(exp_rec.seq))
+                    self.assertEqual(rec.seq, exp_rec.seq)
+                    self.assertEqual(rec.id, exp_rec.id)
+                    self.assertEqual(rec.name, exp_rec.name)
+                    self.assertEqual(rec.description, exp_rec.description)
+                    self.assertEqual(rec.annotations, exp_rec.annotations)
+                    self.assertEqual(rec.dbxrefs, exp_rec.dbxrefs)
+            self.assertEqual(reps[0][0].annotations, {"molecule_type": "DNA"})
+            self.assertEqual(reps[0][0].dbxrefs, [])
 
 
 if __name__ == "__main__":

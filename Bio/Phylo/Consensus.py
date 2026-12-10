@@ -15,6 +15,8 @@ adam consensus.
 import itertools
 import random
 
+import numpy as np
+
 from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo import BaseTree
 from Bio.Seq import Seq
@@ -592,53 +594,69 @@ def bootstrap(msa, times):
 
     """
     length = len(msa[0])
-    if length == 0:
-        for _ in range(times):
-            yield None
-        return
+    i = 0
+    while i < times:
+        i += 1
+        if length and _is_plain_msa(msa, length):
+            cols = [random.randint(0, length - 1) for j in range(length)]
+            yield _resample_plain_msa(msa, cols)
+            continue
+        item = None
+        for j in range(length):
+            col = random.randint(0, length - 1)
+            if not item:
+                item = msa[:, col : col + 1]
+            else:
+                item += msa[:, col : col + 1]
+        yield item
 
-    has_extra = bool(msa.column_annotations) or any(
-        rec.letter_annotations or rec.features for rec in msa
-    )
-    if not has_extra:
-        seqs = [str(rec.seq) for rec in msa]
-        meta = [
-            (
-                rec.id,
-                rec.name,
-                rec.description,
-                dict(rec.annotations),
-                list(rec.dbxrefs),
-            )
+
+def _is_plain_msa(msa, length):
+    """Check if _resample_plain_msa gives the same replicate as slicing (PRIVATE).
+
+    That is a MultipleSeqAlignment without column annotations, whose rows
+    are plain SeqRecord objects with a fully defined Seq of the given length
+    and no features or per-letter annotations. Anything else goes through
+    slicing and adding the columns, which handles all of that.
+    """
+    return (
+        isinstance(msa, MultipleSeqAlignment)
+        and not msa.column_annotations
+        and all(
+            type(rec) is SeqRecord
+            and type(rec.seq) is Seq
+            and rec.seq.defined
+            and len(rec.seq) == length
+            and not rec.features
+            and not rec.letter_annotations
             for rec in msa
-        ]
-        aln_annotations = dict(msa.annotations)
-        for _ in range(times):
-            cols = [random.randint(0, length - 1) for _ in range(length)]
-            records = [
-                SeqRecord(
-                    Seq("".join(s[c] for c in cols)),
-                    id=rec_id,
-                    name=rec_name,
-                    description=rec_desc,
-                    dbxrefs=list(rec_dbxrefs),
-                    annotations=dict(rec_ann),
-                )
-                for s, (rec_id, rec_name, rec_desc, rec_ann, rec_dbxrefs) in zip(
-                    seqs, meta
-                )
-            ]
-            yield MultipleSeqAlignment(records, annotations=dict(aln_annotations))
-    else:
-        for _ in range(times):
-            item = None
-            for _ in range(length):
-                col = random.randint(0, length - 1)
-                if not item:
-                    item = msa[:, col : col + 1]
-                else:
-                    item += msa[:, col : col + 1]
-            yield item
+        )
+    )
+
+
+def _resample_plain_msa(msa, cols):
+    """Build the alignment of the given columns of a plain MSA (PRIVATE).
+
+    This gives the same result as adding up ``msa[:, col : col + 1]`` for
+    each column, without building one alignment per column. Slicing a
+    SeqRecord keeps only its id, name, description and molecule type, and
+    adding the slices keeps those, so the rows here keep the same. The
+    alignment annotations are not kept by slicing either.
+    """
+    cols = np.array(cols)
+    records = []
+    for rec in msa:
+        letters = np.frombuffer(bytes(rec.seq), dtype=np.uint8)[cols]
+        new = SeqRecord(
+            Seq(letters.tobytes()),
+            id=rec.id,
+            name=rec.name,
+            description=rec.description,
+        )
+        if "molecule_type" in rec.annotations:
+            new.annotations["molecule_type"] = rec.annotations["molecule_type"]
+        records.append(new)
+    return MultipleSeqAlignment(records)
 
 
 def bootstrap_trees(alignment, times, tree_constructor):
@@ -654,7 +672,19 @@ def bootstrap_trees(alignment, times, tree_constructor):
 
     """
     if isinstance(alignment, MultipleSeqAlignment):
-        for bootstrapped_alignment in bootstrap(alignment, times):
+        length = len(alignment[0])
+        for i in range(times):
+            if length and _is_plain_msa(alignment, length):
+                cols = [random.randint(0, length - 1) for j in range(length)]
+                bootstrapped_alignment = _resample_plain_msa(alignment, cols)
+            else:
+                bootstrapped_alignment = None
+                for j in range(length):
+                    col = random.randint(0, length - 1)
+                    if bootstrapped_alignment is None:
+                        bootstrapped_alignment = alignment[:, col : col + 1]
+                    else:
+                        bootstrapped_alignment += alignment[:, col : col + 1]
             tree = tree_constructor.build_tree(bootstrapped_alignment)
             yield tree
     else:
@@ -729,9 +759,15 @@ def _mask_indices(mask, n_terms):
 
 
 def _tree_to_bitmasks(tree, name_to_mask):
-    """Map each non-terminal clade to its integer bitmask in one postorder pass (PRIVATE)."""
+    """Map each non-terminal clade to its integer bitmask (PRIVATE).
+
+    The masks are worked out bottom up in one pass, but the dict lists the
+    clades in preorder, the order of ``tree.find_clades(terminal=False)``.
+    Callers rely on that order, for example to add up branch lengths in the
+    same order or to keep the last of several clades with the same mask.
+    """
     clade_masks = {}
-    nonterminal_masks = {}
+    preorder = []
     stack = [(tree.root, False)]
     while stack:
         clade, visited = stack.pop()
@@ -740,14 +776,14 @@ def _tree_to_bitmasks(tree, name_to_mask):
             for child in clade.clades:
                 mask |= clade_masks[child]
             clade_masks[clade] = mask
-            nonterminal_masks[clade] = mask
         elif clade.clades:
+            preorder.append(clade)
             stack.append((clade, True))
             for child in reversed(clade.clades):
                 stack.append((child, False))
         else:
             clade_masks[clade] = name_to_mask.get(clade.name, 0)
-    return nonterminal_masks
+    return {clade: clade_masks[clade] for clade in preorder}
 
 
 def _clade_to_bitstr(clade, tree_term_names):
