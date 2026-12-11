@@ -553,6 +553,22 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(rep[0].annotations["molecule_type"], ["DNA"])
         self.assertIsNot(rep[0].annotations["molecule_type"], molecule_type)
 
+    def test_bootstrap_subclass_slicing(self):
+        # A subclass may change what slicing gives, so its replicates are
+        # still built by slicing and adding the columns.
+        class TaggedMSA(MultipleSeqAlignment):
+            def __getitem__(self, index):
+                result = super().__getitem__(index)
+                if isinstance(result, MultipleSeqAlignment):
+                    result.annotations["tag"] = "sliced"
+                return result
+
+        msa = TaggedMSA(
+            [SeqRecord(Seq("ACGT"), id="a"), SeqRecord(Seq("AGGT"), id="b")]
+        )
+        rep = next(Consensus.bootstrap(msa, 1))
+        self.assertEqual(rep.annotations, {"tag": "sliced"})
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)

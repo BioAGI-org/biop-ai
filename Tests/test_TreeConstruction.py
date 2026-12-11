@@ -343,7 +343,7 @@ class DistanceCalculatorTest(unittest.TestCase):
         calc.scoring_matrix = asym
         calc.skip_letters = ("-",)
 
-        fasta = ">S1\nAC-GT\n>S2\nC-AGT\n>S3\nTGAC-\n"
+        fasta = ">S1\nAC-GTAC-GT\n>S2\nC-AGTC-AGT\n>S3\nTGAC-TGAC-\n"
         msa = AlignIO.read(StringIO(fasta), "fasta")
         dm_msa = calc.get_distance(msa)
         for i in range(len(msa)):
@@ -385,7 +385,9 @@ class DistanceCalculatorTest(unittest.TestCase):
     def test_bytes_skip_letters_are_not_letters(self):
         # A letter of a sequence is a str, so it is never equal to bytes:
         # bytes in skip_letters skip nothing.
-        msa = AlignIO.read(StringIO(">A\nNGNG-NR\n>B\nRCRGYRW\n"), "fasta")
+        # (five rows, so that numpy scores them)
+        fasta = ">A\nNGNG-NR\n>B\nRCRGYRW\n>C\nACGT-AC\n>D\nACGT-AC\n>E\nACGTTAC\n"
+        msa = AlignIO.read(StringIO(fasta), "fasta")
         calc = DistanceCalculator("identity", skip_letters=(b"-",))
         self.assertEqual(calc.get_distance(msa)["A", "B"], 0.8571428571428572)
         calc = DistanceCalculator("blosum62", skip_letters=(b"-",))
@@ -394,7 +396,9 @@ class DistanceCalculatorTest(unittest.TestCase):
 
     def test_all_columns_skipped_gives_int_one(self):
         # As _pairwise, the distance is the int 1 when max_score is 0
-        msa = AlignIO.read(StringIO(">A\n-T-\n>B\nT--\n>C\nTTA\n"), "fasta")
+        # (five rows, so that numpy scores them)
+        fasta = ">A\n-T-\n>B\nT--\n>C\nTTA\n>D\nTAT\n>E\nATT\n"
+        msa = AlignIO.read(StringIO(fasta), "fasta")
         dm = DistanceCalculator("identity", skip_letters="-N").get_distance(msa)
         self.assertIs(type(dm["A", "B"]), int)
         self.assertEqual(dm["A", "B"], 1)

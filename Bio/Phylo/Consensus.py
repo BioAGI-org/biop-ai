@@ -571,9 +571,8 @@ def get_support(target_tree, trees, len_trees=None):
                 "as the optional parameter len_trees."
             ) from None
 
-    target_masks = _tree_to_bitmasks(target_tree, name_to_mask)
-    for clade in target_tree.find_clades(terminal=False):
-        bitmasks[target_masks[clade]] = [clade, 0]
+    for clade, mask in _tree_to_bitmasks(target_tree, name_to_mask).items():
+        bitmasks[mask] = [clade, 0]
     for tree in trees:
         for mask in _tree_to_bitmasks(tree, name_to_mask).values():
             entry = bitmasks.get(mask)
@@ -623,8 +622,9 @@ def _bootstrap_replicate(msa, length):
 def _is_plain_msa(msa, length):
     """Check if _resample_plain_msa gives the same replicate as slicing (PRIVATE).
 
-    That is a MultipleSeqAlignment without column annotations, whose rows
-    are plain SeqRecord objects with a fully defined Seq of the given length,
+    That is a MultipleSeqAlignment, not a subclass (which may change
+    slicing), without column annotations, whose rows are plain SeqRecord
+    objects with a fully defined Seq of the given length,
     no features or per-letter annotations, and no molecule type or a str one
     (adding the one-column slices together copies most other values,
     while this would always share them with the original record).
@@ -632,7 +632,7 @@ def _is_plain_msa(msa, length):
     all of that.
     """
     return (
-        isinstance(msa, MultipleSeqAlignment)
+        type(msa) is MultipleSeqAlignment
         and not msa.column_annotations
         and all(
             type(rec) is SeqRecord

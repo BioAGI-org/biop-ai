@@ -687,9 +687,16 @@ class DistanceCalculator:
         except UnicodeEncodeError:
             return None
         arr = np.frombuffer(data, dtype=np.uint8).reshape(len(texts), length)
-        if type(self.skip_letters) not in (set, frozenset, list, tuple, str, dict):
+        skip_letters = self.skip_letters
+        if type(skip_letters) not in (set, frozenset, list, tuple, str, dict):
             return None
-        skip_mask = np.array([chr(code) in self.skip_letters for code in range(256)])
+        skip_mask = np.zeros(256, dtype=bool)
+        if all(type(letter) is str and len(letter) == 1 for letter in skip_letters):
+            for letter in skip_letters:
+                if ord(letter) < 256:
+                    skip_mask[ord(letter)] = True
+        else:
+            skip_mask[:] = [chr(code) in skip_letters for code in range(256)]
         matrix = self.scoring_matrix
         if matrix is None:
             return arr, skip_mask, None
@@ -698,7 +705,7 @@ class DistanceCalculator:
             and matrix.dtype == np.float64
             and matrix.ndim == 2
             and type(matrix.alphabet) is str
-            and np.isfinite(matrix).all()
+            and np.isfinite(np.asarray(matrix)).all()
         ):
             return None
         try:
@@ -739,7 +746,13 @@ class DistanceCalculator:
         else:
             rows = list(msa)
 
-        vector_input = self._vector_input(rows)
+        # For a few short rows, scoring the pairs one by one is quicker than
+        # setting up the arrays (a rough fit to the timings of both)
+        if self.scoring_matrix is None:
+            few = (n - 1) * (len(rows[0]) + 50) < 200
+        else:
+            few = (n - 1) * len(rows[0]) < 12
+        vector_input = None if few else self._vector_input(rows)
         if vector_input is None:
             # Score each pair, in the order and with the arguments as before
             if is_alignment:
@@ -780,18 +793,24 @@ class DistanceCalculator:
                         row_out[start:end] = _distances_list(dists, max_scores == 0)
             return dm
 
-        sm_arr = np.asarray(self.scoring_matrix)
-        lut = np.zeros((256, 256), dtype=np.float64)
-        lut[np.ix_(alpha_idx, alpha_idx)] = sm_arr
-        diag = np.zeros(256, dtype=np.float64)
-        diag[alpha_idx] = np.diag(sm_arr)
-        lut[skip_mask, :] = 0.0
-        lut[:, skip_mask] = 0.0
-        diag[skip_mask] = 0.0
+        # Number the alphabet letters 0 to k - 1 and the skipped letters k,
+        # whose row and column of the scoring table are zero
+        k = len(alpha_idx)
+        codes = np.full(256, k, dtype=np.min_scalar_type(k))
+        codes[alpha_idx] = np.arange(k)
+        codes[skip_mask] = k
+        arr = codes[arr]
+        lut = np.zeros((k + 1, k + 1), dtype=np.float64)
+        lut[:k, :k] = np.asarray(self.scoring_matrix)
+        diag = np.diag(lut)
 
-        self_scores = diag[arr]
-        if not has_skips:
-            self_sums = _sequential_sum(self_scores)
+        if has_skips:
+            self_scores = diag[arr]
+        else:
+            self_sums = np.empty(n, dtype=np.float64)
+            for start in range(0, n, block):
+                end = min(start + block, n)
+                self_sums[start:end] = _sequential_sum(diag[arr[start:end]])
 
         for i1 in range(1, n):
             row1 = arr[i1]
@@ -1127,9 +1146,10 @@ class DistanceTreeConstructor(TreeConstructor):
         """
         if not isinstance(distance_matrix, DistanceMatrix):
             raise TypeError("Must provide a DistanceMatrix object.")
-        distances = _float_distances(distance_matrix)
-        if distances is not None and len(distances) > 2:
-            return self._nj_numpy(distance_matrix.names, distances)
+        if len(distance_matrix) > 2:
+            distances = _float_distances(distance_matrix)
+            if distances is not None:
+                return self._nj_numpy(distance_matrix.names, distances)
 
         # make a copy of the distance matrix to be used
         dm = copy.deepcopy(distance_matrix)
