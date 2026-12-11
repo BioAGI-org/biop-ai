@@ -17,6 +17,7 @@ from Bio import BiopythonWarning
 from Bio import GenBank
 from Bio import SeqIO
 from Bio.Seq import Seq
+from Bio.SeqFeature import CompoundLocation
 from Bio.SeqFeature import SeqFeature
 from Bio.SeqFeature import SimpleLocation
 from Bio.SeqRecord import SeqRecord
@@ -617,6 +618,185 @@ class ConvertTestsInsdc(SeqIOConverterTestBaseClass):
                 if in_format != fmt:
                     continue
                 self.check_conversion(filename, in_format, out_format)
+
+
+class TestInsdcWriterWrappingAndSequence(unittest.TestCase):
+    """Tests for INSDC writer location wrapping, qualifier wrapping, and sequence output."""
+
+    def test_large_compound_location_no_recursion_error(self):
+        """Writing a 10,000-exon CompoundLocation does not hit RecursionError.
+
+        The old recursive _wrap_location recursed once per wrapped line, so
+        it failed from about 5,000 exons of this form at the default
+        recursion limit of 1,000.
+        """
+        num_exons = 10_000
+        parts = [SimpleLocation(i * 10, i * 10 + 5, strand=1) for i in range(num_exons)]
+        feature = SeqFeature(CompoundLocation(parts), type="CDS")
+        record = SeqRecord(
+            Seq("A" * (num_exons * 10 + 10)),
+            id="MANY_EXONS",
+            annotations={"molecule_type": "DNA"},
+            features=[feature],
+        )
+        for fmt in ("genbank", "embl"):
+            with self.subTest(fmt=fmt):
+                text = record.format(fmt)
+                for line in text.splitlines():
+                    self.assertLessEqual(len(line), 80)
+                parsed = SeqIO.read(StringIO(text), fmt)
+                self.assertEqual(len(parsed.features), 1)
+                self.assertEqual(len(parsed.features[0].location.parts), num_exons)
+                self.assertEqual(parsed.features[0].location, feature.location)
+
+    def test_wrap_location_unbreakable_warns(self):
+        """A location segment longer than the line width with no comma warns."""
+        from Bio.SeqIO.InsdcIO import GenBankWriter
+
+        writer = GenBankWriter(StringIO())
+        long_loc = "1..10," + "x" * 70
+        with self.assertWarns(BiopythonWarning):
+            wrapped = writer._wrap_location(long_loc)
+        self.assertEqual(wrapped, "1..10,\n" + " " * 21 + "x" * 70)
+
+    def test_long_qualifiers_with_and_without_spaces(self):
+        """Long qualifiers wrap cleanly at <=80 columns and round-trip."""
+        note_with_spaces = " ".join(f"word{i}" for i in range(400))
+        translation_no_spaces = "M" + "ACDEFGHIKLMNPQRSTVWY" * 100
+        anticodon = (
+            "(pos:complement(join("
+            + ",".join(f"{i}..{i + 2}" for i in range(1, 200, 5))
+            + ")),aa:Leu,seq:tag)"
+        )
+        feature = SeqFeature(
+            SimpleLocation(0, 100, strand=1),
+            type="CDS",
+            qualifiers={
+                "note": [note_with_spaces],
+                "translation": [translation_no_spaces],
+                "anticodon": [anticodon],
+            },
+        )
+        record = SeqRecord(
+            Seq("A" * 100),
+            id="LONG_QUAL",
+            annotations={"molecule_type": "DNA"},
+            features=[feature],
+        )
+        for fmt in ("genbank", "embl", "imgt"):
+            with self.subTest(fmt=fmt):
+                text = record.format(fmt)
+                for line in text.splitlines():
+                    self.assertLessEqual(len(line), 80)
+                parsed = SeqIO.read(StringIO(text), fmt)
+                quals = parsed.features[0].qualifiers
+                self.assertEqual(quals["note"], [note_with_spaces])
+                self.assertEqual(quals["translation"], [translation_no_spaces])
+                self.assertEqual(quals["anticodon"], [anticodon])
+
+    def test_sequence_writing_lengths_and_chunking(self):
+        """GenBank and EMBL sequence writers handle empty, partial, exact, and multi-chunk lengths."""
+        # 60,065 bp spans >1,000 lines (chunk boundary) plus a partial final line
+        for length in (0, 1, 10, 59, 60, 61, 120, 60065):
+            raw_seq = ("ACGTacgtNN" * (length // 10 + 1))[:length]
+            record = SeqRecord(
+                Seq(raw_seq),
+                id="SEQTEST",
+                annotations={"molecule_type": "DNA"},
+            )
+            for fmt in ("genbank", "embl"):
+                with self.subTest(fmt=fmt, length=length):
+                    text = record.format(fmt)
+                    if fmt == "embl":
+                        lower = raw_seq.lower()
+                        expected_sq = (
+                            f"SQ   Sequence {length} BP; "
+                            f"{lower.count('a')} A; {lower.count('c')} C; "
+                            f"{lower.count('g')} G; {lower.count('t')} T; "
+                            f"{length - sum(lower.count(b) for b in 'acgt')} other;"
+                        )
+                        self.assertIn(expected_sq, text)
+                    parsed = SeqIO.read(StringIO(text), fmt)
+                    self.assertEqual(str(parsed.seq).lower(), raw_seq.lower())
+
+    def test_sequence_writing_default_layout_lines(self):
+        """Default-layout sequence lines are exact across the write batch boundary."""
+        from Bio.SeqIO.InsdcIO import EmblWriter
+        from Bio.SeqIO.InsdcIO import GenBankWriter
+
+        # 60,065 bp is 1,001 full lines (writes go in batches of 1,000 lines)
+        # plus a 5 bp final line; a period of 7 shows any misplaced block
+        record = SeqRecord(
+            Seq(("ACGTNNA" * 8581)[:60065]), annotations={"molecule_type": "DNA"}
+        )
+        expected = {
+            GenBankWriter: [
+                "    59941 aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna acgtnnaacg",
+                "    60001 tnnaacgtnn aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna",
+                "    60061 acgtn",
+            ],
+            EmblWriter: [
+                "     aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna acgtnnaacg     60000",
+                "     tnnaacgtnn aacgtnnaac gtnnaacgtn naacgtnnaa cgtnnaacgt nnaacgtnna     60060",
+                "     acgtn                                                                 60065",
+            ],
+        }
+        for writer_class, last_lines in expected.items():
+            with self.subTest(writer=writer_class.__name__):
+                handle = StringIO()
+                writer_class(handle)._write_sequence(record)
+                lines = handle.getvalue().splitlines()
+                # One header line (ORIGIN or SQ), then 1,002 sequence lines
+                self.assertEqual(len(lines), 1003)
+                self.assertEqual(lines[1000:], last_lines)
+
+    def test_sequence_writing_non_default_layout(self):
+        """Subclasses with a non-default sequence layout use the general path."""
+        from Bio.SeqIO.InsdcIO import EmblWriter
+        from Bio.SeqIO.InsdcIO import GenBankWriter
+
+        class NarrowGenBankWriter(GenBankWriter):
+            LETTERS_PER_LINE = 30
+
+        class NarrowEmblWriter(EmblWriter):
+            LETTERS_PER_BLOCK = 10
+            BLOCKS_PER_LINE = 3
+            LETTERS_PER_LINE = 30
+            POSITION_PADDING = 8
+
+        def write_sequence(writer_class, raw_seq):
+            record = SeqRecord(Seq(raw_seq), annotations={"molecule_type": "DNA"})
+            handle = StringIO()
+            writer_class(handle)._write_sequence(record)
+            return handle.getvalue()
+
+        raw_seq = ("ACGTacgtNN" * 8)[:75]
+        self.assertEqual(
+            write_sequence(NarrowGenBankWriter, raw_seq),
+            "ORIGIN\n"
+            "        1 acgtacgtnn acgtacgtnn acgtacgtnn\n"
+            "       31 acgtacgtnn acgtacgtnn acgtacgtnn\n"
+            "       61 acgtacgtnn acgta\n",
+        )
+        self.assertEqual(
+            write_sequence(NarrowEmblWriter, raw_seq),
+            "SQ   Sequence 75 BP; 16 A; 15 C; 15 G; 15 T; 14 other;\n"
+            "     acgtacgtnn acgtacgtnn acgtacgtnn      30\n"
+            "     acgtacgtnn acgtacgtnn acgtacgtnn      60\n"
+            "     acgtacgtnn acgta                      75\n",
+        )
+        # 30,017 bp is >1,000 lines (the write batch size) plus a partial line
+        raw_seq = ("ACGTacgtNN" * 3002)[:30017]
+        for writer_class in (NarrowGenBankWriter, NarrowEmblWriter):
+            with self.subTest(writer=writer_class.__name__):
+                lines = write_sequence(writer_class, raw_seq).splitlines()[1:]
+                self.assertEqual(len(lines), 1001)
+                # Every full line has the same width
+                self.assertEqual(len({len(line) for line in lines[:-1]}), 1)
+                letters = "".join(
+                    c for line in lines for c in line if not (c.isdigit() or c == " ")
+                )
+                self.assertEqual(letters, raw_seq.lower())
 
 
 if __name__ == "__main__":
