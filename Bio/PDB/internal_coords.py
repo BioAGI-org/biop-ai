@@ -612,12 +612,33 @@ class IC_Chain:
     def _atm_dist_chk(self, a0: Atom, a1: Atom, cutoff: float, sqCutoff: float) -> bool:
         return sqCutoff > np.sum(np.square(a0.coord - a1.coord))
 
+    def _peptide_bond_within_limit(self, natom: Atom, pcatom: Atom) -> bool:
+        """Check if any altloc pair of N and prev-C is within MaxPeptideBond."""
+        if IC_Residue.no_altloc:
+            if natom.is_disordered():
+                natom = natom.selected_child
+            if pcatom.is_disordered():
+                pcatom = pcatom.selected_child
+            return self._atm_dist_chk(
+                natom, pcatom, IC_Chain.MaxPeptideBond, self.sqMaxPeptideBond
+            )
+
+        nlist = list(natom.child_dict.values()) if natom.is_disordered() else [natom]
+        pclist = (
+            list(pcatom.child_dict.values()) if pcatom.is_disordered() else [pcatom]
+        )
+        return any(
+            self._atm_dist_chk(n, c, IC_Chain.MaxPeptideBond, self.sqMaxPeptideBond)
+            for n in nlist
+            for c in pclist
+        )
+
     # return a string describing issue, or None if OK
     def _peptide_check(self, prev: "Residue", curr: "Residue") -> str | None:
         if 0 == len(curr.child_dict):
             # curr residue with no atoms => reading pic file, no break
             return None
-        if (0 != len(curr.child_dict)) and (0 == len(prev.child_dict)):
+        if 0 == len(prev.child_dict):
             # prev residue with no atoms, curr has atoms => reading pic file,
             # have break
             return "PIC data missing atoms"
@@ -633,47 +654,11 @@ class IC_Chain:
             return f"missing {'previous C' if pCatom is None else 'N'} atom"
 
         # confirm previous residue has all backbone atoms
-        pCAatom = prev.child_dict.get("CA", None)
-        pNatom = prev.child_dict.get("N", None)
-        if pNatom is None or pCAatom is None:
+        if prev.child_dict.get("N") is None or prev.child_dict.get("CA") is None:
             return "previous residue missing N or Ca"
 
-        if IC_Residue.no_altloc:
-            if Natom.is_disordered():
-                Natom = Natom.selected_child
-            if pCatom.is_disordered():
-                pCatom = pCatom.selected_child
-
-        if IC_Residue.no_altloc or (
-            not Natom.is_disordered() and not pCatom.is_disordered()
-        ):
-            dc = self._atm_dist_chk(
-                Natom, pCatom, IC_Chain.MaxPeptideBond, self.sqMaxPeptideBond
-            )
-            if dc:
-                return None
-            else:
-                return f"MaxPeptideBond ({IC_Chain.MaxPeptideBond} angstroms) exceeded"
-
-        # drop through for else Natom or pCatom is disordered:
-
-        Nlist: list[Atom] = []
-        pClist: list[Atom] = []
-        if Natom.is_disordered():
-            Nlist.extend(Natom.child_dict.values())
-        else:
-            Nlist = [Natom]
-        if pCatom.is_disordered():
-            pClist.extend(pCatom.child_dict.values())
-        else:
-            pClist = [pCatom]
-
-        for n in Nlist:
-            for c in pClist:
-                if self._atm_dist_chk(
-                    n, c, IC_Chain.MaxPeptideBond, self.sqMaxPeptideBond
-                ):
-                    return None
+        if self._peptide_bond_within_limit(Natom, pCatom):
+            return None
         return f"MaxPeptideBond ({IC_Chain.MaxPeptideBond} angstroms) exceeded"
 
     def clear_ic(self):
@@ -1001,6 +986,66 @@ class IC_Chain:
         self.a2d_map = [(np.array(xi[0]), np.array(xi[1])) for xi in a2d_map]
         self.dAtoms_needs_update = np.full(self.dihedraLen, True)
 
+    @staticmethod
+    def _collect_init_ncac(ric: "IC_Residue") -> list["AtomKey"]:
+        """Collect initial N/CA/C AtomKeys with coordinates from a PIC residue."""
+        initNCaC = []
+        for atm in ric.residue.get_atoms():  # n.b. only few PIC spec atoms
+            if 2 == atm.is_disordered():
+                if IC_Residue.no_altloc:
+                    initNCaC.append(AtomKey(ric, atm.selected_child))
+                else:
+                    for altAtom in atm.child_dict.values():
+                        if altAtom.coord is not None:
+                            initNCaC.append(AtomKey(ric, altAtom))
+            elif atm.coord is not None:
+                initNCaC.append(AtomKey(ric, atm))
+        return initNCaC
+
+    def _populate_pic_atom(
+        self, ak: "AtomKey", ndx: int, bfacs: dict[str, float], sn: int | None
+    ) -> int:
+        """Create or update a Biopython Atom on its residue as a view on atomArray."""
+        atm = ak.akl[AtomKey.fields.atm]
+        altloc = ak.akl[AtomKey.fields.altloc]
+        occ_val = ak.akl[AtomKey.fields.occ]
+        occ = 1.00 if occ_val is None else float(occ_val)
+        bfac = bfacs.get(ak.id, 0.0)
+        sn = sn + 1 if sn is not None else ndx + 1
+        res = ak.ric.residue  # read_PIC inits with IC_Residue
+        bpAtm = res[atm] if res.has_id(atm) else None
+
+        if bpAtm is None or (
+            2 == bpAtm.is_disordered() and not bpAtm.disordered_has_id(altloc)
+        ):
+            newAtom = Atom(
+                atm,
+                self.atomArray[ndx][0:3],  # init as view on atomArray
+                bfac,
+                occ,
+                (" " if altloc is None else altloc),
+                atm,
+                sn,
+                atm[0],
+            )
+            if bpAtm is None:
+                if altloc is None:
+                    res.add(newAtom)
+                else:
+                    disordered_atom = DisorderedAtom(atm)
+                    res.add(disordered_atom)
+                    disordered_atom.disordered_add(newAtom)
+                    res.flag_disordered()
+            else:
+                bpAtm.disordered_add(newAtom)
+            return sn
+
+        if 2 == bpAtm.is_disordered() and bpAtm.disordered_has_id(altloc):
+            bpAtm.disordered_select(altloc)
+        bpAtm.set_bfactor(bfac)
+        bpAtm.set_occupancy(occ)
+        return bpAtm.get_serial_number()
+
     def _hedraDict2chain(
         self,
         hl12: dict[str, float],
@@ -1020,21 +1065,8 @@ class IC_Chain:
 
         """
         for ric in self.ordered_aa_ic_list:
-            # log chain starts - beginning and after breaks
-            # chain starts are only atom coords in pic files
-            # assume valid pic files with all 3 of N, Ca, C coords
-            initNCaC = []
-            for atm in ric.residue.get_atoms():  # n.b. only few PIC spec atoms
-                if 2 == atm.is_disordered():
-                    if IC_Residue.no_altloc:
-                        initNCaC.append(AtomKey(ric, atm.selected_child))
-                    else:
-                        for altAtom in atm.child_dict.values():
-                            if altAtom.coord is not None:
-                                initNCaC.append(AtomKey(ric, altAtom))
-                elif atm.coord is not None:
-                    initNCaC.append(AtomKey(ric, atm))
-            if initNCaC != []:
+            initNCaC = self._collect_init_ncac(ric)
+            if initNCaC:
                 self.initNCaCs.append(tuple(initNCaC))
 
             # next residue NCaCKeys so can do per-residue assemble()
@@ -1045,67 +1077,22 @@ class IC_Chain:
 
         # if STILL have no self.initNCacs, assume pic file w/o atoms and grab
         # from first residue
-        if self.initNCaCs == []:
+        if not self.initNCaCs:
             ric = self.ordered_aa_ic_list[0]
-            iNCaC = ric.split_akl(
-                (AtomKey(ric, "N"), AtomKey(ric, "CA"), AtomKey(ric, "C"))
+            self.initNCaCs.extend(
+                ric.split_akl(
+                    (AtomKey(ric, "N"), AtomKey(ric, "CA"), AtomKey(ric, "C"))
+                )
             )
-            self.initNCaCs.extend(iNCaC)
 
-        # set any supplied coordinates from biopython atoms
-        # just loaded pic file so only start/chain break residues
-        # will have atoms
         self.build_atomArray()
-
         self.initNCaCs = sorted(self.initNCaCs)
-        # now create all biopython atoms for parent chain, setting coords to be
-        # view on atomArray entry
-        spNdx, icNdx, resnNdx, atmNdx, altlocNdx, occNdx = AtomKey.fields
+
         sn = None
         for ak, ndx in self.atomArrayIndex.items():
-            res = ak.ric.residue  # read_PIC inits with IC_Residue
-            atm, altloc = ak.akl[atmNdx], ak.akl[altlocNdx]
-            occ = 1.00 if ak.akl[occNdx] is None else float(ak.akl[occNdx])
-            bfac = bfacs.get(ak.id, 0.0)
-            sn = sn + 1 if sn is not None else ndx + 1
-            bpAtm = None
-            if res.has_id(atm):
-                bpAtm = res[atm]
-            if bpAtm is None or (
-                2 == bpAtm.is_disordered() and not bpAtm.disordered_has_id(altloc)
-            ):
-                newAtom = Atom(
-                    atm,
-                    self.atomArray[ndx][0:3],  # init as view on atomArray
-                    bfac,
-                    occ,
-                    (" " if altloc is None else altloc),
-                    atm,
-                    sn,
-                    atm[0],
-                )
-                if bpAtm is None:
-                    if altloc is None:
-                        res.add(newAtom)
-                    else:
-                        disordered_atom = DisorderedAtom(atm)
-                        res.add(disordered_atom)
-                        disordered_atom.disordered_add(newAtom)
-                        res.flag_disordered()
-                else:
-                    bpAtm.disordered_add(newAtom)
-
-            else:
-                if 2 == bpAtm.is_disordered() and bpAtm.disordered_has_id(altloc):
-                    bpAtm.disordered_select(altloc)
-
-                bpAtm.set_bfactor(bfac)
-                bpAtm.set_occupancy(occ)
-                sn = bpAtm.get_serial_number()
+            sn = self._populate_pic_atom(ak, ndx, bfacs, sn)
 
         # hedra
-        # dicts sorted on creation by init_edra and maintained by write_PIC
-        # python 3.7 minimum for Biopython as of 6 sept 2021 PR #3714
         self.hedraLen = len(ha)
         self.hedraL12 = np.fromiter(hl12.values(), dtype=np.float64)
         self.hedraAngle = np.fromiter(ha.values(), dtype=np.float64)
@@ -1751,6 +1738,209 @@ class IC_Chain:
         IC_Chain._write_mtx(fp, d.rcst)
         fp.write(" ]")  # close residue array of dihedra entry
 
+    @staticmethod
+    def _scad_atom_bond_state(ak: "AtomKey") -> str:
+        """Return OpenSCAD atom bond state string for an AtomKey."""
+        atm = ak.akl[AtomKey.fields.atm]
+        res = ak.akl[AtomKey.fields.resname]
+        if atm[0] == "H":
+            return "Hsb"
+        ab_state = residue_atom_bond_state["X"].get(atm)
+        if ab_state is not None:
+            return ab_state
+        ab_state_res = residue_atom_bond_state.get(res)
+        return ab_state_res.get(atm, "") if ab_state_res is not None else ""
+
+    @staticmethod
+    def _scad_atom_done_flag(
+        hed: "Hedron",
+        hk: EKT,
+        ak: "AtomKey",
+        akndx: int,
+        atomSet: set["AtomKey"],
+        hedraSet: set[EKT],
+    ) -> str:
+        """Return ', 1' or ', 0' indicating whether to emit atom sphere in SCAD."""
+        if ak in atomSet or hk not in hedraSet:
+            return ", 0"
+        if (
+            (hasattr(hed, "flex_female_1") or hasattr(hed, "flex_male_1"))
+            and akndx == 0
+        ) or (
+            (hasattr(hed, "flex_female_2") or hasattr(hed, "flex_male_2"))
+            and akndx == 2
+        ):
+            return ", 0"
+        atomSet.add(ak)
+        return ", 1"
+
+    @staticmethod
+    def _scad_bond_type(hed: "Hedron", is_first: bool) -> str:
+        """Return OpenSCAD bond type name for bond 1 or bond 2 of a Hedron."""
+        suffix = "1" if is_first else "2"
+        specs = [
+            (f"flex_female_{suffix}", "FemaleJoinBond"),
+            (f"flex_male_{suffix}", "MaleJoinBond"),
+        ]
+        if is_first:
+            specs.append(("skinny_1", "SkinnyBond"))
+        specs.append((f"hbond_{suffix}", "HBond"))
+        for attr, bond_name in specs:
+            if hasattr(hed, attr):
+                return bond_name
+        return "StdBond"
+
+    def _iter_scad_residues(self, start=None, fin=None):
+        """Yield IC_Residues within [start, fin] residue position bounds."""
+        for ric in self.ordered_aa_ic_list:
+            respos = ric.residue.id[1]
+            if start is not None and respos < start:
+                continue
+            if fin is not None and respos > fin:
+                continue
+            yield ric
+
+    def _write_SCAD_dihedra(
+        self,
+        fp: TextIO,
+        hedraNdx: dict[EKT, int],
+        backboneOnly: bool,
+        start=None,
+        fin=None,
+    ) -> tuple[dict["IC_Residue", int], set[EKT]]:
+        """Write OpenSCAD residue dihedra table and return (resNdx, hedraSet)."""
+        fp.write("   [  // residue array of dihedra")
+        resNdx: dict[IC_Residue, int] = {}
+        hedraSet: set[EKT] = set()
+        chnStarted = False
+
+        for ndx, ric in enumerate(self._iter_scad_residues(start, fin)):
+            if "O" not in ric.akc and ric.lc not in ("G", "A"):
+                print(
+                    "Unable to generate complete sidechain for "
+                    f"{ric} {ric.lc} missing O atom"
+                )
+            resNdx[ric] = ndx
+            if chnStarted:
+                fp.write("\n     ],")
+            else:
+                chnStarted = True
+            fp.write(f"\n     [ // {ndx} : {ric.residue.id} {ric.lc} backbone\n")
+
+            ric.clear_transforms()
+            ric.assemble(resetLocation=True)
+
+            started = False
+            for section in range(1 if backboneOnly else 2):
+                if section == 1:
+                    cma = "," if started else ""
+                    fp.write(
+                        f"{cma}\n       // {ric.residue.id!s} {ric.lc} sidechain\n"
+                    )
+                started = False
+                for _dk, d in sorted(ric.dihedra.items()):
+                    if d.h2key not in hedraNdx:
+                        continue
+                    if (section == 0) != d.is_backbone():
+                        continue
+                    if not d.cic.dcsValid[d.ndx]:
+                        print(
+                            f"Atom missing for {d.id3}-{d.id32}, OpenSCAD"
+                            f" chain may be discontiguous"
+                        )
+                        continue
+                    if started:
+                        fp.write(",\n")
+                    else:
+                        started = True
+                    fp.write("      ")
+                    IC_Chain._writeSCAD_dihed(fp, d, hedraNdx, hedraSet)
+                    hedraSet.add(d.h1key)
+                    hedraSet.add(d.h2key)
+        fp.write("   ],")
+        fp.write("\n  ],\n")
+        return resNdx, hedraSet
+
+    def _write_SCAD_hedra(
+        self, fp: TextIO, hedra: dict[EKT, "Hedron"], hedraSet: set[EKT]
+    ) -> None:
+        """Write OpenSCAD hedra table."""
+        atomSet: set[AtomKey] = set()
+        bondDict: dict[str, str] = {}
+
+        fp.write("   [  //hedra\n")
+        for hk in sorted(hedra):
+            hed = hedra[hk]
+            fp.write("     [ ")
+            fp.write(
+                f"{set_accuracy_95(hed.len12):9.5f}, "
+                f"{set_accuracy_95(hed.angle):9.5f}, "
+                f"{set_accuracy_95(hed.len23):9.5f}"
+            )
+            atom_str = "".join(
+                f', "{self._scad_atom_bond_state(ak)}"' for ak in hed.atomkeys
+            )
+            atom_done_str = "".join(
+                self._scad_atom_done_flag(hed, hk, ak, akndx, atomSet, hedraSet)
+                for akndx, ak in enumerate(hed.atomkeys)
+            )
+            fp.write(atom_str)
+            fp.write(atom_done_str)
+
+            bonds = (
+                f"{hed.atomkeys[0].id}-{hed.atomkeys[1].id}",
+                f"{hed.atomkeys[1].id}-{hed.atomkeys[2].id}",
+            )
+            for is_first, b in zip((True, False), bonds):
+                if bondDict.get(b) == "StdBond" or hk not in hedraSet:
+                    fp.write(", 0")
+                else:
+                    bondType = self._scad_bond_type(hed, is_first)
+                    bondDict[b] = "StdBond" if b in bondDict else bondType
+                    fp.write(f", {bondType}")
+
+            akl = hed.atomkeys[0].akl
+            fp.write(
+                f', "{akl[AtomKey.fields.resname]}", '
+                f'{akl[AtomKey.fields.respos]}, "{hed.e_class}"'
+            )
+            fp.write(f" ], // {hk}\n")
+        fp.write("   ],\n")
+
+    def _write_SCAD_chain_transforms(
+        self,
+        fp: TextIO,
+        resNdx: dict["IC_Residue", int],
+        hedra: dict[EKT, "Hedron"],
+        start=None,
+        fin=None,
+    ) -> None:
+        """Write OpenSCAD chain world transform table for each residue."""
+        self.atomArrayValid[:] = False
+        self.internal_to_atom_coordinates()
+
+        fp.write("\n[  // chain - world transform for each residue\n")
+        chnStarted = False
+        for ric in self._iter_scad_residues(start, fin):
+            hedra.update(ric.hedra)
+            for NCaCKey in sorted(ric.NCaCKey):  # type: ignore
+                if ric.rprev:
+                    acl = [self.atomArray[self.atomArrayIndex[ak]] for ak in NCaCKey]
+                    _mt, mtr = coord_space(acl[0], acl[1], acl[2], True)
+                else:
+                    mtr = np.identity(4, dtype=np.float64)
+                if chnStarted:
+                    fp.write(",\n")
+                else:
+                    chnStarted = True
+                fp.write(
+                    f'     [ {resNdx[ric]}, "{ric.residue.id[1]}{ric.lc}", //'
+                    f"{NCaCKey}\n"
+                )
+                IC_Chain._write_mtx(fp, mtr)
+                fp.write(" ]")
+        fp.write("\n   ]\n")
+
     def _write_SCAD(self, fp: TextIO, backboneOnly: bool, start=None, fin=None) -> None:
         """Write self to file fp as OpenSCAD data matrices.
 
@@ -1759,248 +1949,19 @@ class IC_Chain:
         """
         fp.write(f'   "{self.chain.id}", // chain id\n')
 
-        # generate dict for all hedra to eliminate redundant references
-        hedra = {}
-        for ric in self.ordered_aa_ic_list:
-            respos = ric.residue.id[1]
-            if start is not None and respos < start - 1:
-                # start-1 because rprev has some hedra for residue r
-                continue
-            if fin is not None and respos > fin:
-                continue
-            for k, h in ric.hedra.items():
-                hedra[k] = h
+        # generate dict for all hedra to eliminate redundant references;
+        # start-1 because rprev has some hedra for residue r
+        hedra: dict[EKT, Hedron] = {}
+        hedra_start = None if start is None else start - 1
+        for ric in self._iter_scad_residues(hedra_start, fin):
+            hedra.update(ric.hedra)
 
-        atomSet: set[AtomKey] = set()
-        bondDict: dict = {}  # set()
-        hedraSet: set[EKT] = set()
-        ndx = 0
-        hedraNdx = {}
-
-        for hk in sorted(hedra):
-            hedraNdx[hk] = ndx
-            ndx += 1
-
-        # write residue dihedra table
-
-        fp.write("   [  // residue array of dihedra")
-        resNdx = {}
-        dihedraNdx = {}
-        ndx = 0
-        chnStarted = False
-
-        for ric in self.ordered_aa_ic_list:
-            respos = ric.residue.id[1]
-            if start is not None and respos < start:
-                continue
-            if fin is not None and respos > fin:
-                continue
-
-            if "O" not in ric.akc:
-                if ric.lc != "G" and ric.lc != "A":
-                    print(
-                        "Unable to generate complete sidechain for "
-                        f"{ric} {ric.lc} missing O atom"
-                    )
-            resNdx[ric] = ndx
-            if chnStarted:
-                fp.write("\n     ],")
-            else:
-                chnStarted = True
-            fp.write(
-                "\n     [ // "
-                + str(ndx)
-                + " : "
-                + str(ric.residue.id)
-                + " "
-                + ric.lc
-                + " backbone\n"
-            )
-            ndx += 1
-
-            # assemble with no start position, return transform matrices
-            ric.clear_transforms()
-
-            # compute residue atom coords for no start position
-            # dump results because only want rcst
-            # IC_Chain.adbg = True
-            ric.assemble(resetLocation=True)
-            # IC_Chain.adbg = False
-
-            ndx2 = 0
-            started = False
-            for i in range(1 if backboneOnly else 2):
-                if i == 1:
-                    cma = "," if started else ""
-                    fp.write(
-                        f"{cma}\n       // {ric.residue.id!s} {ric.lc} sidechain\n"
-                    )
-                started = False
-                for dk, d in sorted(ric.dihedra.items()):
-                    if d.h2key in hedraNdx and (
-                        (i == 0 and d.is_backbone()) or (i == 1 and not d.is_backbone())
-                    ):
-                        if d.cic.dcsValid[d.ndx]:
-                            if started:
-                                fp.write(",\n")
-                            else:
-                                started = True
-                            fp.write("      ")
-                            IC_Chain._writeSCAD_dihed(fp, d, hedraNdx, hedraSet)
-                            dihedraNdx[dk] = ndx2
-                            hedraSet.add(d.h1key)
-                            hedraSet.add(d.h2key)
-                            ndx2 += 1
-                        else:
-                            print(
-                                f"Atom missing for {d.id3}-{d.id32}, OpenSCAD"
-                                f" chain may be discontiguous"
-                            )
-        fp.write("   ],")  # end of residue entry dihedra table
-        fp.write("\n  ],\n")  # end of all dihedra table
-
-        # write hedra table
-
-        fp.write("   [  //hedra\n")
-        for hk in sorted(hedra):
-            hed = hedra[hk]
-            fp.write("     [ ")
-            fp.write(
-                f"{set_accuracy_95(hed.len12):9.5f}, {set_accuracy_95(hed.angle):9.5f}, {set_accuracy_95(hed.len23):9.5f}"
-            )
-            atom_str = ""  # atom and bond state
-            atom_done_str = ""  # create each only once
-            akndx = 0
-            for ak in hed.atomkeys:
-                atm = ak.akl[AtomKey.fields.atm]
-                res = ak.akl[AtomKey.fields.resname]
-                # try first for generic backbone/Cbeta atoms
-                ab_state_res = residue_atom_bond_state["X"]
-                ab_state = ab_state_res.get(atm, None)
-                if "H" == atm[0]:
-                    ab_state = "Hsb"
-                if ab_state is None:
-                    # not found above, must be sidechain atom
-                    ab_state_res = residue_atom_bond_state.get(res, None)
-                    if ab_state_res is not None:
-                        ab_state = ab_state_res.get(atm, "")
-                    else:
-                        ab_state = ""
-                atom_str += ', "' + ab_state + '"'
-
-                if ak in atomSet:
-                    atom_done_str += ", 0"
-                elif hk in hedraSet:
-                    if (
-                        hasattr(hed, "flex_female_1") or hasattr(hed, "flex_male_1")
-                    ) and akndx != 2:
-                        if akndx == 0:
-                            atom_done_str += ", 0"
-                        elif akndx == 1:
-                            atom_done_str += ", 1"
-                            atomSet.add(ak)
-                    elif (
-                        hasattr(hed, "flex_female_2") or hasattr(hed, "flex_male_2")
-                    ) and akndx != 0:
-                        if akndx == 2:
-                            atom_done_str += ", 0"
-                        elif akndx == 1:
-                            atom_done_str += ", 1"
-                            atomSet.add(ak)
-                    else:
-                        atom_done_str += ", 1"
-                        atomSet.add(ak)
-                else:
-                    atom_done_str += ", 0"
-                akndx += 1
-            fp.write(atom_str)
-            fp.write(atom_done_str)
-
-            # specify bond options
-
-            bond = []
-            bond.append(hed.atomkeys[0].id + "-" + hed.atomkeys[1].id)
-            bond.append(hed.atomkeys[1].id + "-" + hed.atomkeys[2].id)
-            b0 = True
-            for b in bond:
-                wstr = ""
-                if b in bondDict and bondDict[b] == "StdBond":
-                    wstr = ", 0"
-                elif hk in hedraSet:
-                    bondType = "StdBond"
-                    if b0:
-                        if hasattr(hed, "flex_female_1"):
-                            bondType = "FemaleJoinBond"
-                        elif hasattr(hed, "flex_male_1"):
-                            bondType = "MaleJoinBond"
-                        elif hasattr(hed, "skinny_1"):
-                            bondType = "SkinnyBond"
-                        elif hasattr(hed, "hbond_1"):
-                            bondType = "HBond"
-                    else:
-                        if hasattr(hed, "flex_female_2"):
-                            bondType = "FemaleJoinBond"
-                        elif hasattr(hed, "flex_male_2"):
-                            bondType = "MaleJoinBond"
-                        # elif hasattr(hed, 'skinny_2'):  # unused
-                        #     bondType = 'SkinnyBond'
-                        elif hasattr(hed, "hbond_2"):
-                            bondType = "HBond"
-                    if b in bondDict:
-                        bondDict[b] = "StdBond"
-                    else:
-                        bondDict[b] = bondType
-                    wstr = ", " + str(bondType)
-                else:
-                    wstr = ", 0"
-                fp.write(wstr)
-                b0 = False
-            akl = hed.atomkeys[0].akl
-            fp.write(
-                ', "'
-                + akl[AtomKey.fields.resname]
-                + '", '
-                + akl[AtomKey.fields.respos]
-                + ', "'
-                + hed.e_class
-                + '"'
-            )
-            fp.write(" ], // " + str(hk) + "\n")
-        fp.write("   ],\n")  # end of hedra table
-
-        # write chain table
-
-        self.atomArrayValid[:] = False
-        self.internal_to_atom_coordinates()
-
-        fp.write("\n[  // chain - world transform for each residue\n")
-        chnStarted = False
-        for ric in self.ordered_aa_ic_list:
-            # rtm handle start / end
-            respos = ric.residue.id[1]
-            if start is not None and respos < start:
-                continue
-            if fin is not None and respos > fin:
-                continue
-            for k, h in ric.hedra.items():
-                hedra[k] = h
-
-            for NCaCKey in sorted(ric.NCaCKey):  # type: ignore
-                mtr = None
-                if 0 < len(ric.rprev):
-                    acl = [self.atomArray[self.atomArrayIndex[ak]] for ak in NCaCKey]
-                    mt, mtr = coord_space(acl[0], acl[1], acl[2], True)
-                else:
-                    mtr = np.identity(4, dtype=np.float64)
-                if chnStarted:
-                    fp.write(",\n")
-                else:
-                    chnStarted = True
-                fp.write("     [ " + str(resNdx[ric]) + ', "' + str(ric.residue.id[1]))
-                fp.write(ric.lc + '", //' + str(NCaCKey) + "\n")
-                IC_Chain._write_mtx(fp, mtr)
-                fp.write(" ]")
-        fp.write("\n   ]\n")
+        hedraNdx = {hk: ndx for ndx, hk in enumerate(sorted(hedra))}
+        resNdx, hedraSet = self._write_SCAD_dihedra(
+            fp, hedraNdx, backboneOnly, start, fin
+        )
+        self._write_SCAD_hedra(fp, hedra, hedraSet)
+        self._write_SCAD_chain_transforms(fp, resNdx, hedra, start, fin)
 
     def distance_plot(self, filter: np.ndarray | None = None) -> np.ndarray:
         """Generate 2D distance plot from atomArray.
@@ -2779,6 +2740,51 @@ class IC_Residue:
         for d in self.dihedra.values():
             self.cic.dcsValid[d.ndx] = False
 
+    def _assemble_dihedron(
+        self,
+        d: "Dihedron",
+        h1k: HKT,
+        rseqpos: int,
+        atomCoords: dict["AtomKey", np.ndarray],
+        q: deque,
+        verbose: bool,
+    ) -> None:
+        """Process a single Dihedron during serial residue assembly (PRIVATE)."""
+        cic = self.cic
+        dseqpos = int(d.atomkeys[0].akl[AtomKey.fields.respos])
+        d.initial_coords = cic.dAtoms[d.ndx]
+        if 4 != len(d.initial_coords) or d.initial_coords[3] is None:
+            if verbose:
+                print("no initial coords for", d)
+            return
+
+        d_h2key = d.hedron2.atomkeys
+        acount = sum(1 for a in d.atomkeys if a in atomCoords)
+
+        if 4 == acount:
+            if dseqpos == rseqpos:  # only this residue
+                q.appendleft(d_h2key)
+            if not cic.dcsValid[d.ndx]:
+                # missing transform can happen for altloc atoms (needed for write_SCAD)
+                acs = [atomCoords[a] for a in h1k]
+                d.cst, d.rcst = coord_space(acs[0], acs[1], acs[2], True)
+                cic.dcsValid[d.ndx] = True
+        elif 3 == acount:
+            ak = d.atomkeys[3]
+            acs = np.asarray([atomCoords[a] for a in h1k])
+            d.cst, d.rcst = coord_space(acs[0], acs[1], acs[2], True)
+            cic.dcsValid[d.ndx] = True
+            acak3 = d.rcst.dot(d.initial_coords[3])
+            atomCoords[ak] = acak3
+            ak_ndx = cic.atomArrayIndex[ak]
+            cic.atomArray[ak_ndx] = acak3
+            cic.atomArrayValid[ak_ndx] = True
+            if dseqpos == rseqpos:  # only this residue
+                q.appendleft(d_h2key)
+        elif verbose:
+            print("no coords to start", d)
+            print([a for a in d.atomkeys if atomCoords.get(a) is not None])
+
     def assemble(
         self,
         resetLocation: bool = False,
@@ -2841,20 +2847,10 @@ class IC_Residue:
             :meth:`.assemble_residues` does.
 
         """
-        # debug statements below still useful, commented for performance
-        # dbg = False
-        # if hasattr(IC_Chain, "adbg"):
-        #    dbg = IC_Chain.adbg
-
-        cic = self.cic
-        dcsValid = cic.dcsValid
-        aaValid = cic.atomArrayValid
-        aaNdx = cic.atomArrayIndex
-        aa = cic.atomArray
-
         if not self.ak_set:
             return None  # give up now if no atoms to work with
 
+        cic = self.cic
         NCaCKey = sorted(self.NCaCKey)
         rseqpos = self.rbase[0]
 
@@ -2868,122 +2864,81 @@ class IC_Residue:
             startLst.extend(
                 self.split_akl((self.rak("O"), self.rak("C"), self.rak("CA")))
             )
-
         startLst.extend(NCaCKey)
 
         q = deque(startLst)
-        # resnum = self.rbase[0]
+        atomCoords = self._default_startpos() if resetLocation else self._get_startpos()
 
-        # get initial coords from previous residue or IC_Chain info
-        # or default coords
-        if resetLocation:
-            # use N-CA-C initial coords from creating dihedral
-            atomCoords = self._default_startpos()
-        else:
-            atomCoords = self._get_startpos()
-
-        while q:  # deque is not empty
-            """
-            if dbg:
-                print("assemble loop start q=", q)
-            """
+        while q:
             h1k = cast(HKT, q.pop())
-            dihedraKeys = cic.id3_dh_index.get(h1k, None)
-            """
-            if dbg:
-                print(
-                    "  h1k:",
-                    h1k,
-                    "len dihedra: ",
-                    len(dihedraKeys) if dihedraKeys is not None else "None",
-                )
-            """
+            dihedraKeys = cic.id3_dh_index.get(h1k)
             if dihedraKeys is not None:
                 for dk in dihedraKeys:
-                    d = cic.dihedra[dk]
-                    dseqpos = int(d.atomkeys[0].akl[AtomKey.fields.respos])
-                    d.initial_coords = cic.dAtoms[d.ndx]
-                    if 4 == len(d.initial_coords) and d.initial_coords[3] is not None:
-                        # skip incomplete dihedron if don't have 4th atom due
-                        # to missing input data
-                        d_h2key = d.hedron2.atomkeys
-                        ak = d.atomkeys[3]
-                        """
-                        if dbg:
-                            print("    process", d, d_h2key, d.atomkeys)
-                        """
-
-                        acount = len([a for a in d.atomkeys if a in atomCoords])
-
-                        if 4 == acount:
-                            # dihedron already done, queue 2nd hedron key
-                            if dseqpos == rseqpos:  # only this residue
-                                q.appendleft(d_h2key)
-                            """
-                            if dbg:
-                                print("    4- already done, append left")
-                            """
-                            if not dcsValid[d.ndx]:  # missing transform
-                                # can happen for altloc atoms
-                                # only needed for write_SCAD output
-                                acs = [atomCoords[a] for a in h1k]
-                                d.cst, d.rcst = coord_space(
-                                    acs[0], acs[1], acs[2], True
-                                )
-                                dcsValid[d.ndx] = True
-                        elif 3 == acount:
-                            """
-                            if dbg:
-                                print("    3- call coord_space")
-                            """
-
-                            acs = np.asarray([atomCoords[a] for a in h1k])
-                            d.cst, d.rcst = coord_space(acs[0], acs[1], acs[2], True)
-                            dcsValid[d.ndx] = True
-                            """
-                            if dbg:
-                                print("     acs:", acs.transpose())
-                                print("cst", d.cst)
-                                print("rcst", d.rcst)
-                                print(
-                                    "        initial_coords[3]=",
-                                    d.initial_coords[3].transpose(),
-                                )
-                            """
-                            acak3 = d.rcst.dot(d.initial_coords[3])
-                            """
-                            if dbg:
-                                print("        acak3=", acak3.transpose())
-                            """
-                            atomCoords[ak] = acak3
-                            aa[aaNdx[ak]] = acak3
-                            aaValid[aaNdx[ak]] = True
-                            """
-                            if dbg:
-                                print(
-                                    "        3- finished, ak:",
-                                    ak,
-                                    "coords:",
-                                    atomCoords[ak].transpose(),
-                                )
-                            """
-                            if dseqpos == rseqpos:  # only this residue
-                                q.appendleft(d_h2key)
-                        else:
-                            if verbose:
-                                print("no coords to start", d)
-                                print(
-                                    [
-                                        a
-                                        for a in d.atomkeys
-                                        if atomCoords.get(a, None) is not None
-                                    ]
-                                )
-                    else:
-                        if verbose:
-                            print("no initial coords for", d)
+                    self._assemble_dihedron(
+                        cic.dihedra[dk], h1k, rseqpos, atomCoords, q, verbose
+                    )
 
         return atomCoords
+
+    def _match_altloc_atoms(
+        self, lst: tuple["AtomKey", ...] | list["AtomKey"]
+    ) -> tuple[
+        list[tuple["AtomKey", ...]],
+        set[str],
+        dict["AtomKey", set[str]],
+        dict["AtomKey", "AtomKey"],
+    ]:
+        """Match generic AtomKeys to specific altloc/occupancy AtomKeys in ak_set."""
+        altloc_ndx = AtomKey.fields.altloc
+        occ_ndx = AtomKey.fields.occ
+        edraLst: list[tuple[AtomKey, ...]] = []
+        altlocs: set[str] = set()
+        posnAltlocs: dict[AtomKey, set[str]] = {}
+        akMap: dict[AtomKey, AtomKey] = {}
+        for ak in lst:
+            posnAltlocs[ak] = set()
+            if (
+                ak in self.ak_set
+                and ak.akl[altloc_ndx] is None
+                and ak.akl[occ_ndx] is None
+            ):
+                edraLst.append((ak,))
+            else:
+                ak2_lst = []
+                for ak2 in self.ak_set:
+                    if ak.altloc_match(ak2):
+                        ak2_lst.append(ak2)
+                        akMap[ak2] = ak
+                        altloc = ak2.akl[altloc_ndx]
+                        if altloc is not None:
+                            altlocs.add(altloc)
+                            posnAltlocs[ak].add(altloc)
+                edraLst.append(tuple(ak2_lst))
+        return edraLst, altlocs, posnAltlocs, akMap
+
+    @staticmethod
+    def _expand_altloc_akl(
+        edraLst: list[tuple["AtomKey", ...]],
+        altlocs: set[str],
+        posnAltlocs: dict["AtomKey", set[str]],
+        akMap: dict["AtomKey", "AtomKey"],
+    ) -> list[tuple["AtomKey", ...]]:
+        """Build one AtomKey tuple per altloc identifier from matched atom groups."""
+        altloc_ndx = AtomKey.fields.altloc
+        new_edraLst = []
+        for al in altlocs:
+            alhl = []
+            for akl in edraLst:
+                if not akl:
+                    continue
+                if len(akl) == 1:
+                    alhl.append(akl[0])
+                elif al not in posnAltlocs[akMap[akl[0]]]:
+                    alhl.append(min(akl))
+                else:
+                    alhl.extend(ak for ak in akl if ak.akl[altloc_ndx] == al)
+            new_edraLst.append(tuple(alhl))
+        return new_edraLst
 
     def split_akl(
         self,
@@ -3011,83 +2966,14 @@ class IC_Residue:
             Non-altloc AtomKeys to match to specific AtomKeys for this residue
         :param bool missingOK: default False, see above.
         """
-        altloc_ndx = AtomKey.fields.altloc
-        occ_ndx = AtomKey.fields.occ
+        edraLst, altlocs, posnAltlocs, akMap = self._match_altloc_atoms(lst)
 
-        # step 1
-        # given a list of AtomKeys
-        #  form a new list of same atomkeys with coords or diheds in this residue
-        #      plus lists of matching altloc atomkeys in coords or diheds
-        edraLst: list[tuple[AtomKey, ...]] = []
-        altlocs = set()
-        posnAltlocs: dict[AtomKey, set[str]] = {}
-        akMap = {}
-        for ak in lst:
-            posnAltlocs[ak] = set()
-            if (
-                ak in self.ak_set
-                and ak.akl[altloc_ndx] is None
-                and ak.akl[occ_ndx] is None
-            ):
-                # simple case no altloc and exact match in set
-                edraLst.append((ak,))  # tuple of ak
-            else:
-                ak2_lst = []
-                for ak2 in self.ak_set:
-                    if ak.altloc_match(ak2):
-                        # print(key)
-                        ak2_lst.append(ak2)
-                        akMap[ak2] = ak
-                        altloc = ak2.akl[altloc_ndx]
-                        if altloc is not None:
-                            altlocs.add(altloc)
-                            posnAltlocs[ak].add(altloc)
-                edraLst.append(tuple(ak2_lst))
-
-        # step 2
-        # check and finish for
-        #   missing atoms
-        #   simple case no altlocs
-        # else form new AtomKey lists covering all altloc permutations
-        maxc = 0
-        for akl in edraLst:
-            lenAKL = len(akl)
-            if 0 == lenAKL and not missingOK:
-                return []  # atom missing in atom_coords, cannot form object
-            elif maxc < lenAKL:
-                maxc = lenAKL
-        if 1 == maxc:  # simple case no altlocs for any ak in list
-            newAKL = []
-            for akl in edraLst:
-                if akl:  # may have empty lists if missingOK, do not append
-                    newAKL.append(akl[0])
-            return [tuple(newAKL)]
-        else:
-            new_edraLst = []
-            for al in altlocs:
-                # form complete new list for each altloc
-                alhl = []
-                for akl in edraLst:
-                    lenAKL = len(akl)
-                    if 0 == lenAKL:
-                        continue  # ignore empty list from missingOK
-                    if 1 == lenAKL:
-                        alhl.append(akl[0])  # not all atoms will have altloc
-                    # elif (lenAKL < maxc
-                    #      and al not in posnAltlocs[akMap[akl[0]]]):
-                    elif al not in posnAltlocs[akMap[akl[0]]]:
-                        # this position has fewer altlocs than other positions
-                        # and this position does not have this al,
-                        # so just grab first to form angle as could be any
-                        alhl.append(sorted(akl)[0])
-                    else:
-                        for ak in akl:
-                            if ak.akl[altloc_ndx] == al:
-                                alhl.append(ak)
-                new_edraLst.append(tuple(alhl))
-
-            # print(new_edraLst)
-            return new_edraLst
+        if not missingOK and any(len(akl) == 0 for akl in edraLst):
+            return []
+        maxc = max((len(akl) for akl in edraLst), default=0)
+        if 1 == maxc:
+            return [tuple(akl[0] for akl in edraLst if akl)]
+        return self._expand_altloc_akl(edraLst, altlocs, posnAltlocs, akMap)
 
     def _gen_edra(self, lst: tuple["AtomKey", ...] | list["AtomKey"]) -> None:
         """Populate hedra/dihedra given edron ID tuple.
@@ -3128,6 +3014,66 @@ class IC_Residue:
 
                 dct[tnlst].needs_update = True  # type: ignore
 
+    def _create_next_residue_edra(
+        self, sN: "AtomKey", sCA: "AtomKey", sC: "AtomKey"
+    ) -> None:
+        """Create backbone hedra/dihedra spanning into next residue(s) (PRIVATE)."""
+        for rn in self.rnext:
+            nN, nCA, nC = rn.rak("N"), rn.rak("CA"), rn.rak("C")
+            for tpl in rn.split_akl((nN, nCA, nC), missingOK=True):
+                for ak in tpl:
+                    if ak in rn.ak_set:
+                        self.ak_set.add(ak)
+                    else:
+                        self.ak_set.update(
+                            rn_ak for rn_ak in rn.ak_set if rn_ak.altloc_match(ak)
+                        )
+
+            for edra in (
+                (sN, sCA, sC, nN),  # psi
+                (sCA, sC, nN, nCA),  # omega i+1
+                (sC, nN, nCA, nC),  # phi i+1
+                (sCA, sC, nN),
+                (sC, nN, nCA),
+                (nN, nCA, nC),  # tau i+1
+            ):
+                self._gen_edra(edra)
+
+            # redundant next residue C-beta locator (alternate CB path)
+            # otherwise missing O will cause no sidechain
+            if "O" not in rn.akc:
+                nCB = rn.akc.get("CB")
+                if nCB is not None and nCB in rn.ak_set:
+                    self.ak_set.add(nCB)
+                    self._gen_edra((nN, nCA, nCB))
+                    self._gen_edra((sC, nN, nCA, nCB))
+
+    def _gen_table_edra(self, table, slice_len: int | None = None) -> None:
+        """Generate di/hedra from an ic_data table if all atoms are present (PRIVATE)."""
+        for entry in table:
+            edra = entry[:slice_len] if slice_len is not None else entry
+            if all(atm in self.akc for atm in edra):
+                self._gen_edra([self.rak(atom) for atom in edra])
+
+    def _create_gly_cbeta_edra(self, sCA: "AtomKey", sC: "AtomKey") -> None:
+        """Create virtual C-beta hedron/dihedron for Glycine (PRIVATE)."""
+        self.ak_set.add(AtomKey(self, "CB"))
+        sCB = self.rak("CB")
+        sCB.missing = False  # was True because akc cache did not have entry
+        self.cic.akset.add(sCB)
+
+        sO = self.rak("O")
+        self._gen_edra((sCB, sCA, sC))
+        dtpl = (sO, sC, sCA, sCB)
+        self._gen_edra(dtpl)
+        d = self.dihedra[dtpl]
+        d.ric = self
+        d._set_hedra()
+
+        if not hasattr(self.cic, "gcb"):
+            self.cic.gcb = {}
+        self.cic.gcb[sCB] = dtpl
+
     # @profile
     def _create_edra(self, verbose: bool = False) -> None:
         """Create IC_Chain and IC_Residue di/hedra for atom coordinates.
@@ -3137,128 +3083,43 @@ class IC_Residue:
         :param bool verbose: default False.
             Warn about missing N, Ca, C backbone atoms.
         """
-        # on entry we have all Biopython Atoms loaded
         if not self.ak_set:
-            return  # so give up if no atoms loaded for this residue
+            return
 
         sN, sCA, sC = self.rak("N"), self.rak("CA"), self.rak("C")
         if self.lc != "G":
-            sCB = self.rak("CB")
+            self.rak("CB")
 
-        # first init di/hedra, AtomKey objects and atom_coords for di/hedra
-        # which extend into next residue.
+        if self.rnext and self.rnext[0].ak_set:
+            self._create_next_residue_edra(sN, sCA, sC)
 
-        if 0 < len(self.rnext) and self.rnext[0].ak_set:
-            # atom_coords, hedra and dihedra for backbone dihedra
-            # which reach into next residue
-            for rn in self.rnext:
-                nN, nCA, nC = rn.rak("N"), rn.rak("CA"), rn.rak("C")
-
-                nextNCaC = rn.split_akl((nN, nCA, nC), missingOK=True)
-
-                for tpl in nextNCaC:
-                    for ak in tpl:
-                        if ak in rn.ak_set:
-                            self.ak_set.add(ak)
-                        else:
-                            for rn_ak in rn.ak_set:
-                                if rn_ak.altloc_match(ak):
-                                    self.ak_set.add(rn_ak)
-
-                self._gen_edra((sN, sCA, sC, nN))  # psi
-                self._gen_edra((sCA, sC, nN, nCA))  # omega i+1
-                self._gen_edra((sC, nN, nCA, nC))  # phi i+1
-                self._gen_edra((sCA, sC, nN))
-                self._gen_edra((sC, nN, nCA))
-                self._gen_edra((nN, nCA, nC))  # tau i+1
-
-                # redundant next residue C-beta locator (alternate CB path)
-                # otherwise missing O will cause no sidechain
-                try:
-                    nO = rn.akc["O"]  # noqa: F841
-                except KeyError:
-                    # not rn.rak here so don't trigger missing CB for Gly
-                    nCB = rn.akc.get("CB", None)
-                    if nCB is not None and nCB in rn.ak_set:
-                        self.ak_set.add(nCB)
-                        self._gen_edra((nN, nCA, nCB))
-                        self._gen_edra((sC, nN, nCA, nCB))
-
-        # if start of chain then need to init NCaC hedron as not in previous
-        # residue
-        if 0 == len(self.rprev):
+        # if start of chain then need to init NCaC hedron as not in previous residue
+        if not self.rprev:
             self._gen_edra((sN, sCA, sC))
 
-        # now init di/hedra for standard backbone atoms independent of
-        # neighbours
-        backbone = ic_data_backbone
-        for edra in backbone:
-            # only need to build if this residue has all the atoms in the edra
-            if all(atm in self.akc for atm in edra):
-                r_edra = [self.rak(atom) for atom in edra]
-                self._gen_edra(r_edra)  # [4] is label on some table entries
+        self._gen_table_edra(ic_data_backbone)
 
-        # next init sidechain di/hedra
         if self.lc is not None:
-            sidechain = ic_data_sidechains.get(self.lc, [])
-            for edraLong in sidechain:
-                edra = edraLong[0:4]  # [4] is label on some sidechain table entries
-                # lots of H di/hedra can be avoided if don't have those atoms
-                if all(atm in self.akc for atm in edra):
-                    r_edra = [self.rak(atom) for atom in edra]
-                    self._gen_edra(r_edra)
-            if (
-                IC_Residue._AllBonds
-            ):  # openscad output needs all bond cylinders explicit
-                sidechain = ic_data_sidechain_extras.get(self.lc, [])
-                for edra in sidechain:
-                    # test less useful here but avoids populating rak cache if
-                    # possible
-                    if all(atm in self.akc for atm in edra):
-                        r_edra = [self.rak(atom) for atom in edra]
-                        self._gen_edra(r_edra)
+            self._gen_table_edra(ic_data_sidechains.get(self.lc, ()), slice_len=4)
+            if IC_Residue._AllBonds:
+                self._gen_table_edra(ic_data_sidechain_extras.get(self.lc, ()))
 
-        # create di/hedra for gly Cbeta if needed, populate values later
         if self.gly_Cbeta and "G" == self.lc:
-            # add C-beta for Gly
-            self.ak_set.add(AtomKey(self, "CB"))
-            sCB = self.rak("CB")
-            sCB.missing = False  # was True because akc cache did not have entry
-            self.cic.akset.add(sCB)
+            self._create_gly_cbeta_edra(sCA, sC)
 
-            # main orientation comes from O-C-Ca-Cb so make Cb-Ca-C hedron
-            sO = self.rak("O")
-            htpl = (sCB, sCA, sC)
-            self._gen_edra(htpl)
-
-            # generate dihedral based on N-Ca-C-O offset from db query above
-            dtpl = (sO, sC, sCA, sCB)
-            self._gen_edra(dtpl)
-            d = self.dihedra[dtpl]
-            d.ric = self
-            d._set_hedra()
-
-            # prepare to add new Gly CB atom(s)
-            # in IC_Chain.atom_to_internal_coordinates()
-            if not hasattr(self.cic, "gcb"):
-                self.cic.gcb = {}
-            self.cic.gcb[sCB] = dtpl
-
-        # final processing of all dihedra just generated
-        self._link_dihedra(verbose)  # re-run for new dihedra
+        self._link_dihedra(verbose)
 
         if verbose:
-            # oAtom =
             self.rak("O")  # trigger missing flag if needed
-            missing = []
-            for akk, akv in self.akc.items():
-                if isinstance(akk, str) and akv.missing:
-                    missing.append(akv)
+            missing = [
+                akv
+                for akk, akv in self.akc.items()
+                if isinstance(akk, str) and akv.missing
+            ]
             if missing:
                 chn = self.residue.parent
-                chn_id = chn.id
                 chn_len = len(chn.internal_coord.ordered_aa_ic_list)
-                print(f"chain {chn_id} len {chn_len} missing atom(s): {missing}")
+                print(f"chain {chn.id} len {chn_len} missing atom(s): {missing}")
 
     # rtm
     atom_sernum = None
@@ -3424,6 +3285,96 @@ class IC_Residue:
             s += "\n"
         return s, col
 
+    def _write_pic_init_atoms(self) -> str:
+        """Return PIC initial N/CA/C atom lines for a chain start residue (PRIVATE)."""
+        if (
+            self.rprev
+            or not getattr(self, "NCaCKey", None)
+            or np.all(self.residue["N"].coord == self.residue["N"].coord[0])
+        ):
+            return ""
+        if self.pick_angle(self.NCaCKey[0]) is None:
+            return ""
+        try:
+            return "".join(
+                IC_Residue._pdb_atom_string(self.residue[name], cif_extend=True)
+                for name in ("N", "CA", "C")
+            )
+        except KeyError:
+            return ""
+
+    def _write_pic_hedra(
+        self, base: str, picFlags: int, hCut: float | None, pAcc: str
+    ) -> str:
+        """Return PIC hedra lines for this residue (PRIVATE)."""
+        icr = IC_Residue
+        cic = self.cic
+        lines = []
+        only_tau = not (picFlags & icr.pic_flags.hedra) and bool(
+            picFlags & icr.pic_flags.tau
+        )
+        for h in sorted(self.hedra.values()):
+            if only_tau and h.e_class != "NCAC":
+                continue
+            if hCut is not None:
+                hc = h.xrh_class if hasattr(h, "xrh_class") else h.e_class
+                if hc in hedra_defaults and hedra_defaults[hc][1] <= hCut:
+                    continue
+            hndx = h.ndx
+            try:
+                lines.append(
+                    f"{base}{h.id} {cic.hedraL12[hndx]:{pAcc}} "
+                    f"{cic.hedraAngle[hndx]:{pAcc}} {cic.hedraL23[hndx]:{pAcc}}\n"
+                )
+            except KeyError:
+                pass
+        return "".join(lines)
+
+    def _write_pic_dihedra(
+        self, base: str, picFlags: int, pCut: float | None, pAcc: str
+    ) -> str:
+        """Return PIC dihedra lines for this residue (PRIVATE)."""
+        icr = IC_Residue
+        cic = self.cic
+        lines = []
+        for d in sorted(self.dihedra.values()):
+            if d.primary:
+                if not (picFlags & icr.pic_flags.primary) and not (picFlags & d.bits()):
+                    continue
+            elif not (picFlags & icr.pic_flags.secondary):
+                continue
+            if (
+                pCut is not None
+                and d.primary
+                and d.pclass in dihedra_primary_defaults
+                and dihedra_primary_defaults[d.pclass][1] <= pCut
+            ):
+                continue
+            try:
+                lines.append(f"{base}{d.id} {cic.dihedraAngle[d.ndx]:{pAcc}}\n")
+            except KeyError:
+                pass
+        return "".join(lines)
+
+    def _write_pic_bfactors(self) -> str:
+        """Return PIC B-factor lines for this residue (PRIVATE)."""
+        s = ""
+        col = 0
+        for a in sorted(self.residue.get_atoms()):
+            if 2 == a.is_disordered():
+                atoms = (
+                    (a.selected_child,)
+                    if IC_Residue.no_altloc or self.alt_ids is None
+                    else a.child_dict.values()
+                )
+            else:
+                atoms = (a,)
+            for atm in atoms:
+                s, col = self._write_pic_bfac(atm, s, col)
+        if col % 5 != 0:
+            s += "\n"
+        return s
+
     def _write_PIC(
         self,
         pdbid: str = "0PDB",
@@ -3453,89 +3404,16 @@ class IC_Residue:
         icr = IC_Residue
         s = icr._residue_string(self.residue)
 
-        if (
-            picFlags & icr.pic_flags.initAtoms
-            and 0 == len(self.rprev)  # no prev residue
-            and hasattr(self, "NCaCKey")
-            and self.NCaCKey is not None  # have valid NCacKey
-            # N coords valid (e.g. not all 0.00)
-            and not (np.all(self.residue["N"].coord == self.residue["N"].coord[0]))
-        ):
-            NCaChedron = self.pick_angle(self.NCaCKey[0])  # first tau
-            if NCaChedron is not None:
-                try:
-                    ts = IC_Residue._pdb_atom_string(self.residue["N"], cif_extend=True)
-                    ts += IC_Residue._pdb_atom_string(
-                        self.residue["CA"], cif_extend=True
-                    )
-                    ts += IC_Residue._pdb_atom_string(
-                        self.residue["C"], cif_extend=True
-                    )
-                    s += ts  # only if no exception: have all 3 atoms
-                except KeyError:
-                    pass
+        if picFlags & icr.pic_flags.initAtoms:
+            s += self._write_pic_init_atoms()
 
-        base = pdbid + " " + chainid + " "
-
-        cic = self.cic
-        if picFlags & icr.pic_flags.hedra or picFlags & icr.pic_flags.tau:
-            for h in sorted(self.hedra.values()):
-                if (
-                    not picFlags & icr.pic_flags.hedra  # not all hedra
-                    and picFlags & icr.pic_flags.tau  # but yes tau hedron
-                    and h.e_class != "NCAC"  # and is not tau
-                ):
-                    continue
-                if hCut is not None:
-                    hc = h.xrh_class if hasattr(h, "xrh_class") else h.e_class
-                    if hc in hedra_defaults and hedra_defaults[hc][1] <= hCut:
-                        continue
-                hndx = h.ndx
-                try:
-                    s += (
-                        base
-                        + h.id
-                        + " "
-                        + f"{cic.hedraL12[hndx]:{pAcc}} {cic.hedraAngle[hndx]:{pAcc}} {cic.hedraL23[hndx]:{pAcc}}"
-                        + "\n"
-                    )
-                except KeyError:
-                    pass
-        for d in sorted(self.dihedra.values()):
-            if d.primary:
-                if not picFlags & icr.pic_flags.primary:
-                    # primary and not primary flag so keep checking filters
-                    # db = d.bits()
-                    if not picFlags & d.bits():
-                        continue
-            elif not picFlags & icr.pic_flags.secondary:
-                continue  # secondary and flag not set -> skip
-
-            if pCut is not None:
-                if (
-                    d.primary
-                    and d.pclass in dihedra_primary_defaults
-                    and dihedra_primary_defaults[d.pclass][1] <= pCut
-                ):
-                    continue
-            try:
-                s += base + d.id + " " + f"{cic.dihedraAngle[d.ndx]:{pAcc}}" + "\n"
-            except KeyError:
-                pass
+        base = f"{pdbid} {chainid} "
+        if picFlags & (icr.pic_flags.hedra | icr.pic_flags.tau):
+            s += self._write_pic_hedra(base, picFlags, hCut, pAcc)
+        s += self._write_pic_dihedra(base, picFlags, pCut, pAcc)
 
         if picFlags & icr.pic_flags.bFactors:
-            col = 0
-            for a in sorted(self.residue.get_atoms()):
-                if 2 == a.is_disordered():
-                    if IC_Residue.no_altloc or self.alt_ids is None:
-                        s, col = self._write_pic_bfac(a.selected_child, s, col)
-                    else:
-                        for atm in a.child_dict.values():
-                            s, col = self._write_pic_bfac(atm, s, col)
-                else:
-                    s, col = self._write_pic_bfac(a, s, col)
-            if 0 != col % 5:
-                s += "\n"
+            s += self._write_pic_bfactors()
 
         return s
 
@@ -3582,6 +3460,27 @@ class IC_Residue:
         else:
             return None
         return rval
+
+    def _pick_angle_tuple(self, key: EKT) -> Union["Hedron", "Dihedron"] | None:
+        """Look up an AtomKey tuple in this residue or its predecessor (PRIVATE)."""
+        rval = self._get_angle_for_tuple(key)
+        if rval is None and self.rprev:
+            rval = self.rprev[0]._get_angle_for_tuple(key)
+        return rval
+
+    def _pick_chi_angle(self, angle_key: str) -> Union["Dihedron", None]:
+        """Look up a named chi dihedral (chi1..chi5) for this residue (PRIVATE)."""
+        sclist = ic_data_sidechains.get(self.lc)
+        if sclist is None:
+            return None
+        ndx = (2 * int(angle_key[-1])) - 1
+        try:
+            akl = sclist[ndx]
+            if akl[4] != angle_key:
+                return None
+        except IndexError:
+            return None
+        return self.dihedra.get(cast(DKT, tuple(self.rak(a) for a in akl[0:4])))
 
     # @profile
     def pick_angle(self, angle_key: EKT | str) -> Union["Hedron", "Dihedron"] | None:
@@ -3636,62 +3535,40 @@ class IC_Residue:
 
         :return: Matching Hedron, Dihedron, or None.
         """
-        rval: Hedron | Dihedron | None = None
         if isinstance(angle_key, tuple):
-            rval = self._get_angle_for_tuple(angle_key)
-            if rval is None and self.rprev:
-                rval = self.rprev[0]._get_angle_for_tuple(angle_key)
-        elif ":" in angle_key:
-            angle_key = cast(EKT, self._get_ak_tuple(cast(str, angle_key)))
-            if angle_key is None:
+            return self._pick_angle_tuple(angle_key)
+        if ":" in angle_key:
+            key = cast(EKT, self._get_ak_tuple(angle_key))
+            return None if key is None else self._pick_angle_tuple(key)
+        if "psi" == angle_key:
+            if not self.rnext:
                 return None
-            rval = self._get_angle_for_tuple(angle_key)
-            if rval is None and self.rprev:
-                rval = self.rprev[0]._get_angle_for_tuple(angle_key)
-        elif "psi" == angle_key:
-            if 0 == len(self.rnext):
-                return None
-            rn = self.rnext[0]
-            sN, sCA, sC = self.rak("N"), self.rak("CA"), self.rak("C")
-            nN = rn.rak("N")
-            rval = self.dihedra.get((sN, sCA, sC, nN), None)
-        elif "phi" == angle_key:
-            if 0 == len(self.rprev):
+            return self.dihedra.get(
+                (self.rak("N"), self.rak("CA"), self.rak("C"), self.rnext[0].rak("N"))
+            )
+        if "phi" == angle_key:
+            if not self.rprev:
                 return None
             rp = self.rprev[0]
-            pC, sN, sCA = rp.rak("C"), self.rak("N"), self.rak("CA")
-            sC = self.rak("C")
-            rval = rp.dihedra.get((pC, sN, sCA, sC), None)
-        elif "omg" == angle_key or "omega" == angle_key:
-            if 0 == len(self.rprev):
+            return rp.dihedra.get(
+                (rp.rak("C"), self.rak("N"), self.rak("CA"), self.rak("C"))
+            )
+        if angle_key in ("omg", "omega"):
+            if not self.rprev:
                 return None
             rp = self.rprev[0]
-            pCA, pC, sN = rp.rak("CA"), rp.rak("C"), self.rak("N")
-            sCA = self.rak("CA")
-            rval = rp.dihedra.get((pCA, pC, sN, sCA), None)
-        elif "tau" == angle_key:
-            sN, sCA, sC = self.rak("N"), self.rak("CA"), self.rak("C")
-            rval = self.hedra.get((sN, sCA, sC), None)
-            if rval is None and 0 != len(self.rprev):
-                rp = self.rprev[0]  # tau in prev residue for all but first
-                rval = rp.hedra.get((sN, sCA, sC), None)
-        elif angle_key.startswith("chi"):
-            sclist = ic_data_sidechains.get(self.lc, None)
-            if sclist is None:
-                return None
-            ndx = (2 * int(angle_key[-1])) - 1
-            try:
-                akl = sclist[ndx]
-                if akl[4] == angle_key:
-                    klst = [self.rak(a) for a in akl[0:4]]
-                    tklst = cast(DKT, tuple(klst))
-                    rval = self.dihedra.get(tklst, None)
-                else:
-                    return None
-            except IndexError:
-                return None
-
-        return rval
+            return rp.dihedra.get(
+                (rp.rak("CA"), rp.rak("C"), self.rak("N"), self.rak("CA"))
+            )
+        if "tau" == angle_key:
+            key = (self.rak("N"), self.rak("CA"), self.rak("C"))
+            rval = self.hedra.get(key)
+            if rval is None and self.rprev:
+                rval = self.rprev[0].hedra.get(key)
+            return rval
+        if angle_key.startswith("chi"):
+            return self._pick_chi_angle(angle_key)
+        return None
 
     def get_angle(self, angle_key: EKT | str) -> float | None:
         """Get dihedron or hedron angle for specified key.
@@ -4603,6 +4480,47 @@ class AtomKey:
     d2h = False
     """Set True to convert D Deuterium to H Hydrogen on input."""
 
+    def _parse_init_arg(
+        self, arg: IC_Residue | Atom | list | dict | str, akl: list[str | None]
+    ) -> list[str | None]:
+        """Append one positional argument's fields to akl during __init__ (PRIVATE)."""
+        if isinstance(arg, str):
+            if "_" not in arg:
+                akl.append(arg)
+                return akl
+            m = self.atom_re.match(arg)
+            if m is not None:
+                if akl:
+                    raise ValueError(
+                        "Atom Key init full key not first argument: " + arg
+                    )
+                return list(map(m.group, AtomKey.fieldNames))
+            return akl
+        if isinstance(arg, IC_Residue):
+            if akl:
+                raise ValueError("Atom Key init Residue not first argument")
+            self.ric = arg
+            return list(arg.rbase)
+        if isinstance(arg, Atom):
+            if 3 != len(akl):
+                raise ValueError("Atom Key init Atom before Residue info")
+            akl.append(arg.name)
+            if IC_Residue.no_altloc:
+                akl += [None, None]
+            else:
+                altloc = arg.altloc
+                occ = float(arg.occupancy)
+                akl.append(altloc if altloc != " " else None)
+                akl.append(str(occ) if occ != 1.00 else None)
+            return akl
+        if isinstance(arg, (list, tuple)):
+            akl += arg
+            return akl
+        if isinstance(arg, dict):
+            akl.extend(arg.get(k) for k in AtomKey.fieldNames)
+            return akl
+        raise TypeError("Atom Key init not recognised")
+
     def __init__(
         self, *args: IC_Residue | Atom | list | dict | str, **kwargs: str
     ) -> None:
@@ -4622,54 +4540,16 @@ class AtomKey:
         self.ric = None
 
         for arg in args:
-            if isinstance(arg, str):
-                if "_" in arg:
-                    # AtomKey.icd["_"] += 1
-                    # got atom key string, recurse with regex parse
-                    m = self.atom_re.match(arg)
-                    if m is not None:
-                        if akl != []:  # [] != akl:
-                            raise ValueError(
-                                "Atom Key init full key not first argument: " + arg
-                            )
-                        akl = list(map(m.group, AtomKey.fieldNames))
-                else:
-                    akl.append(arg)
+            akl = self._parse_init_arg(arg, akl)
 
-            elif isinstance(arg, IC_Residue):
-                if akl != []:
-                    raise ValueError("Atom Key init Residue not first argument")
-                akl = list(arg.rbase)
-                self.ric = arg
-            elif isinstance(arg, Atom):
-                if 3 != len(akl):
-                    raise ValueError("Atom Key init Atom before Residue info")
-                akl.append(arg.name)
-                if not IC_Residue.no_altloc:
-                    altloc = arg.altloc
-                    akl.append(altloc if altloc != " " else None)
-                    occ = float(arg.occupancy)
-                    akl.append(str(occ) if occ != 1.00 else None)
-                else:
-                    akl += [None, None]
-            elif isinstance(arg, (list, tuple)):
-                akl += arg
-            elif isinstance(arg, dict):
-                for k in AtomKey.fieldNames:
-                    akl.append(arg.get(k, None))
-            else:
-                raise TypeError("Atom Key init not recognised")
-
-        # process kwargs, initialize occ and altloc to None
         for i in range(len(akl), 6):
             if len(akl) <= i:
                 fld = kwargs.get(AtomKey.fieldNames[i])
                 if fld is not None:
                     akl.append(fld)
 
-        # tweak local akl to generate id string
         if isinstance(akl[0], Integral):
-            akl[0] = str(akl[0])  # numeric residue position to string
+            akl[0] = str(akl[0])
 
         if self.d2h:
             atmNdx = AtomKey.fields.atm
@@ -4679,13 +4559,12 @@ class AtomKey:
         self.id = "_".join(
             [
                 "".join(filter(None, akl[:2])),
-                str(akl[2]),  # exclude None
+                str(akl[2]),
                 "_".join(filter(None, akl[3:])),
             ]
         )
 
         akl += [None] * (6 - len(akl))
-
         self.akl = tuple(akl)
         self._hash = hash(self.akl)
         self.missing = False
@@ -4781,6 +4660,64 @@ class AtomKey:
             except KeyError:
                 return "Hsb" if akl[atmNdx][0] == "H" else None
 
+    @staticmethod
+    def _cmp_sort_table(
+        table: dict[str, int], s: str, o: str
+    ) -> tuple[int, int] | None:
+        """Compare two atom names against a priority table, or return None (PRIVATE)."""
+        sk = table.get(s)
+        ok = table.get(o)
+        if sk is not None and ok is not None:
+            return sk, ok
+        if sk is not None:
+            return 0, 1
+        if ok is not None:
+            return 1, 0
+        return None
+
+    def _cmp_non_atom_field(
+        self, other: "AtomKey", i: int, s: str, o: str
+    ) -> tuple[int, int]:
+        """Compare two non-None AtomKey fields other than atom name (PRIVATE)."""
+        if AtomKey.fields.occ == i:
+            return int(float(o) * 100), int(float(s) * 100)  # higher occ first
+        if AtomKey.fields.respos == i:
+            return int(s), int(o)
+        if AtomKey.fields.resname == i:
+            sac = self.akl[AtomKey.fields.altloc]
+            oac = other.akl[AtomKey.fields.altloc]
+            if sac is not None and oac is not None:
+                return ord(sac), ord(oac)  # altloc over resname
+            if sac is not None:
+                return 1, 0
+            if oac is not None:
+                return 0, 1
+        return ord(s), ord(o)
+
+    def _cmp_atom_name(self, s: str, o: str) -> tuple[int, int]:
+        """Compare two distinct atom name strings (PRIVATE)."""
+        for table in (self._backbone_sort_keys, self._sidechain_sort_keys):
+            res = self._cmp_sort_table(table, s, o)
+            if res is not None:
+                return res
+
+        # complex hydrogens after sidechain
+        s0, s1, o0, o1 = s[0], s[1], o[0], o[1]
+        if s0 == "H" and o0 == "H":
+            s1d, o1d = s1.isdigit(), o1.isdigit()
+            if s1 == o1 or (s1d and o1d):
+                enmS = self._endnum_re.findall(s)
+                enmO = self._endnum_re.findall(o)
+                if enmS and enmO:
+                    return int(enmS[0]), int(enmO[0])
+                return (0, 1) if not enmS else (1, 0)
+            if s1d:
+                return 0, 1
+            if o1d:
+                return 1, 0
+            return self._greek_sort_keys[s1], self._greek_sort_keys[o1]
+        return int(s), int(o)
+
     # @profile
     def _cmp(self, other: "AtomKey") -> tuple[int, int]:
         """Comparison function ranking self vs. other.
@@ -4789,90 +4726,15 @@ class AtomKey:
         """
         for i in range(6):
             s, o = self.akl[i], other.akl[i]
-            if s != o:
-                # insert_code, altloc can be None, deal with first
-                if s is None and o is not None:
-                    # no insert code before named insert code
-                    return 0, 1
-                elif o is None and s is not None:
-                    return 1, 0
-                # now we know s, o not None
-                # s, o = cast(str, s), cast(str, o) # performance critical code
-
-                if AtomKey.fields.atm != i:
-                    # only sorting complications at atom level, occ.
-                    # otherwise respos, insertion code will trigger
-                    # before residue name
-                    if AtomKey.fields.occ == i:
-                        oi = int(float(s) * 100)
-                        si = int(float(o) * 100)
-                        return si, oi  # swap so higher occupancy comes first
-                    elif AtomKey.fields.respos == i:
-                        return int(s), int(o)
-                    elif AtomKey.fields.resname == i:
-                        sac, oac = (
-                            self.akl[AtomKey.fields.altloc],
-                            other.akl[AtomKey.fields.altloc],
-                        )
-                        if sac is not None:
-                            if oac is not None:
-                                return ord(sac), ord(oac)  # altloc over resname
-                            else:  # sac has val and oac is None
-                                return 1, 0
-                        elif oac is not None:  # oac has val and sac is None
-                            return 0, 1
-                    # else:  # altloc
-                    # fall through for altloc, resname with both altloc = None
-                    return ord(s), ord(o)
-
-                # atom names from here
-                # backbone atoms before sidechain atoms
-
-                sb = self._backbone_sort_keys.get(s, None)
-                ob = self._backbone_sort_keys.get(o, None)
-                if sb is not None and ob is not None:
-                    return sb, ob
-                elif sb is not None and ob is None:
-                    return 0, 1
-                elif sb is None and ob is not None:
-                    return 1, 0
-                # finished backbone and backbone vs. sidechain atoms
-
-                # sidechain vs sidechain, sidechain vs H
-                ss = self._sidechain_sort_keys.get(s, None)
-                os = self._sidechain_sort_keys.get(o, None)
-                if ss is not None and os is not None:
-                    return ss, os
-                elif ss is not None and os is None:
-                    return 0, 1
-                elif ss is None and os is not None:
-                    return 1, 0
-
-                # amide single 'H' captured above in sidechain sort
-                # now 'complex'' hydrogens after sidechain
-                s0, s1, o0, o1 = s[0], s[1], o[0], o[1]
-                s1d, o1d = s1.isdigit(), o1.isdigit()
-                # if "H" == s0 == o0: # breaks cython
-                if ("H" == s0) and ("H" == o0):
-                    if (s1 == o1) or (s1d and o1d):
-                        enmS = self._endnum_re.findall(s)
-                        enmO = self._endnum_re.findall(o)
-                        if (enmS != []) and (enmO != []):
-                            return int(enmS[0]), int(enmO[0])
-                        elif enmS == []:
-                            return 0, 1
-                        else:
-                            return 1, 0
-                    elif s1d:
-                        return 0, 1
-                    elif o1d:
-                        return 1, 0
-                    else:
-                        return (
-                            self._greek_sort_keys[s1],
-                            self._greek_sort_keys[o1],
-                        )
-                return int(s), int(o)  # raise exception?
+            if s == o:
+                continue
+            if s is None:
+                return 0, 1
+            if o is None:
+                return 1, 0
+            if AtomKey.fields.atm != i:
+                return self._cmp_non_atom_field(other, i, s, o)
+            return self._cmp_atom_name(s, o)
         return 1, 1
 
     def __ne__(self, other: object) -> bool:
