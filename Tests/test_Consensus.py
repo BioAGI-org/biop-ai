@@ -537,8 +537,9 @@ class BootstrapTest(unittest.TestCase):
             self.assertEqual(reps[0][0].dbxrefs, [])
 
     def test_bootstrap_copies_molecule_type(self):
-        # Slicing copies a molecule type that is not a str, so a replicate
-        # must not share it with the record it came from.
+        # A single slice shares a molecule type that is not a str, but adding
+        # the one-column slices together copies it, so a replicate must not
+        # share it with the record it came from.
         molecule_type = ["DNA"]
         msa = MultipleSeqAlignment(
             [

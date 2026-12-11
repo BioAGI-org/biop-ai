@@ -407,6 +407,36 @@ def _float_distances(distance_matrix):
     return D
 
 
+def _drop_index(D, i, m):
+    """Remove row and column i from the leading m x m block of D (PRIVATE).
+
+    The rows and columns after i move up by one, in place, so the remaining
+    distances fill the leading (m - 1) x (m - 1) block.
+    """
+    if i < m - 1:
+        D[i : m - 1, :m] = D[i + 1 : m, :m]
+        D[: m - 1, i : m - 1] = D[: m - 1, i + 1 : m]
+
+
+def _nj_root(clades, inner_clade, last_dist):
+    """Join the last two NJ clades and return the unrooted tree (PRIVATE).
+
+    The last inner clade becomes the root, with the other clade as its child
+    at the given distance.
+    """
+    if clades[0] == inner_clade:
+        clades[0].branch_length = 0
+        clades[1].branch_length = last_dist
+        clades[0].clades.append(clades[1])
+        root = clades[0]
+    else:
+        clades[0].branch_length = last_dist
+        clades[1].branch_length = 0
+        clades[1].clades.append(clades[0])
+        root = clades[1]
+    return BaseTree.Tree(root, rooted=False)
+
+
 class DistanceCalculator:
     """Calculates the distance matrix from a DNA or protein sequence alignment.
 
@@ -1082,9 +1112,7 @@ class DistanceTreeConstructor(TreeConstructor):
             sizes[min_j] += sizes[min_i]
             del sizes[min_i]
 
-            if min_i < m - 1:
-                D[min_i : m - 1, :m] = D[min_i + 1 : m, :m]
-                D[: m - 1, min_i : m - 1] = D[: m - 1, min_i + 1 : m]
+            _drop_index(D, min_i, m)
             m -= 1
         inner_clade.branch_length = 0
         return BaseTree.Tree(inner_clade)
@@ -1181,19 +1209,7 @@ class DistanceTreeConstructor(TreeConstructor):
             del dm[min_i]
 
         # set the last clade as one of the child of the inner_clade
-        root = None
-        if clades[0] == inner_clade:
-            clades[0].branch_length = 0
-            clades[1].branch_length = dm[1, 0]
-            clades[0].clades.append(clades[1])
-            root = clades[0]
-        else:
-            clades[0].branch_length = dm[1, 0]
-            clades[1].branch_length = 0
-            clades[1].clades.append(clades[0])
-            root = clades[1]
-
-        return BaseTree.Tree(root, rooted=False)
+        return _nj_root(clades, inner_clade, dm[1, 0])
 
     def _nj_numpy(self, names, D):
         """Construct a Neighbor Joining tree from a float64 array (PRIVATE).
@@ -1245,25 +1261,11 @@ class DistanceTreeConstructor(TreeConstructor):
             D[:m, min_j] = new_row
             D[min_j, min_j] = 0.0
 
-            if min_i < m - 1:
-                D[min_i : m - 1, :m] = D[min_i + 1 : m, :m]
-                D[: m - 1, min_i : m - 1] = D[: m - 1, min_i + 1 : m]
+            _drop_index(D, min_i, m)
             m -= 1
 
         # set the last clade as one of the child of the inner_clade
-        d10 = float(D[1, 0])
-        if clades[0] == inner_clade:
-            clades[0].branch_length = 0
-            clades[1].branch_length = d10
-            clades[0].clades.append(clades[1])
-            root = clades[0]
-        else:
-            clades[0].branch_length = d10
-            clades[1].branch_length = 0
-            clades[1].clades.append(clades[0])
-            root = clades[1]
-
-        return BaseTree.Tree(root, rooted=False)
+        return _nj_root(clades, inner_clade, float(D[1, 0]))
 
     def _height_of(self, clade):
         """Calculate clade height -- the longest path to any terminal (PRIVATE)."""

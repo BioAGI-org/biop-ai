@@ -626,7 +626,8 @@ def _is_plain_msa(msa, length):
     That is a MultipleSeqAlignment without column annotations, whose rows
     are plain SeqRecord objects with a fully defined Seq of the given length,
     no features or per-letter annotations, and no molecule type or a str one
-    (slicing copies any other value, which the replicate would share).
+    (adding the one-column slices together copies any other value, while
+    this would share it with the original record).
     Anything else goes through slicing and adding the columns, which handles
     all of that.
     """
