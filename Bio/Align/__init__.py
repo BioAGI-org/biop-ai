@@ -115,6 +115,36 @@ def _plain_weights(weights):
 _COLUMN_CHUNK = 1 << 12
 
 
+def _column_chunks(gaps):
+    """Yield the columns of an alignment in chunks of _COLUMN_CHUNK.
+
+    Arguments:
+     - gaps - the width of each block, as an intp array.
+
+    For each chunk of columns start:end this yields (start, end, first,
+    last, widths): blocks first:last overlap the chunk, and widths holds the
+    number of columns each of them has in it. The block boundaries depend
+    only on gaps, so all rows share them.
+    """
+    if len(gaps) == 0:
+        return
+    column_ends = np.cumsum(gaps)
+    length = int(column_ends[-1])
+    if length <= _COLUMN_CHUNK:  # the usual case, in one chunk
+        if length > 0:
+            yield 0, length, 0, len(gaps), gaps
+        return
+    column_starts = column_ends - gaps
+    for start in range(0, length, _COLUMN_CHUNK):
+        end = min(start + _COLUMN_CHUNK, length)
+        first = int(np.searchsorted(column_ends, start, side="right"))
+        last = int(np.searchsorted(column_starts, end, side="left"))
+        widths = np.minimum(column_ends[first:last], end) - np.maximum(
+            column_starts[first:last], start
+        )
+        yield start, end, first, last, widths
+
+
 def _row_chunks(steps, gaps):
     """Yield the columns of one alignment row in chunks of _COLUMN_CHUNK.
 
@@ -128,31 +158,12 @@ def _row_chunks(steps, gaps):
     offset is the index of the first of those letters counted from the start
     of the row, and count is the number of letters in the chunk.
     """
-    is_letter = steps > 0
-    if len(gaps) == 0:
-        return
-    column_ends = np.cumsum(gaps)
-    length = int(column_ends[-1])
-    if length <= _COLUMN_CHUNK:  # the usual case, in one chunk
-        if length > 0:
-            mask = np.repeat(is_letter, gaps)
-            yield 0, length, mask, 0, int(np.count_nonzero(mask))
-        return
-    column_starts = column_ends - gaps
-    letters = np.where(is_letter, gaps, 0)
-    letter_starts = np.cumsum(letters) - letters
-    for start in range(0, length, _COLUMN_CHUNK):
-        end = min(start + _COLUMN_CHUNK, length)
-        first = int(np.searchsorted(column_ends, start, side="right"))
-        last = int(np.searchsorted(column_starts, end, side="left"))
-        widths = np.minimum(column_ends[first:last], end) - np.maximum(
-            column_starts[first:last], start
-        )
-        mask = np.repeat(is_letter[first:last], widths)
-        offset = int(letter_starts[first])
-        if is_letter[first]:
-            offset += start - int(column_starts[first])
-        yield start, end, mask, offset, int(np.count_nonzero(mask))
+    offset = 0
+    for start, end, first, last, widths in _column_chunks(gaps):
+        mask = np.repeat(steps[first:last] > 0, widths)
+        count = int(np.count_nonzero(mask))
+        yield start, end, mask, offset, count
+        offset += count
 
 
 def _chunk_letters(sequence, start, mask, offset, count):
@@ -1837,18 +1848,22 @@ class Alignment:
         length = int(gaps.sum())
         counts = [np.zeros(length) for _ in letters]
         buffer = np.empty((len(letters), min(length, _COLUMN_CHUNK)))
-        rows = [_row_chunks(row, gaps) for row in steps]
-        for chunks in zip(*rows):
-            begin, end = chunks[0][:2]
+        # All rows share the block boundaries of each chunk; each row only
+        # carries the number of its letters before the chunk.
+        offsets = [0] * len(steps)
+        for begin, end, first, last, widths in _column_chunks(gaps):
             block = buffer[:, : end - begin]
             block[...] = 0.0
             columns = np.arange(end - begin)
-            for sequence, start, weight, chunk in zip(
-                sequences, starts, weights, chunks
+            for i, (sequence, start, weight, row) in enumerate(
+                zip(sequences, starts, weights, steps)
             ):
-                chars = _chunk_letters(sequence, start, *chunk[2:])
+                mask = np.repeat(row[first:last] > 0, widths)
+                count = int(np.count_nonzero(mask))
+                chars = _chunk_letters(sequence, start, mask, offsets[i], count)
                 if chars is None:
                     return None
+                offsets[i] += count
                 block[lut[chars], columns] += weight
             for row, values in zip(counts, block):
                 row[begin:end] = values

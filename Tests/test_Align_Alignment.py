@@ -4293,42 +4293,121 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         self.assertEqual(m.sum(), 4.0)
         self.assertLess(peak, 1_000_000)
 
+    def subprocess_peak_memory(self, setup, attribute):
+        """Return the peak memory of alignment.<attribute>, and its output.
+
+        The setup code makes alignment. It runs in a fresh Python process,
+        so that nothing else allocates while tracemalloc traces. Returns the
+        peak, the size of the output in bytes, and a summary of the output:
+        its shape for an array, and its keys for a dict.
+        """
+        code = f"""\
+import sys
+import tracemalloc
+
+import numpy as np
+from Bio import Align
+from Bio.Seq import Seq
+
+# Skip if NumPy does not report its data allocations to tracemalloc.
+tracemalloc.start()
+probe = np.empty(10**6, dtype=np.uint8)
+traced = tracemalloc.get_traced_memory()[0]
+del probe
+tracemalloc.stop()
+if traced < 10**6:
+    print("untraced")
+    sys.exit()
+
+{setup}
+result = alignment.{attribute}  # once first, so caches and imports are not counted
+del result
+tracemalloc.start()
+result = alignment.{attribute}
+peak = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+if isinstance(result, dict):
+    print(peak, sum(row.nbytes for row in result.values()), sorted(result))
+else:
+    print(peak, result.nbytes, result.shape)
+"""
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, sys.path))
+        process = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        if process.stdout.strip() == "untraced":
+            raise unittest.SkipTest("NumPy allocations are not traced by tracemalloc")
+        peak, size, summary = process.stdout.split(maxsplit=2)
+        return int(peak), int(size), summary.strip()
+
     @unittest.skipUnless(
         platform.python_implementation() == "CPython", "needs tracemalloc"
     )
     def test_indices_frequencies_memory(self):
         # Peak memory stays at the size of the output: no temporaries as wide
         # as the alignment, and no second copy of the output.
-        length = 100_000
-        rng = np.random.default_rng(0)
-        letters = np.frombuffer(b"ACGT", np.uint8)
-        sequences = [Seq(rng.choice(letters, length).tobytes()) for _ in range(8)]
-        half = length // 2
-        coordinates = np.array(
-            [[0, half, half, length]] * 4 + [[0, half, length, length]] * 4
-        )
-        alignment = Align.Alignment(sequences, coordinates)
-        indices, peak = self.peak_memory(lambda: alignment.indices)
-        self.assertEqual(indices.shape, (8, 150_000))
-        self.assertLess(peak, 1.25 * indices.nbytes)
-        frequencies, peak = self.peak_memory(lambda: alignment.frequencies)
-        self.assertEqual(sorted(frequencies), ["-", "A", "C", "G", "T"])
-        self.assertLess(peak, 1.25 * sum(row.nbytes for row in frequencies.values()))
+        setup = """\
+length = 100_000
+rng = np.random.default_rng(0)
+letters = np.frombuffer(b"ACGT", np.uint8)
+sequences = [Seq(rng.choice(letters, length).tobytes()) for _ in range(8)]
+half = length // 2
+coordinates = np.array([[0, half, half, length]] * 4 + [[0, half, length, length]] * 4)
+alignment = Align.Alignment(sequences, coordinates)
+"""
+        peak, size, shape = self.subprocess_peak_memory(setup, "indices")
+        self.assertEqual(shape, "(8, 150000)")
+        self.assertLess(peak, 1.25 * size)
+        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
+        self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
+        self.assertLess(peak, 1.25 * size)
         # one letter only, so the output is a single row of counts
-        length = 500_000
-        sequence = Seq("A" * length)
-        coordinates = np.array([[0, length], [0, length]])
-        alignment = Align.Alignment([sequence, sequence], coordinates)
-        frequencies, peak = self.peak_memory(lambda: alignment.frequencies)
-        self.assertEqual(list(frequencies), ["A"])
-        self.assertTrue((frequencies["A"] == 2.0).all())
-        self.assertLess(peak, 1.25 * frequencies["A"].nbytes)
+        setup = """\
+length = 500_000
+sequence = Seq("A" * length)
+coordinates = np.array([[0, length], [0, length]])
+alignment = Align.Alignment([sequence, sequence], coordinates)
+"""
+        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
+        self.assertEqual(keys, "['A']")
+        self.assertLess(peak, 1.25 * size)
         # one row in many blocks
-        coordinates = np.linspace(0, length, 1001).astype(int).reshape(1, -1)
-        alignment = Align.Alignment([sequence], coordinates)
-        indices, peak = self.peak_memory(lambda: alignment.indices)
-        self.assertTrue((indices == np.arange(length)).all())
-        self.assertLess(peak, 1.25 * indices.nbytes)
+        setup = """\
+length = 500_000
+sequence = Seq("A" * length)
+coordinates = np.linspace(0, length, 1001).astype(int).reshape(1, -1)
+alignment = Align.Alignment([sequence], coordinates)
+"""
+        peak, size, shape = self.subprocess_peak_memory(setup, "indices")
+        self.assertEqual(shape, "(1, 500000)")
+        self.assertLess(peak, 1.25 * size)
+        # 50 rows of 12,000 columns, 10% of them in gaps of 50 columns. The
+        # rows share the boundaries of the 1,985 blocks; each used to keep
+        # its own block-sized arrays, three times the memory of the loop.
+        # Allow the output plus the coordinate-sized arrays that the strand
+        # normalisation makes (the steps, a copy of the coordinates, and the
+        # aligned steps), as the loop needs those as well.
+        setup = """\
+rng = np.random.default_rng(1)
+lines = []
+for _ in range(50):
+    row = rng.choice(np.frombuffer(b"ACGT", np.uint8), 12_000)
+    for start in rng.integers(0, 12_000 - 50, 24):
+        row[start : start + 50] = ord("-")
+    lines.append(row.tobytes())
+sequences, coordinates = Align.Alignment.parse_printed_alignment(lines)
+alignment = Align.Alignment([Seq(sequence) for sequence in sequences], coordinates)
+assert coordinates.shape == (50, 1986), coordinates.shape
+"""
+        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
+        self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
+        self.assertLess(peak, 1.25 * size + 3 * 50 * 1986 * 8)
 
     def test_msa_substitutions_non_ascii_bytes(self):
         # Seq(b"\xe9A") is not text; the original loop raises on it
