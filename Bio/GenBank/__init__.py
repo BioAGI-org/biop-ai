@@ -78,6 +78,8 @@ FEATURE_QUALIFIER_INDENT = 21
 FEATURE_KEY_SPACER = " " * FEATURE_KEY_INDENT
 FEATURE_QUALIFIER_SPACER = " " * FEATURE_QUALIFIER_INDENT
 
+_RE_UNESCAPED_QUOTE = re.compile(r'[^"]"[^"]|^"[^"]|[^"]"$')
+
 
 class Iterator:
     """Iterator interface to move over a file of GenBank entries one at a time (OBSOLETE).
@@ -767,24 +769,26 @@ class _FeatureConsumer(_BaseGenBankConsumer):
 
         # Handle NCBI escaping
         # Warn if escaping is not according to standard
-        if re.search(r'[^"]"[^"]|^"[^"]|[^"]"$', value):
-            warnings.warn(
-                'The NCBI states double-quote characters like " should be escaped as "" '
-                "(two double - quotes), but here it was not: %r" % value,
-                BiopythonParserWarning,
-            )
-        # Undo escaping, repeated double quotes -> one double quote
-        value = value.replace('""', '"')
+        if '"' in value:
+            if _RE_UNESCAPED_QUOTE.search(value):
+                warnings.warn(
+                    'The NCBI states double-quote characters like " should be escaped as "" '
+                    "(two double - quotes), but here it was not: %r" % value,
+                    BiopythonParserWarning,
+                )
+            # Undo escaping, repeated double quotes -> one double quote
+            value = value.replace('""', '"')
 
         if self._feature_cleaner is not None:
             value = self._feature_cleaner.clean_value(key, value)
 
         # if the qualifier name exists, append the value
-        if key in self._cur_feature.qualifiers:
-            self._cur_feature.qualifiers[key].append(value)
+        qualifiers = self._cur_feature.qualifiers
+        if key in qualifiers:
+            qualifiers[key].append(value)
         # otherwise start a new list of the key with its values
         else:
-            self._cur_feature.qualifiers[key] = [value]
+            qualifiers[key] = [value]
 
     def feature_qualifier_name(self, content_list):
         """Use feature_qualifier instead (OBSOLETE)."""

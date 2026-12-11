@@ -84,6 +84,29 @@ from Bio.Seq import Seq
 if TYPE_CHECKING:
     from Bio.SeqRecord import SeqRecord
 
+_int_new = int.__new__
+_VALID_STRANDS = (+1, -1, 0, None)
+
+
+def _parse_exact_range(text: str) -> tuple[int, int] | None:
+    """Parse a plain INSDC range like "123..456" to Python coordinates (PRIVATE).
+
+    Returns (start, end) counted from zero, or None for anything else (fuzzy
+    ends, a reference, a reversed or empty range, ...), which the caller then
+    hands to the general parser.
+    """
+    dot = text.find("..")
+    if dot > 0:
+        try:
+            start = int(text[:dot]) - 1
+            end = int(text[dot + 2 :])
+        except ValueError:
+            return None
+        if 0 <= start < end:
+            return start, end
+    return None
+
+
 # A position method that returns its own class, as Bio/PDB/Entity.py does.
 # The bounds are given only to the type checker: at runtime a string bound
 # makes Python 3.14's typing import annotationlib and ast (see Bio/Seq.py).
@@ -956,13 +979,22 @@ class Location(ABC):
             parts = _split(text[5:-1])[1::2]
             # assert parts[0] == "" and parts[-1] == ""
         else:
+            # Fast path for the most common INSDC location: "start..end"
+            span = _parse_exact_range(text)
+            if span is not None:
+                return SimpleLocation(span[0], span[1], strand)
             loc = SimpleLocation.fromstring(text, length, circular)
             loc.strand = strand
-            if strand == -1:
+            if strand == -1 and isinstance(loc, CompoundLocation):
                 loc.parts.reverse()
             return loc
         locs: list[SimpleLocation] = []
         for part in parts:
+            span = _parse_exact_range(part)
+            if span is not None:
+                loc = SimpleLocation(span[0], span[1], strand)
+                locs.append(loc)
+                continue
             loc = SimpleLocation.fromstring(part, length, circular)
             if loc is None:
                 break
@@ -971,7 +1003,10 @@ class Location(ABC):
                     raise LocationParserError(f"double complement in '{text}'?")
             else:
                 loc.strand = strand
-            locs.extend(loc.parts)
+            if type(loc) is SimpleLocation:
+                locs.append(loc)
+            else:
+                locs.extend(loc.parts)
         else:
             if len(locs) == 1:
                 return loc
@@ -1135,28 +1170,43 @@ class SimpleLocation(Location):
 
         """
         # TODO - Check 0 <= start <= end (<= length of reference)
-        if isinstance(start, Position):
-            self._start: Position = start
-        elif isinstance(start, int):
-            self._start = ExactPosition(start)
+        if type(self) is SimpleLocation and type(start) is int and type(end) is int:
+            # Fast path for the common case, with the checks below inlined.
+            # A subclass may override start, end or strand, so it does not
+            # take this path.
+            if start > end:
+                raise ValueError(
+                    f"End location ({end}) must be greater than "
+                    f"or equal to start location ({start})"
+                )
+            if strand not in _VALID_STRANDS:
+                raise ValueError(f"Strand should be +1, -1, 0 or None, not {strand!r}")
+            self._start: Position = _int_new(ExactPosition, start)
+            self._end: Position = _int_new(ExactPosition, end)
+            self._strand = strand
         else:
-            raise TypeError(f"start={start!r} {type(start)}")
-        if isinstance(end, Position):
-            self._end: Position = end
-        elif isinstance(end, int):
-            self._end = ExactPosition(end)
-        else:
-            raise TypeError(f"end={end!r} {type(end)}")
-        if (
-            isinstance(self.start, int)
-            and isinstance(self.end, int)
-            and self.start > self.end
-        ):
-            raise ValueError(
-                f"End location ({self.end}) must be greater than "
-                f"or equal to start location ({self.start})"
-            )
-        self.strand = strand
+            if isinstance(start, Position):
+                self._start = start
+            elif isinstance(start, int):
+                self._start = ExactPosition(start)
+            else:
+                raise TypeError(f"start={start!r} {type(start)}")
+            if isinstance(end, Position):
+                self._end = end
+            elif isinstance(end, int):
+                self._end = ExactPosition(end)
+            else:
+                raise TypeError(f"end={end!r} {type(end)}")
+            if (
+                isinstance(self.start, int)
+                and isinstance(self.end, int)
+                and self.start > self.end
+            ):
+                raise ValueError(
+                    f"End location ({self.end}) must be greater than "
+                    f"or equal to start location ({self.start})"
+                )
+            self.strand = strand
         self.ref = ref
         self.ref_db = ref_db
 
@@ -1173,15 +1223,9 @@ class SimpleLocation(Location):
         else:
             strand = None
         # Try simple cases first for speed
-        try:
-            s, e = text.split("..")
-            start = int(s) - 1
-            end = int(e)
-        except ValueError:
-            pass
-        else:
-            if 0 <= start < end:
-                return SimpleLocation(start, end, strand)
+        span = _parse_exact_range(text)
+        if span is not None:
+            return SimpleLocation(span[0], span[1], strand)
         # Try general case
         try:
             ref, text = text.split(":")
@@ -1284,7 +1328,7 @@ class SimpleLocation(Location):
 
     def _set_strand(self, value: int | None) -> None:
         """Set function for the strand property (PRIVATE)."""
-        if value not in [+1, -1, 0, None]:
+        if value not in _VALID_STRANDS:
             raise ValueError(f"Strand should be +1, -1, 0 or None, not {value!r}")
         self._strand = value
 
@@ -2113,8 +2157,12 @@ class CompoundLocation(Location):
         parts = [
             loc.extract(parent_sequence, references=references) for loc in self.parts
         ]
-        f_seq = functools.reduce(lambda x, y: x + y, parts)
-        return f_seq
+        # Join in one pass rather than copying the growing result at each +.
+        if len(parts) > 2 and all(
+            type(p) is Seq and type(p._data) is bytes for p in parts
+        ):
+            return Seq(b"".join(p._data for p in parts))  # type: ignore[misc,union-attr]
+        return functools.reduce(lambda x, y: x + y, parts)
 
 
 class Position(ABC):
@@ -2269,9 +2317,11 @@ class ExactPosition(int, Position):
         cls: type[_ExactPositionT], position: int, extension: int = 0
     ) -> _ExactPositionT:
         """Create an ExactPosition object."""
+        # SimpleLocation.__init__ skips this for plain ints (int.__new__), so
+        # a new check here must be added there too.
         if extension != 0:
             raise AttributeError(f"Non-zero extension {extension} for exact position.")
-        return int.__new__(cls, position)
+        return _int_new(cls, position)
 
     # Must define this on Python 3.8 onwards because we redefine __repr__
     def __str__(self) -> str:

@@ -168,52 +168,57 @@ class InsdcScanner:
                 print("Didn't find any feature table")
             return []
 
-        while self.line.rstrip() in self.FEATURE_START_MARKERS:
-            self.line = self.handle.readline()
+        readline = self.handle.readline
+        start_markers = set(self.FEATURE_START_MARKERS)
+        while self.line.rstrip() in start_markers:
+            self.line = readline()
 
         features = []
+        features_append = features.append
+        header_width = self.HEADER_WIDTH
+        seq_headers = set(self.SEQUENCE_HEADERS)
+        end_markers = set(self.FEATURE_END_MARKERS)
+        indent = self.FEATURE_QUALIFIER_INDENT
+        spacer = self.FEATURE_QUALIFIER_SPACER
+        parse_feature = self.parse_feature
+
         line = self.line
         while True:
             if not line:
                 raise ValueError("Premature end of line during features table")
-            if line[: self.HEADER_WIDTH].rstrip() in self.SEQUENCE_HEADERS:
+            if line[:header_width].rstrip() in seq_headers:
                 if self.debug:
                     print("Found start of sequence")
                 break
             line = line.rstrip()
             if line == "//":
                 raise ValueError("Premature end of features table, marker '//' found")
-            if line in self.FEATURE_END_MARKERS:
+            if line in end_markers:
                 if self.debug:
                     print("Found end of features")
-                line = self.handle.readline()
+                line = readline()
                 break
-            if line[2 : self.FEATURE_QUALIFIER_INDENT].strip() == "":
+            if line[2:indent].strip() == "":
                 # This is an empty feature line between qualifiers. Empty
                 # feature lines within qualifiers are handled below (ignored).
-                line = self.handle.readline()
+                line = readline()
                 continue
-            if len(line) < self.FEATURE_QUALIFIER_INDENT:
+            if len(line) < indent:
                 warnings.warn(
                     f"line too short to contain a feature: {line!r}",
                     BiopythonParserWarning,
                 )
-                line = self.handle.readline()
+                line = readline()
                 continue
 
             if skip:
-                line = self.handle.readline()
-                while (
-                    line[: self.FEATURE_QUALIFIER_INDENT]
-                    == self.FEATURE_QUALIFIER_SPACER
-                ):
-                    line = self.handle.readline()
+                line = readline()
+                while line.startswith(spacer):
+                    line = readline()
             else:
                 # Build up a list of the lines making up this feature:
-                if (
-                    line[self.FEATURE_QUALIFIER_INDENT] != " "
-                    and " " in line[self.FEATURE_QUALIFIER_INDENT :]
-                ):
+                rest = line[indent:]
+                if rest[0] != " " and " " in rest:
                     # The feature table design enforces a length limit on the feature keys.
                     # Some third party files (e.g. IGMT's EMBL like files) solve this by
                     # over indenting the location and qualifiers.
@@ -224,19 +229,18 @@ class InsdcScanner:
                         BiopythonParserWarning,
                     )
                 else:
-                    feature_key = line[2 : self.FEATURE_QUALIFIER_INDENT].strip()
-                    feature_lines = [line[self.FEATURE_QUALIFIER_INDENT :]]
-                line = self.handle.readline()
-                while line[
-                    : self.FEATURE_QUALIFIER_INDENT
-                ] == self.FEATURE_QUALIFIER_SPACER or (
+                    feature_key = line[2:indent].strip()
+                    feature_lines = [rest]
+                feature_lines_append = feature_lines.append
+                line = readline()
+                while line.startswith(spacer) or (
                     line != "" and line.rstrip() == ""
                 ):  # cope with blank lines in the midst of a feature
                     # Use strip to remove any harmless trailing white space AND and leading
                     # white space (e.g. out of spec files with too much indentation)
-                    feature_lines.append(line[self.FEATURE_QUALIFIER_INDENT :].strip())
-                    line = self.handle.readline()
-                features.append(self.parse_feature(feature_key, feature_lines))
+                    feature_lines_append(line[indent:].strip())
+                    line = readline()
+                features_append(parse_feature(feature_key, feature_lines))
         self.line = line
         return features
 
@@ -297,7 +301,7 @@ class InsdcScanner:
         Note that no whitespace is removed.
         """
         # Skip any blank lines
-        iterator = (x for x in lines if x)
+        iterator = iter(filter(None, lines))
         try:
             line = next(iterator).strip()
 
@@ -306,15 +310,23 @@ class InsdcScanner:
             # parentheses as each line is added. Recounting the whole
             # location, or adding each line to a string (on PyPy), took
             # quadratic time.
-            location_lines = [line]
             last = line[-1:]
-            while last == ",":
-                # Multiline location, still more to come!
-                line = next(iterator).strip()
-                location_lines.append(line)
-                last = line[-1:] or last
-            feature_location = "".join(location_lines)
-            depth = feature_location.count("(") - feature_location.count(")")
+            if last == ",":
+                location_lines = [line]
+                while last == ",":
+                    # Multiline location, still more to come!
+                    line = next(iterator).strip()
+                    location_lines.append(line)
+                    last = line[-1:] or last
+                feature_location = "".join(location_lines)
+            else:
+                location_lines = None
+                feature_location = line
+            depth = (
+                feature_location.count("(") - feature_location.count(")")
+                if "(" in feature_location
+                else 0
+            )
             if depth > 0:
                 # Including the prev line in warning would be more explicit,
                 # but this way get one-and-only-one warning shown by default:
@@ -322,6 +334,8 @@ class InsdcScanner:
                     "Non-standard feature line wrapping (didn't break on comma)?",
                     BiopythonParserWarning,
                 )
+                if location_lines is None:
+                    location_lines = [feature_location]
                 while last == "," or depth > 0:
                     line = next(iterator).strip()
                     location_lines.append(line)
@@ -330,56 +344,54 @@ class InsdcScanner:
                 feature_location = "".join(location_lines)
 
             qualifiers = []
+            qualifiers_append = qualifiers.append
             # Continuation lines of an unquoted value, joined onto
             # qualifiers[-1] once. Adding each line to the value string
             # took quadratic time.
             extra = []
+            first_line = True
 
-            for line_number, line in enumerate(iterator):
-                # check for extra wrapping of the location closing parentheses
-                if line_number == 0 and line.startswith(")"):
-                    feature_location += line.strip()
-                elif line[0] == "/":
+            for line in iterator:
+                if line[0] == "/":
+                    first_line = False
                     # New qualifier
                     if extra:
                         k, v = qualifiers[-1]
                         qualifiers[-1] = (k, "\n".join([v, *extra]))
                         extra = []
                     i = line.find("=")
-                    key = line[1:i]  # does not work if i==-1
-                    value = line[i + 1 :]  # we ignore 'value' if i==-1
-                    if i and value.startswith(" ") and value.lstrip().startswith('"'):
-                        warnings.warn(
-                            "White space after equals in qualifier",
-                            BiopythonParserWarning,
-                        )
-                        value = value.lstrip()
                     if i == -1:
                         # Qualifier with no key, e.g. /pseudo
                         key = line[1:]
-                        qualifiers.append((key, None))
-                    elif not value:
-                        # ApE can output /note=
-                        qualifiers.append((key, ""))
-                    elif value == '"':
-                        # One single quote
-                        if self.debug:
-                            print(f"Single quote {key}:{value}")
-                        # DO NOT remove the quote...
-                        qualifiers.append((key, value))
-                    elif value[0] == '"':
-                        # Quoted...
-                        value_list = [value]
-                        while value_list[-1][-1] != '"':
-                            value_list.append(next(iterator))
-                        value = "\n".join(value_list)
-                        # DO NOT remove the quotes...
-                        qualifiers.append((key, value))
+                        value = None
                     else:
-                        # Unquoted
-                        # if debug : print("Unquoted line %s:%s" % (key,value))
-                        qualifiers.append((key, value))
+                        # line[0] is "/", so i > 0 here.
+                        key = line[1:i]
+                        value = line[i + 1 :]
+                        if value.startswith(" ") and value.lstrip().startswith('"'):
+                            warnings.warn(
+                                "White space after equals in qualifier",
+                                BiopythonParserWarning,
+                            )
+                            value = value.lstrip()
+                        # An empty value (ApE can output /note=), a single
+                        # quote, and unquoted and one-line quoted values are
+                        # kept as they are, including any quotes.
+                        if value[:1] == '"' and value[-1] != '"':
+                            # Quoted value continuing on the following lines
+                            value_list = [value]
+                            while value_list[-1][-1] != '"':
+                                value_list.append(next(iterator))
+                            value = "\n".join(value_list)
+                        elif value == '"' and self.debug:
+                            print(f"Single quote {key}:{value}")
+                    qualifiers_append((key, value))
+                # check for extra wrapping of the location closing parentheses
+                elif first_line and line[0] == ")":
+                    first_line = False
+                    feature_location += line.strip()
                 else:
+                    first_line = False
                     # Unquoted continuation
                     if not qualifiers:
                         raise ValueError(
@@ -451,7 +463,7 @@ class InsdcScanner:
             consumer.feature_key(feature_key)
             consumer.location(location_string)
             for q_key, q_value in qualifiers:
-                if q_value is not None:
+                if q_value is not None and "\n" in q_value:
                     join = "" if q_key in _NO_SPACE_QUALIFIERS else " "
                     q_value = q_value.replace("\n", join)
                 consumer.feature_qualifier(q_key, q_value)
@@ -1287,6 +1299,8 @@ class GenBankScanner(InsdcScanner):
         # Now just consume the sequence lines until reach the // marker
         # or a CONTIG line
         seq_lines = []
+        append = seq_lines.append
+        readline = self.handle.readline
         line = self.line
         while True:
             if not line:
@@ -1295,26 +1309,42 @@ class GenBankScanner(InsdcScanner):
                 )
                 line = "//"
                 break
+            # Fast path for the standard ORIGIN layout: a right-aligned base
+            # number in columns 0-8, a space in column 9, sequence after it.
+            # Any other line falls through to the validating code below.
+            if (
+                len(line) > 10
+                and line[9] == " "
+                and (line[0] == " " or line[0].isdigit())
+                and line[8].isdigit()
+            ):
+                if line[-1] == "\n" and line[-2].isalpha():
+                    # Nothing to strip but the newline, so skip rstrip().
+                    append(line[10:-1])
+                else:
+                    append(line[10:].rstrip())
+                line = readline()
+                continue
             line = line.rstrip()
             if not line:
                 warnings.warn("Blank line in sequence data", BiopythonParserWarning)
-                line = self.handle.readline()
+                line = readline()
                 continue
             if line == "//":
                 break
             if line.startswith("CONTIG"):
                 break
-            if len(line) > 9 and line[9:10] != " ":
+            if len(line) > 9 and line[9] != " ":
                 # Some broken programs indent the sequence by one space too many
                 # so try to get rid of that and test again.
                 warnings.warn(
                     "Invalid indentation for sequence line", BiopythonParserWarning
                 )
                 line = line[1:]
-                if len(line) > 9 and line[9:10] != " ":
+                if len(line) > 9 and line[9] != " ":
                     raise ValueError(f"Sequence line mal-formed, '{line}'")
-            seq_lines.append(line[10:])  # remove spaces later
-            line = self.handle.readline()
+            append(line[10:])  # remove spaces later
+            line = readline()
 
         self.line = line
         return misc_lines, "".join(seq_lines).replace(" ", "")
@@ -1703,29 +1733,33 @@ class GenBankScanner(InsdcScanner):
         key = data[:index].rstrip() or data[:1]
         return key, data[index + len(delim) :].lstrip()
 
+    _HEADER_CONSUMER_DICT = {
+        "DEFINITION": "definition",
+        "ACCESSION": "accession",
+        "NID": "nid",
+        "PID": "pid",
+        "DBSOURCE": "db_source",
+        "KEYWORDS": "keywords",
+        "SEGMENT": "segment",
+        "SOURCE": "source",
+        "AUTHORS": "authors",
+        "CONSRTM": "consrtm",
+        "PROJECT": "project",
+        "TITLE": "title",
+        "JOURNAL": "journal",
+        "MEDLINE": "medline_id",
+        "PUBMED": "pubmed_id",
+        "REMARK": "remark",
+    }
+
     def _feed_header_lines(self, consumer, lines):
         # Following dictionary maps GenBank lines to the associated
         # consumer methods - the special cases like LOCUS where one
         # genbank line triggers several consumer calls have to be
         # handled individually.
-        consumer_dict = {
-            "DEFINITION": "definition",
-            "ACCESSION": "accession",
-            "NID": "nid",
-            "PID": "pid",
-            "DBSOURCE": "db_source",
-            "KEYWORDS": "keywords",
-            "SEGMENT": "segment",
-            "SOURCE": "source",
-            "AUTHORS": "authors",
-            "CONSRTM": "consrtm",
-            "PROJECT": "project",
-            "TITLE": "title",
-            "JOURNAL": "journal",
-            "MEDLINE": "medline_id",
-            "PUBMED": "pubmed_id",
-            "REMARK": "remark",
-        }
+        consumer_dict = self._HEADER_CONSUMER_DICT
+        indent = self.GENBANK_INDENT
+        spacer = self.GENBANK_SPACER
         # We have to handle the following specially:
         # ORIGIN (locus, size, residue_type, data_file_division and date)
         # COMMENT (comment)
@@ -1741,8 +1775,8 @@ class GenBankScanner(InsdcScanner):
             while True:
                 if not line:
                     break
-                line_type = line[: self.GENBANK_INDENT].strip()
-                data = line[self.GENBANK_INDENT :].strip()
+                line_type = line[:indent].strip()
+                data = line[indent:].strip()
 
                 if line_type == "VERSION":
                     # Need to call consumer.version(), and maybe also consumer.gi() as well.
@@ -1753,16 +1787,12 @@ class GenBankScanner(InsdcScanner):
                     if " GI:" not in data:
                         consumer.version(data)
                     else:
+                        # No maxsplit: a second " GI:" must not end up in gi.
+                        ver, gi = data.split(" GI:")[:2]
                         if self.debug:
-                            print(
-                                "Version ["
-                                + data.split(" GI:")[0]
-                                + "], gi ["
-                                + data.split(" GI:")[1]
-                                + "]"
-                            )
-                        consumer.version(data.split(" GI:")[0])
-                        consumer.gi(data.split(" GI:")[1])
+                            print("Version [" + ver + "], gi [" + gi + "]")
+                        consumer.version(ver)
+                        consumer.gi(gi)
                     # Read in the next line!
                     line = next(line_iter)
                 elif line_type == "DBLINK":
@@ -1773,9 +1803,9 @@ class GenBankScanner(InsdcScanner):
                     # Read in the next line, and see if its more of the DBLINK section:
                     while True:
                         next_line = next(line_iter)
-                        if next_line[: self.GENBANK_INDENT] == self.GENBANK_SPACER:
+                        if next_line.startswith(spacer):
                             # No new tag on next line, continue to add dbrefs
-                            if next_line.count(":") == 0:
+                            if ":" not in next_line:
                                 # This is a continuation of previous dbref
                                 line += " " + next_line.strip()
                             else:
@@ -1789,7 +1819,6 @@ class GenBankScanner(InsdcScanner):
                             # End of the DBLINK, leave this text in the variable "line"
                             line = next_line
                             break
-                        line = next(line_iter)
                 elif line_type == "REFERENCE":
                     if self.debug > 1:
                         print("Found reference [" + data + "]")
@@ -1808,9 +1837,9 @@ class GenBankScanner(InsdcScanner):
                     # Read in the next line, and see if its more of the reference:
                     while True:
                         line = next(line_iter)
-                        if line[: self.GENBANK_INDENT] == self.GENBANK_SPACER:
+                        if line.startswith(spacer):
                             # Add this continuation to the data string
-                            data += " " + line[self.GENBANK_INDENT :]
+                            data += " " + line[indent:]
                             if self.debug > 1:
                                 print("Extended reference text [" + data + "]")
                         else:
@@ -1821,21 +1850,24 @@ class GenBankScanner(InsdcScanner):
                     # which we pass to the consumer
                     while "  " in data:
                         data = data.replace("  ", " ")
-                    if " " not in data:
+                    space_idx = data.find(" ")
+                    if space_idx == -1:
                         if self.debug > 2:
                             print('Reference number "' + data + '"')
                         consumer.reference_num(data)
                     else:
+                        ref_num = data[:space_idx]
+                        ref_bases = data[space_idx + 1 :]
                         if self.debug > 2:
                             print(
                                 'Reference number "'
-                                + data[: data.find(" ")]
+                                + ref_num
                                 + '", "'
-                                + data[data.find(" ") + 1 :]
+                                + ref_bases
                                 + '"'
                             )
-                        consumer.reference_num(data[: data.find(" ")])
-                        consumer.reference_bases(data[data.find(" ") + 1 :])
+                        consumer.reference_num(ref_num)
+                        consumer.reference_bases(ref_bases)
                 elif line_type == "ORGANISM":
                     # Typically the first line is the organism, and subsequent lines
                     # are the taxonomy lineage.  However, given longer and longer
@@ -1849,11 +1881,12 @@ class GenBankScanner(InsdcScanner):
                     lineage_data = ""
                     while True:
                         line = next(line_iter)
-                        if line[0 : self.GENBANK_INDENT] == self.GENBANK_SPACER:
+                        if line.startswith(spacer):
+                            content = line[indent:]
                             if (
                                 lineage_data
                                 or ";" in line
-                                or line[self.GENBANK_INDENT :].strip()
+                                or content.strip()
                                 in (
                                     "Bacteria.",
                                     "Archaea.",
@@ -1865,21 +1898,20 @@ class GenBankScanner(InsdcScanner):
                                     "unclassified sequences.",
                                 )
                             ):
-                                lineage_data += " " + line[self.GENBANK_INDENT :]
-                            elif line[self.GENBANK_INDENT :].strip() == ".":
+                                lineage_data += " " + content
+                            elif content.strip() == ".":
                                 # No lineage data, just . place holder
                                 pass
                             else:
-                                organism_data += (
-                                    " " + line[self.GENBANK_INDENT :].strip()
-                                )
+                                organism_data += " " + content.strip()
                         else:
                             # End of organism and taxonomy
                             break
                     consumer.organism(organism_data)
-                    if lineage_data.strip() == "" and self.debug > 1:
+                    lineage_data = lineage_data.strip()
+                    if lineage_data == "" and self.debug > 1:
                         print("Taxonomy line(s) missing or blank")
-                    consumer.taxonomy(lineage_data.strip())
+                    consumer.taxonomy(lineage_data)
                     del organism_data, lineage_data
                 elif line_type == "COMMENT":
                     # A COMMENT can either be plain text or tabular (Structured Comment),
@@ -1891,7 +1923,7 @@ class GenBankScanner(InsdcScanner):
                     # the title or header of the table (e.g. Assembly-Data, FluData). See
                     # http://www.ncbi.nlm.nih.gov/genbank/structuredcomment
                     # for more information on Structured Comments.
-                    data = line[self.GENBANK_INDENT :]
+                    data = line[indent:]
                     if self.debug > 1:
                         print("Found comment")
                     comment_list = []
@@ -1908,8 +1940,8 @@ class GenBankScanner(InsdcScanner):
 
                     while True:
                         line = next(line_iter)
-                        data = line[self.GENBANK_INDENT :]
-                        if line[0 : self.GENBANK_INDENT] == self.GENBANK_SPACER:
+                        if line.startswith(spacer):
+                            data = line[indent:]
                             if self.STRUCTURED_COMMENT_START in data:
                                 structured_comment_key = self._structured_comment_key(
                                     data
@@ -1971,12 +2003,18 @@ class GenBankScanner(InsdcScanner):
                 elif line_type in consumer_dict:
                     # It's a semi-automatic entry!
                     # Now, this may be a multi line entry...
+                    parts = None
                     while True:
                         line = next(line_iter)
-                        if line[0 : self.GENBANK_INDENT] == self.GENBANK_SPACER:
-                            data += " " + line[self.GENBANK_INDENT :]
+                        if line.startswith(spacer):
+                            if parts is None:
+                                parts = [data, line[indent:]]
+                            else:
+                                parts.append(line[indent:])
                         else:
                             # We now have all the data for this entry:
+                            if parts is not None:
+                                data = " ".join(parts)
 
                             # The DEFINITION field must ends with a period
                             # # see ftp://ftp.ncbi.nih.gov/genbank/gbrel.txt [3.4.5]

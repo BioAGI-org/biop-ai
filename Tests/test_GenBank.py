@@ -9655,6 +9655,108 @@ class GenBankScannerTests(unittest.TestCase):
         self.assertEqual(len(l_embl_r[0].features), 29)
 
 
+class QualifierAndFooterEdgeCases(unittest.TestCase):
+    """Tests for qualifier quote handling and GenBank footer/feature edge cases."""
+
+    def test_qualifier_quotes_escaped_and_unescaped(self):
+        """Test escaped vs unescaped double quotes in feature qualifiers."""
+        gb_text = (
+            "LOCUS       TEST01                    12 bp    DNA     linear   UNA 01-JAN-2020\n"
+            "DEFINITION  Test quote handling.\n"
+            "ACCESSION   TEST01\n"
+            "VERSION     TEST01.1\n"
+            "FEATURES             Location/Qualifiers\n"
+            "     CDS             1..12\n"
+            '                     /note="plain value without quotes"\n'
+            '                     /product="properly ""escaped"" quotes"\n'
+            "                     /pseudo\n"
+            "                     /empty=\n"
+            "ORIGIN\n"
+            "        1 atgcatgcatgc\n"
+            "//\n"
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            rec = SeqIO.read(StringIO(gb_text), "genbank")
+        self.assertEqual(caught, [])
+        feat = rec.features[0]
+        self.assertEqual(feat.qualifiers["note"], ["plain value without quotes"])
+        self.assertEqual(feat.qualifiers["product"], ['properly "escaped" quotes'])
+        self.assertEqual(feat.qualifiers["pseudo"], [""])
+        self.assertEqual(feat.qualifiers["empty"], [""])
+
+        for bad_val, expected in [
+            ('a"b', 'a"b'),
+            ('"a', '"a'),
+            ('a"', 'a"'),
+        ]:
+            gb_bad = (
+                "LOCUS       TEST02                    12 bp    DNA     linear   UNA 01-JAN-2020\n"
+                "DEFINITION  Test unescaped quote.\n"
+                "ACCESSION   TEST02\n"
+                "VERSION     TEST02.1\n"
+                "FEATURES             Location/Qualifiers\n"
+                "     CDS             1..12\n"
+                f'                     /note="{bad_val}"\n'
+                "ORIGIN\n"
+                "        1 atgcatgcatgc\n"
+                "//\n"
+            )
+            with self.assertWarns(BiopythonParserWarning):
+                rec_bad = SeqIO.read(StringIO(gb_bad), "genbank")
+            self.assertEqual(rec_bad.features[0].qualifiers["note"], [expected])
+
+    def test_footer_crlf_trailing_spaces_and_large_coords(self):
+        """Test GenBankScanner.parse_footer with CRLF, trailing spaces, and 9-digit coords."""
+        gb_text = (
+            "LOCUS       TEST03                    24 bp    DNA     linear   UNA 01-JAN-2020\r\n"
+            "DEFINITION  Test footer edge cases.\r\n"
+            "ACCESSION   TEST03\r\n"
+            "VERSION     TEST03.1\r\n"
+            "ORIGIN\r\n"
+            "        1 atgcatgcat gc   \r\n"
+            "100000001 gcatgcatgc at\n"
+            "//\r\n"
+        )
+        rec = SeqIO.read(StringIO(gb_text), "genbank")
+        self.assertEqual(str(rec.seq), "ATGCATGCATGCGCATGCATGCAT")
+
+    def test_version_line_with_two_gi(self):
+        """Test only the first GI number is kept from a VERSION line."""
+        gb_text = (
+            "LOCUS       T1                         3 bp    DNA     linear   UNA 01-JAN-2020\n"
+            "ACCESSION   T1\n"
+            "VERSION     T1.1 GI:123 GI:456\n"
+            "ORIGIN\n"
+            "        1 acg\n"
+            "//\n"
+        )
+        rec = SeqIO.read(StringIO(gb_text), "genbank")
+        self.assertEqual(rec.annotations["sequence_version"], 1)
+        self.assertEqual(rec.annotations["gi"], "123")
+        self.assertEqual(next(GenBank.parse(StringIO(gb_text))).gi, "123")
+
+    def test_feed_consumer_without_feature_callbacks(self):
+        """Test feed() needs no feature callbacks for a record without features."""
+        from Bio.GenBank.Scanner import GenBankScanner
+
+        class Consumer:
+            # Only the callbacks this record uses, plus start_feature_table.
+            def __getattr__(self, name):
+                if name in ("feature_key", "location", "feature_qualifier"):
+                    raise AttributeError(name)
+                return lambda *args: None
+
+        gb_text = (
+            "LOCUS       T1                         3 bp    DNA     linear   UNA 01-JAN-2020\n"
+            "ACCESSION   T1\n"
+            "ORIGIN\n"
+            "        1 acg\n"
+            "//\n"
+        )
+        self.assertTrue(GenBankScanner().feed(StringIO(gb_text), Consumer()))
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
