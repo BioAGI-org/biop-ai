@@ -773,236 +773,81 @@ class TestCluster(unittest.TestCase):
         # Cluster assignments
         c1 = np.array([0], np.int32)
         c2 = np.array([1, 2], np.int32)
-        c3 = np.array([3], np.int32)
 
-        message = "^data is None$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=None,
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^data matrix has unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=[None],
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^data matrix has incorrect rank 1 \\(expected 2\\)$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=np.zeros(3),
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^data matrix has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=np.zeros((3, 3), dtype=np.int16),
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^data matrix is empty$"
-        with self.assertRaisesRegex(ValueError, message):
-            clusterdistance(
-                data=data[:0],
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^data is not contiguous$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data[:, ::2],
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^mask has unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=[None],
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^mask has incorrect rank 1 \\(expected 2\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            clusterdistance(
-                data=data,
-                mask=np.zeros(3),
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^mask has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=np.ones((2, 2), dtype=np.int16),
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^mask is not contiguous$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask[:, ::2],
-                weight=weight,
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight="nothing",
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^incorrect rank 2 \\(expected 1\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=np.zeros((2, 2)),
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^array has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=np.ones(3, dtype=np.int16),
-                index1=c1,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=None,
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^incorrect rank 2 \\(expected 1\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=np.zeros((2, 2)),
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^argument has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=np.zeros(2, np.int16),
-                index2=c2,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=None,
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^incorrect rank 2 \\(expected 1\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=np.zeros((2, 2)),
-                dist="e",
-                method="a",
-                transpose=False,
-            )
-        message = "^argument has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            clusterdistance(
-                data=data,
-                mask=mask,
-                weight=weight,
-                index1=c1,
-                index2=np.zeros(2, np.int16),
-                dist="e",
-                method="a",
-                transpose=False,
-            )
+        defaults = {
+            "data": data,
+            "mask": mask,
+            "weight": weight,
+            "index1": c1,
+            "index2": c2,
+            "dist": "e",
+            "method": "a",
+            "transpose": False,
+        }
+        cases = (
+            (RuntimeError, "^data is None$", {"data": None}),
+            (RuntimeError, "^data matrix has unexpected format.$", {"data": [None]}),
+            (
+                RuntimeError,
+                "^data matrix has incorrect rank 1 \\(expected 2\\)$",
+                {"data": np.zeros(3)},
+            ),
+            (
+                RuntimeError,
+                "^data matrix has incorrect data type$",
+                {"data": np.zeros((3, 3), dtype=np.int16)},
+            ),
+            (ValueError, "^data matrix is empty$", {"data": data[:0]}),
+            (RuntimeError, "^data is not contiguous$", {"data": data[:, ::2]}),
+            (RuntimeError, "^mask has unexpected format.$", {"mask": [None]}),
+            (
+                ValueError,
+                "^mask has incorrect rank 1 \\(expected 2\\)$",
+                {"mask": np.zeros(3)},
+            ),
+            (
+                RuntimeError,
+                "^mask has incorrect data type$",
+                {"mask": np.ones((2, 2), dtype=np.int16)},
+            ),
+            (RuntimeError, "^mask is not contiguous$", {"mask": mask[:, ::2]}),
+            (RuntimeError, "^unexpected format.$", {"weight": "nothing"}),
+            (
+                ValueError,
+                "^incorrect rank 2 \\(expected 1\\)$",
+                {"weight": np.zeros((2, 2))},
+            ),
+            (
+                RuntimeError,
+                "^array has incorrect data type$",
+                {"weight": np.ones(3, dtype=np.int16)},
+            ),
+            (RuntimeError, "^unexpected format.$", {"index1": None}),
+            (
+                ValueError,
+                "^incorrect rank 2 \\(expected 1\\)$",
+                {"index1": np.zeros((2, 2))},
+            ),
+            (
+                RuntimeError,
+                "^argument has incorrect data type$",
+                {"index1": np.zeros(2, np.int16)},
+            ),
+            (RuntimeError, "^unexpected format.$", {"index2": None}),
+            (
+                ValueError,
+                "^incorrect rank 2 \\(expected 1\\)$",
+                {"index2": np.zeros((2, 2))},
+            ),
+            (
+                RuntimeError,
+                "^argument has incorrect data type$",
+                {"index2": np.zeros(2, np.int16)},
+            ),
+        )
+        for exc, message, overrides in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(exc, message):
+                clusterdistance(**{**defaults, **overrides})
 
     def test_clusterdistance(self):
         if TestCluster.module == "Bio.Cluster":
@@ -1546,6 +1391,13 @@ int main(void)
         elif TestCluster.module == "Pycluster":
             from Pycluster import treecluster
 
+        def check_nodes(tree, expected):
+            self.assertEqual(len(tree), len(expected))
+            for i, (left, right, dist) in enumerate(expected):
+                node = tree[i]
+                self.assertEqual((node.left, node.right), (left, right))
+                self.assertAlmostEqual(node.distance, dist, places=3)
+
         # First data set
         weight1 = [1, 1, 1, 1, 1]
         data1 = np.array(
@@ -1577,52 +1429,19 @@ int main(void)
             method="a",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data1) - 1)
-        self.assertEqual(tree[0].left, 2)
-        self.assertEqual(tree[0].right, 1)
-        self.assertAlmostEqual(tree[0].distance, 2.600, places=3)
-        self.assertEqual(tree[1].left, -1)
-        self.assertEqual(tree[1].right, 0)
-        self.assertAlmostEqual(tree[1].distance, 7.300, places=3)
-        self.assertEqual(tree[2].left, 3)
-        self.assertEqual(tree[2].right, -2)
-        self.assertAlmostEqual(tree[2].distance, 13.540, places=3)
+        check_nodes(tree, [(2, 1, 2.600), (-1, 0, 7.300), (3, -2, 13.540)])
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 1)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [1, 1, 1, 0])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 2)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [2, 1, 1, 0])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [3, 2, 1, 0])
         indices = tree.sort([0, 1, 2, 3])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.sort([0, 3, 2, 1])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [3, 0, 2, 1])
 
         # Pairwise single-linkage clustering
         tree = treecluster(
@@ -1633,52 +1452,19 @@ int main(void)
             method="s",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data1) - 1)
-        self.assertEqual(tree[0].left, 1)
-        self.assertEqual(tree[0].right, 2)
-        self.assertAlmostEqual(tree[0].distance, 2.600, places=3)
-        self.assertEqual(tree[1].left, 0)
-        self.assertEqual(tree[1].right, -1)
-        self.assertAlmostEqual(tree[1].distance, 5.800, places=3)
-        self.assertEqual(tree[2].left, -2)
-        self.assertEqual(tree[2].right, 3)
-        self.assertAlmostEqual(tree[2].distance, 6.380, places=3)
+        check_nodes(tree, [(1, 2, 2.600), (0, -1, 5.800), (-2, 3, 6.380)])
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [0, 0, 0, 1])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 2)
+        self.assertEqual(list(indices), [0, 1, 1, 2])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.sort([0, 1, 2, 3])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.sort([0, 3, 2, 1])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [3, 0, 2, 1])
 
         # Pairwise centroid-linkage clustering
         tree = treecluster(
@@ -1689,52 +1475,19 @@ int main(void)
             method="c",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data1) - 1)
-        self.assertEqual(tree[0].left, 1)
-        self.assertEqual(tree[0].right, 2)
-        self.assertAlmostEqual(tree[0].distance, 2.600, places=3)
-        self.assertEqual(tree[1].left, 0)
-        self.assertEqual(tree[1].right, -1)
-        self.assertAlmostEqual(tree[1].distance, 6.650, places=3)
-        self.assertEqual(tree[2].left, -2)
-        self.assertEqual(tree[2].right, 3)
-        self.assertAlmostEqual(tree[2].distance, 11.629, places=3)
+        check_nodes(tree, [(1, 2, 2.600), (0, -1, 6.650), (-2, 3, 11.629)])
         indices = tree.sort([0, 1, 2, 3])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [0, 0, 0, 1])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 2)
+        self.assertEqual(list(indices), [0, 1, 1, 2])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.sort([0, 3, 2, 1])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [3, 0, 2, 1])
 
         # Pairwise maximum-linkage clustering
         tree = treecluster(
@@ -1745,52 +1498,19 @@ int main(void)
             method="m",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data1) - 1)
-        self.assertEqual(tree[0].left, 2)
-        self.assertEqual(tree[0].right, 1)
-        self.assertAlmostEqual(tree[0].distance, 2.600, places=3)
-        self.assertEqual(tree[1].left, -1)
-        self.assertEqual(tree[1].right, 0)
-        self.assertAlmostEqual(tree[1].distance, 8.800, places=3)
-        self.assertEqual(tree[2].left, 3)
-        self.assertEqual(tree[2].right, -2)
-        self.assertAlmostEqual(tree[2].distance, 23.100, places=3)
+        check_nodes(tree, [(2, 1, 2.600), (-1, 0, 8.800), (3, -2, 23.100)])
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 1)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [1, 1, 1, 0])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 2)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [2, 1, 1, 0])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
+        self.assertEqual(list(indices), [3, 2, 1, 0])
         indices = tree.sort([0, 1, 2, 3])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 3])
         indices = tree.sort([0, 3, 2, 1])
-        self.assertEqual(len(indices), len(data1))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
+        self.assertEqual(list(indices), [3, 0, 2, 1])
 
         # First data set, using transpose=True
         weight1 = [1, 1, 1, 1]
@@ -1819,241 +1539,81 @@ int main(void)
         tree = treecluster(
             data=data1, mask=mask1, weight=weight1, transpose=True, method="a", dist="e"
         )
-        self.assertEqual(len(tree), ncols - 1)
-        self.assertEqual(tree[0].left, 4)
-        self.assertEqual(tree[0].right, 2)
-        self.assertAlmostEqual(tree[0].distance, 1.230, places=3)
-        self.assertEqual(tree[1].left, -1)
-        self.assertEqual(tree[1].right, 1)
-        self.assertAlmostEqual(tree[1].distance, 4.1375, places=3)
-        self.assertEqual(tree[2].left, 3)
-        self.assertEqual(tree[2].right, 0)
-        self.assertAlmostEqual(tree[2].distance, 8.790, places=3)
-        self.assertEqual(tree[3].left, -2)
-        self.assertEqual(tree[3].right, -3)
-        self.assertAlmostEqual(tree[3].distance, 18.2867, places=3)
+        check_nodes(
+            tree, [(4, 2, 1.230), (-1, 1, 4.1375), (3, 0, 8.790), (-2, -3, 18.2867)]
+        )
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 1)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [1, 0, 0, 1, 0])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 2)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [2, 0, 0, 1, 0])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [3, 1, 0, 2, 0])
         indices = tree.sort([0, 1, 2, 3, 4])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 4)
+        self.assertEqual(list(indices), [0, 3, 1, 2, 4])
         indices = tree.sort([0, 4, 3, 2, 1])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 4)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 3, 4, 2, 1])
 
         # Pairwise single-linkage clustering
         tree = treecluster(
             data=data1, mask=mask1, weight=weight1, transpose=True, method="s", dist="e"
         )
-        self.assertEqual(len(tree), ncols - 1)
-        self.assertEqual(tree[0].left, 2)
-        self.assertEqual(tree[0].right, 4)
-        self.assertAlmostEqual(tree[0].distance, 1.230, places=3)
-        self.assertEqual(tree[1].left, 1)
-        self.assertEqual(tree[1].right, -1)
-        self.assertAlmostEqual(tree[1].distance, 3.1075, places=3)
-        self.assertEqual(tree[2].left, 3)
-        self.assertEqual(tree[2].right, -2)
-        self.assertAlmostEqual(tree[2].distance, 6.180, places=3)
-        self.assertEqual(tree[3].left, 0)
-        self.assertEqual(tree[3].right, -3)
-        self.assertAlmostEqual(tree[3].distance, 8.790, places=3)
+        check_nodes(
+            tree, [(2, 4, 1.230), (1, -1, 3.1075), (3, -2, 6.180), (0, -3, 8.790)]
+        )
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 1, 1, 1, 1])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 2)
+        self.assertEqual(list(indices), [0, 2, 2, 1, 2])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 3)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 3)
+        self.assertEqual(list(indices), [0, 2, 3, 1, 3])
         indices = tree.sort([0, 1, 2, 3, 4])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 4)
-        self.assertEqual(indices[4], 3)
+        self.assertEqual(list(indices), [0, 1, 2, 4, 3])
         indices = tree.sort([0, 4, 3, 2, 1])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 4)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 3, 4, 2, 1])
 
         # Pairwise centroid-linkage clustering
         tree = treecluster(
             data=data1, mask=mask1, weight=weight1, transpose=True, method="c", dist="e"
         )
-        self.assertEqual(len(tree), ncols - 1)
-        self.assertEqual(tree[0].left, 2)
-        self.assertEqual(tree[0].right, 4)
-        self.assertAlmostEqual(tree[0].distance, 1.23, places=3)
-        self.assertEqual(tree[1].left, 1)
-        self.assertEqual(tree[1].right, -1)
-        self.assertAlmostEqual(tree[1].distance, 3.83, places=3)
-        self.assertEqual(tree[2].left, 0)
-        self.assertEqual(tree[2].right, 3)
-        self.assertAlmostEqual(tree[2].distance, 8.79, places=3)
-        self.assertEqual(tree[3].left, -3)
-        self.assertEqual(tree[3].right, -2)
-        self.assertAlmostEqual(tree[3].distance, 15.0331, places=3)
+        check_nodes(
+            tree, [(2, 4, 1.23), (1, -1, 3.83), (0, 3, 8.79), (-3, -2, 15.0331)]
+        )
         indices = tree.sort([0, 1, 2, 3, 4])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 4)
+        self.assertEqual(list(indices), [0, 3, 1, 2, 4])
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 1, 1, 0, 1])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 2)
+        self.assertEqual(list(indices), [0, 2, 2, 1, 2])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 3)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 3)
+        self.assertEqual(list(indices), [0, 2, 3, 1, 3])
         indices = tree.sort([0, 4, 3, 2, 1])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 4)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 3, 4, 2, 1])
 
         # Pairwise maximum-linkage clustering
         tree = treecluster(
             data=data1, mask=mask1, weight=weight1, transpose=True, method="m", dist="e"
         )
-        self.assertEqual(len(tree), ncols - 1)
-        self.assertEqual(tree[0].left, 4)
-        self.assertEqual(tree[0].right, 2)
-        self.assertAlmostEqual(tree[0].distance, 1.230, places=3)
-        self.assertEqual(tree[1].left, -1)
-        self.assertEqual(tree[1].right, 1)
-        self.assertAlmostEqual(tree[1].distance, 5.1675, places=3)
-        self.assertEqual(tree[2].left, 3)
-        self.assertEqual(tree[2].right, 0)
-        self.assertAlmostEqual(tree[2].distance, 8.790, places=3)
-        self.assertEqual(tree[3].left, -2)
-        self.assertEqual(tree[3].right, -3)
-        self.assertAlmostEqual(tree[3].distance, 32.2425, places=3)
+        check_nodes(
+            tree, [(4, 2, 1.230), (-1, 1, 5.1675), (3, 0, 8.790), (-2, -3, 32.2425)]
+        )
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 1)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [1, 0, 0, 1, 0])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 2)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [2, 0, 0, 1, 0])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 0)
+        self.assertEqual(list(indices), [3, 1, 0, 2, 0])
         indices = tree.sort([0, 1, 2, 3, 4])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 4)
+        self.assertEqual(list(indices), [0, 3, 1, 2, 4])
         indices = tree.sort([0, 4, 3, 2, 1])
-        self.assertEqual(len(indices), ncols)
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 4)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 1)
+        self.assertEqual(list(indices), [0, 3, 4, 2, 1])
 
         # Second data set
         weight2 = [1, 1]
@@ -2103,133 +1663,35 @@ int main(void)
             method="a",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data2) - 1)
-        self.assertEqual(tree[0].left, 5)
-        self.assertEqual(tree[0].right, 4)
-        self.assertAlmostEqual(tree[0].distance, 0.003, places=3)
-        self.assertEqual(tree[1].left, 9)
-        self.assertEqual(tree[1].right, 12)
-        self.assertAlmostEqual(tree[1].distance, 0.029, places=3)
-        self.assertEqual(tree[2].left, 2)
-        self.assertEqual(tree[2].right, 1)
-        self.assertAlmostEqual(tree[2].distance, 0.061, places=3)
-        self.assertEqual(tree[3].left, 11)
-        self.assertEqual(tree[3].right, -2)
-        self.assertAlmostEqual(tree[3].distance, 0.070, places=3)
-        self.assertEqual(tree[4].left, -4)
-        self.assertEqual(tree[4].right, 10)
-        self.assertAlmostEqual(tree[4].distance, 0.128, places=3)
-        self.assertEqual(tree[5].left, 7)
-        self.assertEqual(tree[5].right, -5)
-        self.assertAlmostEqual(tree[5].distance, 0.224, places=3)
-        self.assertEqual(tree[6].left, -3)
-        self.assertEqual(tree[6].right, 0)
-        self.assertAlmostEqual(tree[6].distance, 0.254, places=3)
-        self.assertEqual(tree[7].left, -1)
-        self.assertEqual(tree[7].right, 3)
-        self.assertAlmostEqual(tree[7].distance, 0.391, places=3)
-        self.assertEqual(tree[8].left, -8)
-        self.assertEqual(tree[8].right, -7)
-        self.assertAlmostEqual(tree[8].distance, 0.532, places=3)
-        self.assertEqual(tree[9].left, 8)
-        self.assertEqual(tree[9].right, -9)
-        self.assertAlmostEqual(tree[9].distance, 3.234, places=3)
-        self.assertEqual(tree[10].left, -6)
-        self.assertEqual(tree[10].right, 6)
-        self.assertAlmostEqual(tree[10].distance, 4.636, places=3)
-        self.assertEqual(tree[11].left, -11)
-        self.assertEqual(tree[11].right, -10)
-        self.assertAlmostEqual(tree[11].distance, 12.741, places=3)
+        check_nodes(
+            tree,
+            [
+                (5, 4, 0.003),
+                (9, 12, 0.029),
+                (2, 1, 0.061),
+                (11, -2, 0.070),
+                (-4, 10, 0.128),
+                (7, -5, 0.224),
+                (-3, 0, 0.254),
+                (-1, 3, 0.391),
+                (-8, -7, 0.532),
+                (8, -9, 3.234),
+                (-6, 6, 4.636),
+                (-11, -10, 12.741),
+            ],
+        )
         indices = tree.cut(nclusters=1)
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 0)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 0)
-        self.assertEqual(indices[4], 0)
-        self.assertEqual(indices[5], 0)
-        self.assertEqual(indices[6], 0)
-        self.assertEqual(indices[7], 0)
-        self.assertEqual(indices[8], 0)
-        self.assertEqual(indices[9], 0)
-        self.assertEqual(indices[10], 0)
-        self.assertEqual(indices[11], 0)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         indices = tree.cut(nclusters=2)
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 1)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 1)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 1)
-        self.assertEqual(indices[5], 1)
-        self.assertEqual(indices[6], 0)
-        self.assertEqual(indices[7], 0)
-        self.assertEqual(indices[8], 1)
-        self.assertEqual(indices[9], 0)
-        self.assertEqual(indices[10], 0)
-        self.assertEqual(indices[11], 0)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0])
         indices = tree.cut(nclusters=3)
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 2)
-        self.assertEqual(indices[1], 2)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 2)
-        self.assertEqual(indices[4], 2)
-        self.assertEqual(indices[5], 2)
-        self.assertEqual(indices[6], 1)
-        self.assertEqual(indices[7], 0)
-        self.assertEqual(indices[8], 2)
-        self.assertEqual(indices[9], 0)
-        self.assertEqual(indices[10], 0)
-        self.assertEqual(indices[11], 0)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [2, 2, 2, 2, 2, 2, 1, 0, 2, 0, 0, 0, 0])
         indices = tree.cut(nclusters=4)
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 3)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 3)
-        self.assertEqual(indices[3], 3)
-        self.assertEqual(indices[4], 3)
-        self.assertEqual(indices[5], 3)
-        self.assertEqual(indices[6], 1)
-        self.assertEqual(indices[7], 0)
-        self.assertEqual(indices[8], 2)
-        self.assertEqual(indices[9], 0)
-        self.assertEqual(indices[10], 0)
-        self.assertEqual(indices[11], 0)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [3, 3, 3, 3, 3, 3, 1, 0, 2, 0, 0, 0, 0])
         indices = tree.cut(nclusters=5)
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 4)
-        self.assertEqual(indices[1], 4)
-        self.assertEqual(indices[2], 4)
-        self.assertEqual(indices[3], 3)
-        self.assertEqual(indices[4], 3)
-        self.assertEqual(indices[5], 3)
-        self.assertEqual(indices[6], 1)
-        self.assertEqual(indices[7], 0)
-        self.assertEqual(indices[8], 2)
-        self.assertEqual(indices[9], 0)
-        self.assertEqual(indices[10], 0)
-        self.assertEqual(indices[11], 0)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [4, 4, 4, 3, 3, 3, 1, 0, 2, 0, 0, 0, 0])
         indices = tree.sort()
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 7)
-        self.assertEqual(indices[1], 11)
-        self.assertEqual(indices[2], 9)
-        self.assertEqual(indices[3], 12)
-        self.assertEqual(indices[4], 10)
-        self.assertEqual(indices[5], 6)
-        self.assertEqual(indices[6], 8)
-        self.assertEqual(indices[7], 5)
-        self.assertEqual(indices[8], 4)
-        self.assertEqual(indices[9], 3)
-        self.assertEqual(indices[10], 2)
-        self.assertEqual(indices[11], 1)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [7, 11, 9, 12, 10, 6, 8, 5, 4, 3, 2, 1, 0])
 
         # Pairwise single-linkage clustering
         tree = treecluster(
@@ -2240,58 +1702,25 @@ int main(void)
             method="s",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data2) - 1)
-        self.assertEqual(tree[0].left, 4)
-        self.assertEqual(tree[0].right, 5)
-        self.assertAlmostEqual(tree[0].distance, 0.003, places=3)
-        self.assertEqual(tree[1].left, 9)
-        self.assertEqual(tree[1].right, 12)
-        self.assertAlmostEqual(tree[1].distance, 0.029, places=3)
-        self.assertEqual(tree[2].left, 11)
-        self.assertEqual(tree[2].right, -2)
-        self.assertAlmostEqual(tree[2].distance, 0.033, places=3)
-        self.assertEqual(tree[3].left, 1)
-        self.assertEqual(tree[3].right, 2)
-        self.assertAlmostEqual(tree[3].distance, 0.061, places=3)
-        self.assertEqual(tree[4].left, 10)
-        self.assertEqual(tree[4].right, -3)
-        self.assertAlmostEqual(tree[4].distance, 0.077, places=3)
-        self.assertEqual(tree[5].left, 7)
-        self.assertEqual(tree[5].right, -5)
-        self.assertAlmostEqual(tree[5].distance, 0.092, places=3)
-        self.assertEqual(tree[6].left, 0)
-        self.assertEqual(tree[6].right, -4)
-        self.assertAlmostEqual(tree[6].distance, 0.242, places=3)
-        self.assertEqual(tree[7].left, -7)
-        self.assertEqual(tree[7].right, -1)
-        self.assertAlmostEqual(tree[7].distance, 0.246, places=3)
-        self.assertEqual(tree[8].left, 3)
-        self.assertEqual(tree[8].right, -8)
-        self.assertAlmostEqual(tree[8].distance, 0.287, places=3)
-        self.assertEqual(tree[9].left, -9)
-        self.assertEqual(tree[9].right, 8)
-        self.assertAlmostEqual(tree[9].distance, 1.936, places=3)
-        self.assertEqual(tree[10].left, -10)
-        self.assertEqual(tree[10].right, -6)
-        self.assertAlmostEqual(tree[10].distance, 3.432, places=3)
-        self.assertEqual(tree[11].left, 6)
-        self.assertEqual(tree[11].right, -11)
-        self.assertAlmostEqual(tree[11].distance, 3.535, places=3)
+        check_nodes(
+            tree,
+            [
+                (4, 5, 0.003),
+                (9, 12, 0.029),
+                (11, -2, 0.033),
+                (1, 2, 0.061),
+                (10, -3, 0.077),
+                (7, -5, 0.092),
+                (0, -4, 0.242),
+                (-7, -1, 0.246),
+                (3, -8, 0.287),
+                (-9, 8, 1.936),
+                (-10, -6, 3.432),
+                (6, -11, 3.535),
+            ],
+        )
         indices = tree.sort()
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 6)
-        self.assertEqual(indices[1], 3)
-        self.assertEqual(indices[2], 0)
-        self.assertEqual(indices[3], 1)
-        self.assertEqual(indices[4], 2)
-        self.assertEqual(indices[5], 4)
-        self.assertEqual(indices[6], 5)
-        self.assertEqual(indices[7], 8)
-        self.assertEqual(indices[8], 7)
-        self.assertEqual(indices[9], 10)
-        self.assertEqual(indices[10], 11)
-        self.assertEqual(indices[11], 9)
-        self.assertEqual(indices[12], 12)
+        self.assertEqual(list(indices), [6, 3, 0, 1, 2, 4, 5, 8, 7, 10, 11, 9, 12])
 
         # Pairwise centroid-linkage clustering
         tree = treecluster(
@@ -2302,58 +1731,25 @@ int main(void)
             method="c",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data2) - 1)
-        self.assertEqual(tree[0].left, 4)
-        self.assertEqual(tree[0].right, 5)
-        self.assertAlmostEqual(tree[0].distance, 0.003, places=3)
-        self.assertEqual(tree[1].left, 12)
-        self.assertEqual(tree[1].right, 9)
-        self.assertAlmostEqual(tree[1].distance, 0.029, places=3)
-        self.assertEqual(tree[2].left, 1)
-        self.assertEqual(tree[2].right, 2)
-        self.assertAlmostEqual(tree[2].distance, 0.061, places=3)
-        self.assertEqual(tree[3].left, -2)
-        self.assertEqual(tree[3].right, 11)
-        self.assertAlmostEqual(tree[3].distance, 0.063, places=3)
-        self.assertEqual(tree[4].left, 10)
-        self.assertEqual(tree[4].right, -4)
-        self.assertAlmostEqual(tree[4].distance, 0.109, places=3)
-        self.assertEqual(tree[5].left, -5)
-        self.assertEqual(tree[5].right, 7)
-        self.assertAlmostEqual(tree[5].distance, 0.189, places=3)
-        self.assertEqual(tree[6].left, 0)
-        self.assertEqual(tree[6].right, -3)
-        self.assertAlmostEqual(tree[6].distance, 0.239, places=3)
-        self.assertEqual(tree[7].left, 3)
-        self.assertEqual(tree[7].right, -1)
-        self.assertAlmostEqual(tree[7].distance, 0.390, places=3)
-        self.assertEqual(tree[8].left, -7)
-        self.assertEqual(tree[8].right, -8)
-        self.assertAlmostEqual(tree[8].distance, 0.382, places=3)
-        self.assertEqual(tree[9].left, -9)
-        self.assertEqual(tree[9].right, 8)
-        self.assertAlmostEqual(tree[9].distance, 3.063, places=3)
-        self.assertEqual(tree[10].left, 6)
-        self.assertEqual(tree[10].right, -6)
-        self.assertAlmostEqual(tree[10].distance, 4.578, places=3)
-        self.assertEqual(tree[11].left, -10)
-        self.assertEqual(tree[11].right, -11)
-        self.assertAlmostEqual(tree[11].distance, 11.536, places=3)
+        check_nodes(
+            tree,
+            [
+                (4, 5, 0.003),
+                (12, 9, 0.029),
+                (1, 2, 0.061),
+                (-2, 11, 0.063),
+                (10, -4, 0.109),
+                (-5, 7, 0.189),
+                (0, -3, 0.239),
+                (3, -1, 0.390),
+                (-7, -8, 0.382),
+                (-9, 8, 3.063),
+                (6, -6, 4.578),
+                (-10, -11, 11.536),
+            ],
+        )
         indices = tree.sort()
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 0)
-        self.assertEqual(indices[1], 1)
-        self.assertEqual(indices[2], 2)
-        self.assertEqual(indices[3], 3)
-        self.assertEqual(indices[4], 4)
-        self.assertEqual(indices[5], 5)
-        self.assertEqual(indices[6], 8)
-        self.assertEqual(indices[7], 6)
-        self.assertEqual(indices[8], 10)
-        self.assertEqual(indices[9], 12)
-        self.assertEqual(indices[10], 9)
-        self.assertEqual(indices[11], 11)
-        self.assertEqual(indices[12], 7)
+        self.assertEqual(list(indices), [0, 1, 2, 3, 4, 5, 8, 6, 10, 12, 9, 11, 7])
 
         # Pairwise maximum-linkage clustering
         tree = treecluster(
@@ -2364,58 +1760,25 @@ int main(void)
             method="m",
             dist="e",
         )
-        self.assertEqual(len(tree), len(data2) - 1)
-        self.assertEqual(tree[0].left, 5)
-        self.assertEqual(tree[0].right, 4)
-        self.assertAlmostEqual(tree[0].distance, 0.003, places=3)
-        self.assertEqual(tree[1].left, 9)
-        self.assertEqual(tree[1].right, 12)
-        self.assertAlmostEqual(tree[1].distance, 0.029, places=3)
-        self.assertEqual(tree[2].left, 2)
-        self.assertEqual(tree[2].right, 1)
-        self.assertAlmostEqual(tree[2].distance, 0.061, places=3)
-        self.assertEqual(tree[3].left, 11)
-        self.assertEqual(tree[3].right, 10)
-        self.assertAlmostEqual(tree[3].distance, 0.077, places=3)
-        self.assertEqual(tree[4].left, -2)
-        self.assertEqual(tree[4].right, -4)
-        self.assertAlmostEqual(tree[4].distance, 0.216, places=3)
-        self.assertEqual(tree[5].left, -3)
-        self.assertEqual(tree[5].right, 0)
-        self.assertAlmostEqual(tree[5].distance, 0.266, places=3)
-        self.assertEqual(tree[6].left, -5)
-        self.assertEqual(tree[6].right, 7)
-        self.assertAlmostEqual(tree[6].distance, 0.302, places=3)
-        self.assertEqual(tree[7].left, -1)
-        self.assertEqual(tree[7].right, 3)
-        self.assertAlmostEqual(tree[7].distance, 0.425, places=3)
-        self.assertEqual(tree[8].left, -8)
-        self.assertEqual(tree[8].right, -6)
-        self.assertAlmostEqual(tree[8].distance, 0.968, places=3)
-        self.assertEqual(tree[9].left, 8)
-        self.assertEqual(tree[9].right, 6)
-        self.assertAlmostEqual(tree[9].distance, 3.975, places=3)
-        self.assertEqual(tree[10].left, -10)
-        self.assertEqual(tree[10].right, -7)
-        self.assertAlmostEqual(tree[10].distance, 5.755, places=3)
-        self.assertEqual(tree[11].left, -11)
-        self.assertEqual(tree[11].right, -9)
-        self.assertAlmostEqual(tree[11].distance, 22.734, places=3)
+        check_nodes(
+            tree,
+            [
+                (5, 4, 0.003),
+                (9, 12, 0.029),
+                (2, 1, 0.061),
+                (11, 10, 0.077),
+                (-2, -4, 0.216),
+                (-3, 0, 0.266),
+                (-5, 7, 0.302),
+                (-1, 3, 0.425),
+                (-8, -6, 0.968),
+                (8, 6, 3.975),
+                (-10, -7, 5.755),
+                (-11, -9, 22.734),
+            ],
+        )
         indices = tree.sort()
-        self.assertEqual(len(indices), len(data2))
-        self.assertEqual(indices[0], 8)
-        self.assertEqual(indices[1], 6)
-        self.assertEqual(indices[2], 9)
-        self.assertEqual(indices[3], 12)
-        self.assertEqual(indices[4], 11)
-        self.assertEqual(indices[5], 10)
-        self.assertEqual(indices[6], 7)
-        self.assertEqual(indices[7], 5)
-        self.assertEqual(indices[8], 4)
-        self.assertEqual(indices[9], 3)
-        self.assertEqual(indices[10], 2)
-        self.assertEqual(indices[11], 1)
-        self.assertEqual(indices[12], 0)
+        self.assertEqual(list(indices), [8, 6, 9, 12, 11, 10, 7, 5, 4, 3, 2, 1, 0])
 
     def test_treecluster_read_only_distancematrix(self):
         """Check treecluster leaves a read-only distance matrix unchanged.
@@ -2524,305 +1887,93 @@ int main(void)
         clusterids = np.ones((nitems, 2), np.int32)
         celldata = np.zeros((nxgrid, nygrid, ndata), dtype="d")
 
-        message = "^unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=None,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^incorrect rank 1 \\(expected 2\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=np.ones(nitems, np.int32),
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^argument has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=np.ones((nitems, 2), np.int16),
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^array has 3 columns \\(expected 2\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=np.ones((nitems, 3), np.int32),
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^celldata array has unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=None,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^celldata array has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=np.zeros((nxgrid, nygrid, ndata), dtype=np.int32),
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data is None$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=None,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data matrix has unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=[None],
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data matrix has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=np.zeros((4, 5), dtype=np.int16),
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data matrix has incorrect rank 1 \\(expected 2\\)$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=np.zeros(4),
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data matrix is empty$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data[:0],
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^data is not contiguous$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data[:, ::2],
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^mask is None$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=None,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^mask has unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=[None],
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^mask has incorrect rank 1 \\(expected 2\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=np.array([1, 1, 1]),
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^mask has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=np.array([[1, 1], [1, 1]], dtype=np.int16),
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^mask is not contiguous$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask[:, ::2],
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^unexpected format.$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=None,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^incorrect rank 3 \\(expected 1\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=np.zeros((2, 2, 2)),
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^array has incorrect data type$"
-        with self.assertRaisesRegex(RuntimeError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=np.array([1, 1, 1], dtype=np.int16),
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="e",
-            )
-        message = "^dist should be a string$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist=5,
-            )
-        message = "^dist should be a single character$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="Pearson",
-            )
-        message = "^unknown dist function specified \\(should be one of 'ebcauxsk'\\)$"
-        with self.assertRaisesRegex(ValueError, message):
-            somcluster(
-                clusterids=clusterids,
-                celldata=celldata,
-                data=data,
-                mask=mask,
-                weight=weight,
-                transpose=False,
-                inittau=0.02,
-                niter=100,
-                dist="X",
-            )
+        defaults = {
+            "clusterids": clusterids,
+            "celldata": celldata,
+            "data": data,
+            "mask": mask,
+            "weight": weight,
+            "transpose": False,
+            "inittau": 0.02,
+            "niter": 100,
+            "dist": "e",
+        }
+        cases = (
+            (RuntimeError, "^unexpected format.$", {"clusterids": None}),
+            (
+                ValueError,
+                "^incorrect rank 1 \\(expected 2\\)$",
+                {"clusterids": np.ones(nitems, np.int32)},
+            ),
+            (
+                RuntimeError,
+                "^argument has incorrect data type$",
+                {"clusterids": np.ones((nitems, 2), np.int16)},
+            ),
+            (
+                ValueError,
+                "^array has 3 columns \\(expected 2\\)$",
+                {"clusterids": np.ones((nitems, 3), np.int32)},
+            ),
+            (
+                RuntimeError,
+                "^celldata array has unexpected format.$",
+                {"celldata": None},
+            ),
+            (
+                RuntimeError,
+                "^celldata array has incorrect data type$",
+                {"celldata": np.zeros((nxgrid, nygrid, ndata), dtype=np.int32)},
+            ),
+            (RuntimeError, "^data is None$", {"data": None}),
+            (RuntimeError, "^data matrix has unexpected format.$", {"data": [None]}),
+            (
+                RuntimeError,
+                "^data matrix has incorrect data type$",
+                {"data": np.zeros((4, 5), dtype=np.int16)},
+            ),
+            (
+                RuntimeError,
+                "^data matrix has incorrect rank 1 \\(expected 2\\)$",
+                {"data": np.zeros(4)},
+            ),
+            (ValueError, "^data matrix is empty$", {"data": data[:0]}),
+            (RuntimeError, "^data is not contiguous$", {"data": data[:, ::2]}),
+            (RuntimeError, "^mask is None$", {"mask": None}),
+            (RuntimeError, "^mask has unexpected format.$", {"mask": [None]}),
+            (
+                ValueError,
+                "^mask has incorrect rank 1 \\(expected 2\\)$",
+                {"mask": np.array([1, 1, 1])},
+            ),
+            (
+                RuntimeError,
+                "^mask has incorrect data type$",
+                {"mask": np.array([[1, 1], [1, 1]], dtype=np.int16)},
+            ),
+            (RuntimeError, "^mask is not contiguous$", {"mask": mask[:, ::2]}),
+            (RuntimeError, "^unexpected format.$", {"weight": None}),
+            (
+                ValueError,
+                "^incorrect rank 3 \\(expected 1\\)$",
+                {"weight": np.zeros((2, 2, 2))},
+            ),
+            (
+                RuntimeError,
+                "^array has incorrect data type$",
+                {"weight": np.array([1, 1, 1], dtype=np.int16)},
+            ),
+            (ValueError, "^dist should be a string$", {"dist": 5}),
+            (ValueError, "^dist should be a single character$", {"dist": "Pearson"}),
+            (
+                ValueError,
+                "^unknown dist function specified \\(should be one of 'ebcauxsk'\\)$",
+                {"dist": "X"},
+            ),
+        )
+        for exc, message, overrides in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(exc, message):
+                somcluster(**{**defaults, **overrides})
 
     def test_somcluster(self):
         if TestCluster.module == "Bio.Cluster":
@@ -4497,8 +3648,7 @@ class TestClusterCrashes(unittest.TestCase):
         the matrix has rows; the median used to be collected in a buffer
         with room for one value per row.
         """
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import clusterdistance
 
@@ -4513,8 +3663,7 @@ for matrix, transpose in ((data, False), (data.T.copy(), True)):
         )
         assert distance == expected, (distance, expected)
 print("OK")
-"""
-        )
+""")
 
     @unittest.skipUnless(sys.platform == "linux", "needs RLIMIT_AS and /proc")
     def test_clusterdistance_median_out_of_memory(self):
@@ -4581,8 +3730,7 @@ print("OK")
             self.skipTest("needs _testcapi")
         if not hasattr(_testcapi, "set_nomemory"):
             self.skipTest("needs _testcapi.set_nomemory")
-        self.run_child(
-            """
+        self.run_child("""
 import _testcapi
 import numpy as np
 from Bio.Cluster import _cluster
@@ -4677,13 +3825,11 @@ for name, prepare in calls.items():
     assert outcomes[-20:] == ["ok"] * 20, (name, outcomes)
     assert outcomes.count("ok") + failures == ncalls, (name, outcomes)
 print("OK")
-"""
-        )
+""")
 
     def test_pca_infinite_data(self):
         """Check pca rejects data whose column sums are not finite."""
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import _cluster, pca
 
@@ -4714,13 +3860,11 @@ except ValueError as error:
 else:
     raise AssertionError("no ValueError for NaN")
 print("OK")
-"""
-        )
+""")
 
     def test_pca_overflow(self):
         """Check pca fails cleanly if finite data overflow in the SVD."""
-        self.run_child(
-            """
+        self.run_child("""
 from Bio.Cluster import pca
 
 for data in (
@@ -4735,13 +3879,11 @@ for data in (
     else:
         raise AssertionError(f"no RuntimeError for {data}")
 print("OK")
-"""
-        )
+""")
 
     def test_pca_short_eigenvalues(self):
         """Check the private pca checks the size of its eigenvalues array."""
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -4756,8 +3898,7 @@ for size in (1, 99):
     else:
         raise AssertionError(f"no RuntimeError for size {size}")
 print("OK")
-"""
-        )
+""")
 
     def test_somcluster_celldata_shape(self):
         """Check the private somcluster checks the shape of celldata.
@@ -4768,8 +3909,7 @@ print("OK")
         wrote past the end of celldata, dereferenced NULL, or freed an
         invalid pointer.
         """
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -4800,8 +3940,7 @@ for shape in ((0, 1, 8), (2, 0, 8), (2, 1, 0)):
     else:
         raise AssertionError(f"no ValueError for shape {shape}")
 print("OK")
-"""
-        )
+""")
 
     def test_somcluster_clusterids_size(self):
         """Check the private somcluster checks the number of rows of clusterids.
@@ -4809,8 +3948,7 @@ print("OK")
         It was not checked, so somcluster wrote the grid cell of every item
         it clustered past the end of a clusterids array that was too short.
         """
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -4838,8 +3976,7 @@ for transpose in (0, 1):
     _cluster.somcluster(clusterids, celldata, data, mask, weight, transpose, 0.02, 5, "e", 1)
     assert ((0 <= clusterids) & (clusterids < [2, 1])).all(), clusterids
 print("OK")
-"""
-        )
+""")
 
     def test_output_size(self):
         """Check the size of the arrays kcluster, kmedoids and distancematrix fill.
@@ -4850,8 +3987,7 @@ print("OK")
         kmedoids also made clusterid one item too short for a 1-D distance
         matrix holding the one distance between two items.
         """
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 from Bio.Cluster import _cluster, kmedoids
 
@@ -4885,8 +4021,7 @@ for size in (3, 5):
 clusterid, error, nfound = kmedoids(np.array([1.5]), nclusters=2, rng_seed=1)
 assert clusterid.tolist() == [0, 1], clusterid
 print("OK")
-"""
-        )
+""")
 
     def test_treecluster_read_only_memmap(self):
         """Check treecluster takes a distance matrix memory-mapped read-only.
@@ -4894,8 +4029,7 @@ print("OK")
         Methods "m" and "a" wrote into the distance matrix, which segfaulted
         when its pages were mapped read-only.
         """
-        self.run_child(
-            """
+        self.run_child("""
 import os
 import tempfile
 import numpy as np
@@ -4921,8 +4055,7 @@ with tempfile.TemporaryDirectory() as directory:
         raise AssertionError("no ValueError")
     del distances
 print("OK")
-"""
-        )
+""")
 
 
 class LimitedReads:
