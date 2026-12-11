@@ -4265,49 +4265,25 @@ assert (counts.identities, counts.mismatches) == (9, 1), counts
 class TestAlignmentVectorizedPaths(unittest.TestCase):
     """Tests for vectorized Alignment and MultipleSeqAlignment methods and fallbacks."""
 
-    def peak_memory(self, function):
-        """Return the result of function() and the peak memory it allocated."""
-        import tracemalloc
+    def subprocess_peak_memory(self, setup, *expressions):
+        """Return the peak memory of each expression, and its output.
 
-        if tracemalloc.is_tracing():
-            self.skipTest("tracemalloc was already tracing")
-        tracemalloc.start()
-        try:
-            result = function()
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        return result, peak
-
-    @unittest.skipUnless(
-        platform.python_implementation() == "CPython", "needs tracemalloc"
-    )
-    def test_substitutions_skip_insertions(self):
-        # Only the 4 aligned letters are read; the 10 Mb insertion is not.
-        length = 10_000_000
-        sequence = Seq({0: b"AC", length + 2: b"GT"}, length=length + 4)
-        coordinates = np.array([[0, 2, length + 2, length + 4], [0, 2, 2, 4]])
-        alignment = Align.Alignment([sequence, Seq("ACGT")], coordinates)
-        m, peak = self.peak_memory(lambda: alignment.substitutions)
-        self.assertEqual(np.trace(m), 4.0)
-        self.assertEqual(m.sum(), 4.0)
-        self.assertLess(peak, 1_000_000)
-
-    def subprocess_peak_memory(self, setup, attribute):
-        """Return the peak memory of alignment.<attribute>, and its output.
-
-        The setup code makes alignment. It runs in a fresh Python process,
-        so that nothing else allocates while tracemalloc traces. Returns the
+        The setup code makes the alignments that the expressions use. It runs
+        in a fresh Python process, so that nothing else allocates while
+        tracemalloc traces. Returns a list with, for each expression, the
         peak, the size of the output in bytes, and a summary of the output:
-        its shape for an array, and its keys for a dict.
+        its shape for an array, its keys for a dict, and its length for a
+        list.
         """
-        code = f"""\
+        lines = [
+            """\
 import sys
 import tracemalloc
 
 import numpy as np
 from Bio import Align
 from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 # Skip if NumPy does not report its data allocations to tracemalloc.
 tracemalloc.start()
@@ -4319,22 +4295,31 @@ if traced < 10**6:
     print("untraced")
     sys.exit()
 
-{setup}
-result = alignment.{attribute}  # once first, so caches and imports are not counted
+""",
+            setup,
+        ]
+        for expression in expressions:
+            lines.append(
+                f"""
+result = {expression}  # once first, so caches and imports are not counted
 del result
 tracemalloc.start()
-result = alignment.{attribute}
+result = {expression}
 peak = tracemalloc.get_traced_memory()[1]
 tracemalloc.stop()
 if isinstance(result, dict):
     print(peak, sum(row.nbytes for row in result.values()), sorted(result))
+elif isinstance(result, list):
+    print(peak, sum(row.nbytes for row in result), len(result))
 else:
     print(peak, result.nbytes, result.shape)
+del result
 """
+            )
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(filter(None, sys.path))
         process = subprocess.run(
-            [sys.executable, "-c", code],
+            [sys.executable, "-c", "".join(lines)],
             capture_output=True,
             text=True,
             timeout=120,
@@ -4343,8 +4328,36 @@ else:
         self.assertEqual(process.returncode, 0, process.stderr)
         if process.stdout.strip() == "untraced":
             raise unittest.SkipTest("NumPy allocations are not traced by tracemalloc")
-        peak, size, summary = process.stdout.split(maxsplit=2)
-        return int(peak), int(size), summary.strip()
+        results = []
+        for line in process.stdout.splitlines():
+            peak, size, summary = line.split(maxsplit=2)
+            results.append((int(peak), int(size), summary.strip()))
+        self.assertEqual(len(results), len(expressions))
+        return results
+
+    @unittest.skipUnless(
+        platform.python_implementation() == "CPython", "needs tracemalloc"
+    )
+    def test_substitutions_skip_insertions(self):
+        # Only the 4 aligned letters are read; the 10 Mb insertion is not.
+        setup = """\
+length = 10_000_000
+sequence = Seq({0: b"AC", length + 2: b"GT"}, length=length + 4)
+coordinates = np.array([[0, 2, length + 2, length + 4], [0, 2, 2, 4]])
+alignment = Align.Alignment([sequence, Seq("ACGT")], coordinates)
+"""
+        [(peak, size, shape)] = self.subprocess_peak_memory(
+            setup, "alignment.substitutions"
+        )
+        self.assertEqual(shape, "(4, 4)")
+        self.assertLess(peak, 1_000_000)
+        length = 10_000_000
+        sequence = Seq({0: b"AC", length + 2: b"GT"}, length=length + 4)
+        coordinates = np.array([[0, 2, length + 2, length + 4], [0, 2, 2, 4]])
+        alignment = Align.Alignment([sequence, Seq("ACGT")], coordinates)
+        m = alignment.substitutions
+        self.assertEqual(np.trace(m), 4.0)
+        self.assertEqual(m.sum(), 4.0)
 
     @unittest.skipUnless(
         platform.python_implementation() == "CPython", "needs tracemalloc"
@@ -4353,61 +4366,140 @@ else:
         # Peak memory stays at the size of the output: no temporaries as wide
         # as the alignment, and no second copy of the output.
         setup = """\
-length = 100_000
 rng = np.random.default_rng(0)
-letters = np.frombuffer(b"ACGT", np.uint8)
-sequences = [Seq(rng.choice(letters, length).tobytes()) for _ in range(8)]
+dna = np.frombuffer(b"ACGT", np.uint8)
+# eight rows of 150,000 columns in three blocks
+length = 100_000
 half = length // 2
-coordinates = np.array([[0, half, half, length]] * 4 + [[0, half, length, length]] * 4)
-alignment = Align.Alignment(sequences, coordinates)
-"""
-        peak, size, shape = self.subprocess_peak_memory(setup, "indices")
-        self.assertEqual(shape, "(8, 150000)")
-        self.assertLess(peak, 1.25 * size)
-        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
-        self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
-        self.assertLess(peak, 1.25 * size)
-        # one letter only, so the output is a single row of counts
-        setup = """\
-length = 500_000
-sequence = Seq("A" * length)
-coordinates = np.array([[0, length], [0, length]])
-alignment = Align.Alignment([sequence, sequence], coordinates)
-"""
-        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
-        self.assertEqual(keys, "['A']")
-        self.assertLess(peak, 1.25 * size)
-        # one row in many blocks
-        setup = """\
-length = 500_000
-sequence = Seq("A" * length)
-coordinates = np.linspace(0, length, 1001).astype(int).reshape(1, -1)
-alignment = Align.Alignment([sequence], coordinates)
-"""
-        peak, size, shape = self.subprocess_peak_memory(setup, "indices")
-        self.assertEqual(shape, "(1, 500000)")
-        self.assertLess(peak, 1.25 * size)
-        # 50 rows of 12,000 columns, 10% of them in gaps of 50 columns. The
-        # rows share the boundaries of the 1,985 blocks; each used to keep
-        # its own block-sized arrays, three times the memory of the loop.
-        # Allow the output plus the coordinate-sized arrays that the strand
-        # normalisation makes (the steps, a copy of the coordinates, and the
-        # aligned steps), as the loop needs those as well.
-        setup = """\
+blocks = Align.Alignment(
+    [Seq(rng.choice(dna, length).tobytes()) for _ in range(8)],
+    np.array([[0, half, half, length]] * 4 + [[0, half, length, length]] * 4),
+)
+# one letter only, so the output is a single row of counts
+single = Align.Alignment(
+    [Seq("A" * 500_000), Seq("A" * 500_000)], np.array([[0, 500_000], [0, 500_000]])
+)
+# one row in many blocks
+many = Align.Alignment(
+    [Seq("A" * 500_000)],
+    np.linspace(0, 500_000, 1001).astype(int).reshape(1, -1),
+)
+# 50 rows of 12,000 columns, 10% of them in gaps of 50 columns
 rng = np.random.default_rng(1)
 lines = []
 for _ in range(50):
-    row = rng.choice(np.frombuffer(b"ACGT", np.uint8), 12_000)
+    row = rng.choice(dna, 12_000)
     for start in rng.integers(0, 12_000 - 50, 24):
         row[start : start + 50] = ord("-")
     lines.append(row.tobytes())
 sequences, coordinates = Align.Alignment.parse_printed_alignment(lines)
-alignment = Align.Alignment([Seq(sequence) for sequence in sequences], coordinates)
+gapped = Align.Alignment([Seq(sequence) for sequence in sequences], coordinates)
 assert coordinates.shape == (50, 1986), coordinates.shape
 """
-        peak, size, keys = self.subprocess_peak_memory(setup, "frequencies")
+        results = self.subprocess_peak_memory(
+            setup,
+            "blocks.indices",
+            "blocks.frequencies",
+            "single.frequencies",
+            "many.indices",
+            "gapped.frequencies",
+        )
+        (peak, size, shape) = results[0]
+        self.assertEqual(shape, "(8, 150000)")
+        self.assertLess(peak, 1.25 * size)
+        (peak, size, keys) = results[1]
+        self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
+        self.assertLess(peak, 1.25 * size)
+        (peak, size, keys) = results[2]
+        self.assertEqual(keys, "['A']")
+        self.assertLess(peak, 1.25 * size)
+        (peak, size, shape) = results[3]
+        self.assertEqual(shape, "(1, 500000)")
+        self.assertLess(peak, 1.25 * size)
+        # The rows share the boundaries of the 1,985 blocks; each used to
+        # keep its own block-sized arrays, three times the memory of the
+        # loop. Allow the output plus the coordinate-sized arrays that the
+        # strand normalisation makes (the steps, a copy of the coordinates,
+        # and the aligned steps), as the loop needs those as well.
+        (peak, size, keys) = results[4]
         self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
         self.assertLess(peak, 1.25 * size + 3 * 50 * 1986 * 8)
+
+    @unittest.skipUnless(
+        platform.python_implementation() == "CPython", "needs tracemalloc"
+    )
+    def test_array_inverse_indices_substitutions_memory(self):
+        # None of these keeps a mask, an index or a letter code for every
+        # cell of the alignment.
+        setup = """\
+rng = np.random.default_rng(0)
+dna = np.frombuffer(b"ACGT", np.uint8)
+gapped = np.frombuffer(b"ACDEFGHIKLMNPQRSTVWY-", np.uint8)
+# two rows of 1 Mb with an insertion of 10 letters in the second
+length = 1_000_000
+half = length // 2
+pair = Align.Alignment(
+    [Seq("A" * length), Seq("C" * (length + 10))],
+    np.array([[0, half, half, length], [0, half, half + 10, length + 10]]),
+)
+# a 200 kb reference with 100 reads of 150 letters, one every 2,000
+coordinates = np.zeros((101, 201), int)
+coordinates[0, :-1:2] = np.arange(0, 200_000, 2000)
+coordinates[0, 1::2] = np.arange(150, 200_000, 2000)
+coordinates[0, -1] = 200_000
+for read in range(100):
+    coordinates[read + 1, 2 * read + 1 :] = 150
+reads = Align.Alignment(
+    [Seq(rng.choice(dna, 200_000).tobytes())]
+    + [Seq(rng.choice(dna, 150).tobytes()) for _ in range(100)],
+    coordinates,
+)
+# ten rows of 100,000 nucleotides
+rows = Align.Alignment(
+    [Seq(rng.choice(dna, 100_000).tobytes()) for _ in range(10)],
+    np.array([[0, 100_000]] * 10),
+)
+# 100 rows of 2,000 columns, with gaps
+msa = Align.MultipleSeqAlignment(
+    [SeqRecord(Seq(rng.choice(gapped, 2000).tobytes())) for _ in range(100)]
+)
+weighted = Align.MultipleSeqAlignment(
+    [
+        SeqRecord(Seq(rng.choice(gapped, 2000).tobytes()), annotations={"weight": w})
+        for w in rng.random(30).tolist()
+    ]
+)
+"""
+        results = self.subprocess_peak_memory(
+            setup,
+            "pair.__array__()",
+            "pair.substitutions",
+            "reads.inverse_indices",
+            "rows.substitutions",
+            "msa.substitutions",
+            "weighted.substitutions",
+        )
+        (peak, size, shape) = results[0]
+        self.assertEqual(shape, "(2, 1000010)")
+        self.assertLess(peak, 1.75 * size)  # the loop copies a block at a time
+        # The letters of one sequence are read as text to find the alphabet.
+        (peak, size, shape) = results[1]
+        self.assertEqual(shape, "(2, 2)")
+        self.assertLess(peak, 1.25 * 1_000_000)
+        (peak, size, count) = results[2]
+        self.assertEqual(count, "101")
+        self.assertEqual(size, (200_000 + 100 * 150) * 8)
+        # allow a few coordinate-sized arrays, as for the frequencies
+        self.assertLess(peak, 1.25 * size + 3 * 101 * 201 * 8)
+        (peak, size, shape) = results[3]
+        self.assertEqual(shape, "(4, 4)")
+        self.assertLess(peak, 1_000_000)  # 8 bytes per cell would be 8 MB
+        (peak, size, shape) = results[4]
+        self.assertEqual(shape, "(20, 20)")
+        self.assertLess(peak, 4 * 100 * 2000)  # one letter code per cell
+        (peak, size, shape) = results[5]
+        self.assertEqual(shape, "(20, 20)")
+        self.assertLess(peak, 4 * 30 * 2000)
 
     def test_msa_substitutions_non_ascii_bytes(self):
         # Seq(b"\xe9A") is not text; the original loop raises on it
@@ -4475,7 +4567,8 @@ assert coordinates.shape == (50, 1986), coordinates.shape
     def test_frequencies_zero_length(self):
         # zero-length BED records keep their (empty) gap row
         path = support.DATA / "Blat" / "bigbedtest.bed"
-        alignments = [a for a in Align.parse(path, "bed") if a.length == 0]
+        with Align.parse(path, "bed") as parsed:
+            alignments = [a for a in parsed if a.length == 0]
         self.assertEqual(len(alignments), 3)
         for alignment in alignments:
             frequencies = alignment.frequencies

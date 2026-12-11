@@ -70,8 +70,15 @@ from Bio.SeqRecord import SeqRecord
 # https://github.com/biopython/biopython/pull/2007
 
 
-def _extract_ascii_bytes(sequence, start, end):
-    """Extract sequence[start:end] as ASCII bytes, or None to trigger fallback."""
+def _extract_bytes(sequence, start, end):
+    """Extract sequence[start:end] as bytes, or None to trigger fallback.
+
+    A str must be ASCII, because the original loops encode it as UTF-8,
+    which gives more bytes than letters otherwise. Bytes, bytearray, Seq and
+    MutableSeq contents are returned as they are, whatever their byte values;
+    callers that need ASCII must check for themselves. Returns None for
+    other types and for undefined sequence contents.
+    """
     if start == end:
         return b""
     try:
@@ -91,6 +98,18 @@ def _extract_ascii_bytes(sequence, start, end):
         except UndefinedSequenceError:
             return None
     return None
+
+
+def _forward_steps(steps):
+    """Return True if no step goes backwards, reading unsigned steps as signed.
+
+    Unsigned coordinates that go backwards give steps that wrap around to
+    huge values. The original loops handle those, so the vectorised paths
+    leave them to the loops.
+    """
+    if steps.dtype.kind == "u":
+        return bool((steps <= np.iinfo(np.intp).max).all())
+    return bool((steps >= 0).all())
 
 
 def _plain_weights(weights):
@@ -169,16 +188,86 @@ def _row_chunks(steps, gaps):
 def _chunk_letters(sequence, start, mask, offset, count):
     """Return one chunk of an alignment row as uint8 letters, gaps as "-".
 
-    Returns None if the letters cannot be read as ASCII bytes, so that the
-    caller falls back to the original loop.
+    Returns None if the letters cannot be read as bytes (see _extract_bytes),
+    so that the caller falls back to the original loop.
     """
     chars = np.full(len(mask), 45, dtype=np.uint8)  # 45 == ord("-")
     if count:
-        raw = _extract_ascii_bytes(sequence, start + offset, start + offset + count)
+        raw = _extract_bytes(sequence, start + offset, start + offset + count)
         if raw is None or len(raw) != count:
             return None
         chars[mask] = np.frombuffer(raw, dtype=np.uint8)
     return chars
+
+
+def _block_groups(gaps):
+    """Split the blocks of an alignment into groups of columns to copy.
+
+    Arguments:
+     - gaps - the width of each block, as an intp array.
+
+    Yields (first, last, begin, end): blocks first:last fill columns
+    begin:end. A block wider than _COLUMN_CHUNK is a group of its own, so
+    that a row can copy it as one slice. Narrower blocks are grouped by the
+    chunk of _COLUMN_CHUNK columns they start in, so these groups span fewer
+    than 2 * _COLUMN_CHUNK columns.
+    """
+    if len(gaps) == 0:
+        return
+    ends = np.cumsum(gaps)
+    starts = ends - gaps
+    wide = gaps > _COLUMN_CHUNK
+    chunk = starts // _COLUMN_CHUNK
+    new = np.ones(len(gaps), dtype=bool)
+    new[1:] = (chunk[1:] != chunk[:-1]) | wide[1:] | wide[:-1]
+    firsts = np.flatnonzero(new).tolist()
+    lasts = firsts[1:] + [len(gaps)]
+    for first, last in zip(firsts, lasts):
+        yield first, last, int(starts[first]), int(ends[last - 1])
+
+
+class _SegmentReader:
+    """Read letters from parts of a sequence as if they were joined up.
+
+    Arguments:
+     - sequence - the sequence.
+     - starts   - the start of each part in the sequence.
+     - ends     - the end of each part in the sequence.
+
+    read(offset, count) returns count letters as bytes, starting offset
+    letters into the joined parts, or None if they cannot be read (see
+    _extract_bytes).
+    """
+
+    def __init__(self, sequence, starts, ends):
+        self.sequence = sequence
+        self.parts = [
+            (int(start), int(end)) for start, end in zip(starts, ends) if end > start
+        ]
+        # the offset of the end of each part in the joined letters
+        self.offsets = np.cumsum([end - start for start, end in self.parts])
+
+    def read(self, offset, count):
+        if count == 0:
+            return b""
+        index = int(np.searchsorted(self.offsets, offset, side="right"))
+        pieces = []
+        while count > 0:
+            if index >= len(self.parts):
+                return None
+            start, end = self.parts[index]
+            skip = offset - (int(self.offsets[index]) - (end - start))
+            size = min(count, end - start - skip)
+            piece = _extract_bytes(self.sequence, start + skip, start + skip + size)
+            if piece is None or len(piece) != size:
+                return None
+            pieces.append(piece)
+            offset += size
+            count -= size
+            index += 1
+        if len(pieces) == 1:
+            return pieces[0]
+        return b"".join(pieces)
 
 
 class MultipleSeqAlignment:
@@ -1062,54 +1151,16 @@ class MultipleSeqAlignment:
         weights = _plain_weights(
             [record.annotations.get("weight", 1.0) for record in self]
         )
-        rows = None
-        if weights is not None:
-            rows = []
-            for record in self:
-                raw = _extract_ascii_bytes(record.seq, 0, length)
+        if weights is not None and n > 0:  # an empty alignment takes the loop
+            # one byte per letter, read once
+            chars = np.empty((n, length), dtype=np.uint8)
+            for row, record in zip(chars, self):
+                raw = _extract_bytes(record.seq, 0, length)
                 if raw is None or len(raw) != length or not raw.isascii():
-                    rows = None
                     break
-                rows.append(np.frombuffer(raw, dtype=np.uint8))
-        if rows:  # an empty alignment takes the original loop
-            chars = np.vstack(rows)
-            unique_bytes = np.unique(chars)
-            unique_bytes = unique_bytes[unique_bytes != 45]  # exclude "-"
-            letters = "".join(chr(int(b)) for b in unique_bytes)
-            m = substitution_matrices.Array(letters, dims=2)
-            k = len(unique_bytes)
-            if k == 0 or n < 2 or length == 0:
-                return m
-            lut = np.full(256, -1, dtype=np.intp)
-            lut[unique_bytes] = np.arange(k)
-            codes = lut[chars]
-            if (weights == 1.0).all():
-                # Integer pair counts, exact: C[a, b] summed over columns
-                # counts the ordered pairs of rows with letters a and b,
-                # including each row paired with itself on the diagonal.
-                onehot = np.zeros((k, length), dtype=np.int64)
-                rows_idx, cols_idx = np.nonzero(codes >= 0)
-                np.add.at(onehot, (codes[rows_idx, cols_idx], cols_idx), 1)
-                pairs = onehot @ onehot.T
-                pairs[np.diag_indices(k)] -= onehot.sum(axis=1)
-                m[:, :] = pairs / 2.0
-                return m
-            # Weighted: add w1 * w2 in the same order as the original loop
-            # (record, earlier record, column), so the sums are bit-identical.
-            counts = np.zeros((k, k))
-            for i in range(1, n):
-                codes1 = np.broadcast_to(codes[i], (i, length))
-                codes2 = codes[:i]
-                valid = (codes1 >= 0) & (codes2 >= 0)
-                # Python float products never warn; gap cells may be inf * 0.
-                with np.errstate(over="ignore", invalid="ignore"):
-                    products = weights[i] * weights[:i, None]
-                products = np.broadcast_to(products, (i, length))
-                np.add.at(counts, (codes1[valid], codes2[valid]), products[valid])
-            m[:, :] = counts
-            m += m.transpose()
-            m /= 2.0
-            return m
+                row[:] = np.frombuffer(raw, dtype=np.uint8)
+            else:
+                return self._fast_substitutions(chars, weights)
         letters = set.union(*(set(record.seq) for record in self))
         try:
             letters.remove("-")
@@ -1135,6 +1186,90 @@ class MultipleSeqAlignment:
         m += m.transpose()
         m /= 2.0
 
+        return m
+
+    @staticmethod
+    def _fast_substitutions(chars, weights):
+        """Return the substitutions of the ASCII letters in chars as an Array.
+
+        Arguments:
+         - chars   - the letters of the alignment, as an (n, length) uint8
+                     array; they are overwritten by their codes.
+         - weights - the weight of each row, as a float64 array.
+
+        Letters are mapped to small codes a chunk of columns at a time, so
+        that the temporaries stay at the chunk size.
+        """
+        n, length = chars.shape
+        present = np.zeros(256, dtype=bool)
+        flat = chars.reshape(-1)
+        for start in range(0, flat.size, _COLUMN_CHUNK):
+            present[flat[start : start + _COLUMN_CHUNK]] = True
+        present[45] = False  # "-"
+        unique_bytes = np.flatnonzero(present)
+        letters = "".join(chr(b) for b in unique_bytes.tolist())
+        m = substitution_matrices.Array(letters, dims=2)
+        k = len(unique_bytes)
+        if k == 0 or n < 2 or length == 0:
+            return m
+        # Replace the letters by their codes, in place: gaps become -1.
+        lut = np.full(256, 255, dtype=np.uint8)
+        lut[unique_bytes] = np.arange(k)  # k <= 128, as the letters are ASCII
+        for row in chars:
+            for begin in range(0, length, _COLUMN_CHUNK):
+                part = row[begin : begin + _COLUMN_CHUNK]
+                part[:] = lut[part]
+        codes = chars.view(np.int8)
+        if (weights == 1.0).all():
+            # Integer pair counts, exact: C[a, b] summed over columns counts
+            # the ordered pairs of rows with letters a and b, including each
+            # row paired with itself on the diagonal.
+            pairs = np.zeros((k, k), dtype=np.int64)
+            diagonal = np.zeros(k, dtype=np.int64)
+            one_hot = np.zeros((k, min(length, _COLUMN_CHUNK)), dtype=np.int64)
+            for begin in range(0, length, _COLUMN_CHUNK):
+                end = min(begin + _COLUMN_CHUNK, length)
+                block = one_hot[:, : end - begin]
+                block[...] = 0
+                for row in codes[:, begin:end]:
+                    columns = np.flatnonzero(row >= 0)
+                    block[row[columns], columns] += 1
+                pairs += block @ block.T
+                diagonal += block.sum(axis=1)
+            pairs[np.diag_indices(k)] -= diagonal
+            m[:, :] = pairs / 2.0
+            return m
+        # Weighted: add w1 * w2 in the same order as the original loop
+        # (record, earlier record, column), so the sums are bit-identical.
+        # For each record, the earlier records are taken in order, a few rows
+        # or, for long rows, a chunk of columns of one row at a time.
+        counts = np.zeros((k, k))
+        step = max(1, _COLUMN_CHUNK // length)
+        for i in range(1, n):
+            codes1 = codes[i]
+            for first in range(0, i, step):
+                last = min(first + step, i)
+                # Python float products never warn; gap cells may be inf * 0.
+                with np.errstate(over="ignore", invalid="ignore"):
+                    products = weights[i] * weights[first:last, None]
+                for begin in range(0, length, _COLUMN_CHUNK):
+                    end = min(begin + _COLUMN_CHUNK, length)
+                    codes2 = codes[first:last, begin:end]
+                    shape = codes2.shape
+                    valid = (codes1[begin:end] >= 0) & (codes2 >= 0)
+                    # Python float sums never warn either, as for inf - inf.
+                    with np.errstate(over="ignore", invalid="ignore"):
+                        np.add.at(
+                            counts,
+                            (
+                                np.broadcast_to(codes1[begin:end], shape)[valid],
+                                codes2[valid],
+                            ),
+                            np.broadcast_to(products, shape)[valid],
+                        )
+        m[:, :] = counts
+        m += m.transpose()
+        m /= 2.0
         return m
 
     @property
@@ -1526,14 +1661,12 @@ class Alignment:
         steps = np.diff(self.coordinates, 1)
         aligned = np.count_nonzero(steps, axis=0) > 1
         # True for steps in which at least two sequences align, False if a gap
-        aligned_steps = steps[:, aligned]
-        nonneg = (aligned_steps >= 0).all(axis=1)
-        nonpos = (aligned_steps <= 0).all(axis=1)
-        inconsistent = ~(nonneg | nonpos)
+        forward = ((steps > 0) & aligned).any(axis=1)
+        rcs = ((steps < 0) & aligned).any(axis=1)
+        inconsistent = forward & rcs
         if inconsistent.any():
             i = int(np.flatnonzero(inconsistent)[0])
             raise ValueError(f"Inconsistent steps in row {i}")
-        rcs = ~nonneg
         steps[rcs, :] = -steps[rcs, :]
         return steps, rcs
 
@@ -1544,9 +1677,9 @@ class Alignment:
         coordinates mirrored and their steps negated. Neither
         ``self.sequences`` nor ``self.coordinates`` is modified.
         """
-        steps, rcs = self._strand_steps()
-        sequences = list(self.sequences)
         coordinates = self.coordinates.copy()
+        sequences = list(self.sequences)
+        steps, rcs = self._strand_steps()
         for i in np.flatnonzero(rcs):
             sequence = sequences[i]
             rc = reverse_complement(sequence)
@@ -1568,19 +1701,21 @@ class Alignment:
         gaps = steps.max(0)
         if not ((steps == gaps) | (steps <= 0)).all():
             raise ValueError("Unequal step sizes in alignment")
-        length = int(gaps.sum())
-        data = np.full((n, length), b"-", dtype="S1")
+        length = sum(gaps)
+        data = np.empty((n, length), dtype="S1")
         rows = range(n)
-        if (steps >= 0).all():
-            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
+        if _forward_steps(steps):
             rows = []  # rows that need the per-block loop below
-            for i in range(n):
-                start = int(coordinates[i, 0])
-                end = int(coordinates[i, -1])
-                raw = _extract_ascii_bytes(sequences[i], start, end)
-                if raw is not None and len(raw) == end - start:
-                    data[i, mask[i]] = np.frombuffer(raw, dtype="S1")
-                else:
+            gaps = gaps.astype(np.intp)
+            groups = list(_block_groups(gaps))
+            firsts = [first for first, last, begin, end in groups]
+            for i, (row, sequence, start) in enumerate(
+                zip(data, sequences, coordinates[:, 0])
+            ):
+                start = int(start)
+                if not self._copy_row(
+                    row, sequence, start, steps[i], gaps, groups, firsts
+                ):
                     rows.append(i)
         for i in rows:
             sequence = sequences[i]
@@ -1600,10 +1735,52 @@ class Alignment:
                 elif step < 0:
                     k += step
                 else:  # step == 0
-                    col += gap
+                    end_col = col + gap
+                    data[i, col:end_col] = b"-"
+                    col = end_col
         if dtype is not None:
             data = np.array(data, dtype)
         return data
+
+    @staticmethod
+    def _copy_row(row, sequence, start, steps, gaps, groups, firsts):
+        """Copy one alignment row into row, a group of blocks at a time.
+
+        Arguments:
+         - row      - the output row, of dtype S1.
+         - sequence - the sequence of the row, on the forward strand.
+         - start    - the start coordinate of the row.
+         - steps    - the non-negative steps of the row; each is 0 or equal to
+                      the width of its block.
+         - gaps     - the width of each block, as an intp array.
+         - groups   - the groups of blocks from _block_groups(gaps).
+         - firsts   - the first block of each group.
+
+        A group in which the row has letters in every column, such as a wide
+        block, is copied as one slice; a group with gaps and letters goes
+        through a mask no wider than the group. Returns False if the letters
+        cannot be read as bytes, so the caller falls back to the loop.
+        """
+        if not groups:
+            return True
+        counts = np.add.reduceat(steps, firsts).tolist()
+        for (first, last, begin, end), count in zip(groups, counts):
+            if count == 0:
+                row[begin:end] = b"-"
+                continue
+            raw = _extract_bytes(sequence, start, start + count)
+            if raw is None or len(raw) != count:
+                return False
+            letters = np.frombuffer(raw, dtype="S1")
+            if count == end - begin:
+                row[begin:end] = letters
+            else:
+                mask = np.repeat(steps[first:last] > 0, gaps[first:last])
+                part = row[begin:end]
+                part[~mask] = b"-"
+                part[mask] = letters
+            start += count
+        return True
 
     def __add__(self, other):
         """Combine two alignments by adding them row-wise.
@@ -1768,7 +1945,7 @@ class Alignment:
         gaps = steps.max(0)
         if not ((steps == gaps) | (steps <= 0)).all():
             raise ValueError("Unequal step sizes in alignment")
-        length = int(gaps.sum())
+        length = sum(gaps)
         weights = []
         for sequence in sequences:
             try:
@@ -1776,7 +1953,7 @@ class Alignment:
             except AttributeError:
                 weights.append(1.0)
         weights = _plain_weights(weights)
-        if weights is not None and (steps >= 0).all() and (gaps > 0).all():
+        if weights is not None and _forward_steps(steps) and (gaps > 0).all():
             counts = self._fast_frequencies(
                 sequences, coordinates, steps, gaps.astype(np.intp), weights
             )
@@ -2539,7 +2716,7 @@ class Alignment:
         gaps = steps.max(0)
         if not ((steps == gaps) | (steps <= 0)).all():
             raise ValueError("Unequal step sizes in alignment")
-        m = int(gaps.sum())
+        m = sum(gaps)
         if isinstance(key, tuple):
             try:
                 row, col = key
@@ -3285,7 +3462,7 @@ class Alignment:
         gaps = steps.max(0)
         if not ((steps == gaps) | (steps <= 0)).all():
             raise ValueError("Unequal step sizes in alignment")
-        return int(gaps.sum())
+        return int(sum(gaps))
 
     @property
     def shape(self):
@@ -3415,10 +3592,9 @@ class Alignment:
             raise NotImplementedError(
                 "aligned is currently implemented for pairwise alignments only"
             )
+        coordinates = self.coordinates.copy()
         _, rcs = self._strand_steps()
-        coordinates = self.coordinates
         if rcs.any():
-            coordinates = coordinates.copy()
             for i in np.flatnonzero(rcs):
                 coordinates[i, :] = len(self.sequences[i]) - coordinates[i, :]
         coordinates = coordinates.transpose()
@@ -3490,10 +3666,10 @@ class Alignment:
 
         """
         a = np.full(self.shape, -1, int)
-        steps, rcs = self._strand_steps()
         coordinates = self.coordinates
         n, m = coordinates.shape
-        if n > 0 and (steps >= 0).all():
+        steps, rcs = self._strand_steps()
+        if n > 0 and _forward_steps(steps):
             # Write each row straight into the output, a chunk of columns at
             # a time, so memory stays at the size of the output.
             gaps = steps.max(0).astype(np.intp)
@@ -3596,10 +3772,10 @@ class Alignment:
                 "alignment was read from a BED file, or from a SAM file "
                 "without @SQ headers)"
             )
-        a = [-np.ones(length, int) for length in lengths]
-        steps, rcs = self._strand_steps()
+        a = [np.full(length, -1, int) for length in lengths]
         coordinates = self.coordinates
         n, m = coordinates.shape
+        steps, rcs = self._strand_steps()
         if n == 0 or steps.shape[1] == 0:
             return a
         gaps = steps.max(0)
@@ -3609,16 +3785,33 @@ class Alignment:
             0 <= int(row.min()) and int(row.max()) <= length
             for row, length in zip(coordinates, lengths)
         )
-        if in_bounds and ((steps == gaps) | (steps <= 0)).all() and (steps >= 0).all():
-            mask = np.repeat(steps > 0, gaps.astype(np.intp), axis=1)
-            for i in range(n):
-                cols = np.flatnonzero(mask[i])
-                start = int(coordinates[i, 0])
-                end = int(coordinates[i, -1])
-                if not rcs[i]:
-                    a[i][start:end] = cols
+        if (
+            in_bounds
+            and ((steps == gaps) | (steps <= 0)).all()
+            and _forward_steps(steps)
+        ):
+            # Fill each row from the blocks in which it has letters, a chunk
+            # of letters at a time, so memory stays at the size of the output.
+            gaps = gaps.astype(np.intp)
+            column_starts = np.cumsum(gaps) - gaps
+            for row, row_steps, start, end, rc in zip(
+                a, steps, coordinates[:, 0], coordinates[:, -1], rcs
+            ):
+                start = int(start)
+                end = int(end)
+                blocks = np.flatnonzero(row_steps > 0)
+                widths = gaps[blocks]
+                letter_ends = np.cumsum(widths)
+                # column of each letter = letter index + shift of its block
+                shifts = column_starts[blocks] - (letter_ends - widths)
+                if rc:
+                    row = row[end:start][::-1]
                 else:
-                    a[i][end:start] = cols[::-1]
+                    row = row[start:end]
+                for begin in range(0, len(row), _COLUMN_CHUNK):
+                    letters = np.arange(begin, min(begin + _COLUMN_CHUNK, len(row)))
+                    block = np.searchsorted(letter_ends, letters, side="right")
+                    row[begin : begin + len(letters)] = letters + shifts[block]
             return a
         i = 0
         j = 0
@@ -4116,63 +4309,12 @@ class Alignment:
         gaps = steps.max(0)
         if (
             ((steps == gaps) | (steps <= 0)).all()
-            and (steps >= 0).all()
+            and _forward_steps(steps)
             and letters.isascii()
             and len(letters) > 0
         ):
-            # Only blocks in which at least two rows advance hold pairs, so
-            # skip each row's insertions and read the rest before allocating.
-            aligned = np.count_nonzero(steps, axis=0) > 1
-            raws = []
-            for i in range(n):
-                breaks = np.flatnonzero(~aligned & (steps[i] > 0))
-                starts = [coordinates[i, 0], *coordinates[i, breaks + 1]]
-                ends = [*coordinates[i, breaks], coordinates[i, -1]]
-                parts = [
-                    _extract_ascii_bytes(sequences[i], int(start), int(end))
-                    for start, end in zip(starts, ends)
-                ]
-                if None in parts:
-                    break
-                raw = b"".join(parts)
-                if len(raw) != steps[i, aligned].sum():
-                    break
-                raws.append(raw)
-            else:
-                steps = steps[:, aligned]
-                gaps = gaps[aligned].astype(np.intp)
-                length = int(gaps.sum())
-                k = len(letters)
-                lut = np.full(256, -1, dtype=np.intp)
-                for idx, c in enumerate(letters):
-                    lut[ord(c)] = idx
-                codes = np.full((n, length), -1, dtype=np.intp)
-                for i, raw in enumerate(raws):
-                    mask = np.repeat(steps[i] > 0, gaps)
-                    codes[i, mask] = lut[np.frombuffer(raw, dtype=np.uint8)]
-                if n == 2:
-                    valid = (codes[0] >= 0) & (codes[1] >= 0)
-                    counts = np.bincount(
-                        codes[0, valid] * k + codes[1, valid], minlength=k * k
-                    ).reshape(k, k)
-                    m[:, :] = counts
-                    return m
-                prefix = np.zeros((k, length), dtype=np.float64)
-                counts = np.zeros((k, k), dtype=np.float64)
-                one_hot = np.zeros((k, length), dtype=np.float64)
-                cols = np.arange(length)
-                for i in range(n):
-                    row = codes[i]
-                    valid = row >= 0
-                    v_cols = cols[valid]
-                    v_codes = row[valid]
-                    if i > 0:
-                        one_hot.fill(0.0)
-                        one_hot[v_codes, v_cols] = 1.0
-                        counts += prefix @ one_hot.T
-                        prefix += one_hot
-                    else:
-                        prefix[v_codes, v_cols] = 1.0
+            counts = self._fast_substitutions(sequences, coordinates, steps, letters)
+            if counts is not None:
                 m[:, :] = counts
                 return m
         for i1 in range(n):
@@ -4192,6 +4334,80 @@ class Alignment:
                             m[c1, c2] += 1.0
                     start1, start2 = end1, end2
         return m
+
+    @staticmethod
+    def _fast_substitutions(sequences, coordinates, steps, letters):
+        """Return the substitution counts as an array, or None for the loop.
+
+        Arguments:
+         - sequences   - the sequences, on the forward strand.
+         - coordinates - their coordinates, on the forward strand.
+         - steps       - the non-negative steps; each is 0 or the block width.
+         - letters     - the sorted ASCII letters of the sequences.
+
+        Only blocks in which at least two rows advance hold pairs, so each
+        row's insertions are skipped. The other columns are read a chunk at a
+        time as small letter codes, so memory stays at a few arrays of the
+        chunk size. The counts are integers, so they are exact in any order.
+        """
+        n = len(sequences)
+        k = len(letters)
+        aligned = np.count_nonzero(steps, axis=0) > 1
+        readers = []
+        for sequence, row, row_steps in zip(sequences, coordinates, steps):
+            breaks = np.flatnonzero(~aligned & (row_steps > 0))
+            starts = [row[0], *row[breaks + 1]]
+            ends = [*row[breaks], row[-1]]
+            readers.append(_SegmentReader(sequence, starts, ends))
+        steps = steps[:, aligned]
+        gaps = steps.max(0, initial=0).astype(np.intp)
+        lut = np.full(256, -1, dtype=np.int8)
+        lut[np.frombuffer(letters.encode("ascii"), dtype=np.uint8)] = np.arange(k)
+        if n == 2:
+            counts = np.zeros(k * k, dtype=np.int64)
+        else:
+            counts = np.zeros((k, k), dtype=np.float64)
+            prefix = np.zeros((k, min(int(gaps.sum()), _COLUMN_CHUNK)))
+            one_hot = np.zeros((min(int(gaps.sum()), _COLUMN_CHUNK), k))
+        offsets = [0] * n
+        for begin, end, first, last, widths in _column_chunks(gaps):
+            width = end - begin
+            active = steps[:, first:last] > 0
+            rows = []
+            for i, (reader, count) in enumerate(zip(readers, active @ widths)):
+                count = int(count)
+                raw = reader.read(offsets[i], count)
+                if raw is None:
+                    return None
+                offsets[i] += count
+                if count == width:
+                    codes = lut[np.frombuffer(raw, dtype=np.uint8)]
+                else:
+                    codes = np.full(width, -1, dtype=np.int8)
+                    if count:
+                        mask = np.repeat(active[i], widths)
+                        codes[mask] = lut[np.frombuffer(raw, dtype=np.uint8)]
+                if n == 2:
+                    rows.append(codes)
+                    continue
+                # Add the pairs of this row with the rows before it, by letter
+                # of the earlier rows (prefix) and of this row (one_hot).
+                columns = np.flatnonzero(codes >= 0)
+                codes = codes[columns]
+                if i > 0:
+                    one_hot[columns, codes] = 1.0
+                    counts += prefix[:, :width] @ one_hot[:width]
+                    one_hot[columns, codes] = 0.0
+                prefix[codes, columns] += 1.0
+            if n == 2:
+                valid = (rows[0] >= 0) & (rows[1] >= 0)
+                pairs = rows[0][valid].astype(np.intp) * k + rows[1][valid]
+                counts += np.bincount(pairs, minlength=k * k)
+            else:
+                prefix[:, :width] = 0.0
+        if n == 2:
+            counts = counts.reshape(k, k)
+        return counts
 
     def counts(self, scoring=None):
         """Count the number of identities, mismatches, and gaps of an alignment.
