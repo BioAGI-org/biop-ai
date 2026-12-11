@@ -3648,7 +3648,8 @@ class TestClusterCrashes(unittest.TestCase):
         the matrix has rows; the median used to be collected in a buffer
         with room for one value per row.
         """
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import clusterdistance
 
@@ -3663,7 +3664,8 @@ for matrix, transpose in ((data, False), (data.T.copy(), True)):
         )
         assert distance == expected, (distance, expected)
 print("OK")
-""")
+"""
+        )
 
     @unittest.skipUnless(sys.platform == "linux", "needs RLIMIT_AS and /proc")
     def test_clusterdistance_median_out_of_memory(self):
@@ -3730,7 +3732,8 @@ print("OK")
             self.skipTest("needs _testcapi")
         if not hasattr(_testcapi, "set_nomemory"):
             self.skipTest("needs _testcapi.set_nomemory")
-        self.run_child("""
+        self.run_child(
+            """
 import _testcapi
 import numpy as np
 from Bio.Cluster import _cluster
@@ -3825,11 +3828,13 @@ for name, prepare in calls.items():
     assert outcomes[-20:] == ["ok"] * 20, (name, outcomes)
     assert outcomes.count("ok") + failures == ncalls, (name, outcomes)
 print("OK")
-""")
+"""
+        )
 
     def test_pca_infinite_data(self):
         """Check pca rejects data whose column sums are not finite."""
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import _cluster, pca
 
@@ -3860,11 +3865,13 @@ except ValueError as error:
 else:
     raise AssertionError("no ValueError for NaN")
 print("OK")
-""")
+"""
+        )
 
     def test_pca_overflow(self):
         """Check pca fails cleanly if finite data overflow in the SVD."""
-        self.run_child("""
+        self.run_child(
+            """
 from Bio.Cluster import pca
 
 for data in (
@@ -3879,11 +3886,13 @@ for data in (
     else:
         raise AssertionError(f"no RuntimeError for {data}")
 print("OK")
-""")
+"""
+        )
 
     def test_pca_short_eigenvalues(self):
         """Check the private pca checks the size of its eigenvalues array."""
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -3898,7 +3907,8 @@ for size in (1, 99):
     else:
         raise AssertionError(f"no RuntimeError for size {size}")
 print("OK")
-""")
+"""
+        )
 
     def test_somcluster_celldata_shape(self):
         """Check the private somcluster checks the shape of celldata.
@@ -3909,7 +3919,8 @@ print("OK")
         wrote past the end of celldata, dereferenced NULL, or freed an
         invalid pointer.
         """
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -3940,7 +3951,8 @@ for shape in ((0, 1, 8), (2, 0, 8), (2, 1, 0)):
     else:
         raise AssertionError(f"no ValueError for shape {shape}")
 print("OK")
-""")
+"""
+        )
 
     def test_somcluster_clusterids_size(self):
         """Check the private somcluster checks the number of rows of clusterids.
@@ -3948,7 +3960,8 @@ print("OK")
         It was not checked, so somcluster wrote the grid cell of every item
         it clustered past the end of a clusterids array that was too short.
         """
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import _cluster
 
@@ -3976,7 +3989,8 @@ for transpose in (0, 1):
     _cluster.somcluster(clusterids, celldata, data, mask, weight, transpose, 0.02, 5, "e", 1)
     assert ((0 <= clusterids) & (clusterids < [2, 1])).all(), clusterids
 print("OK")
-""")
+"""
+        )
 
     def test_output_size(self):
         """Check the size of the arrays kcluster, kmedoids and distancematrix fill.
@@ -3987,7 +4001,8 @@ print("OK")
         kmedoids also made clusterid one item too short for a 1-D distance
         matrix holding the one distance between two items.
         """
-        self.run_child("""
+        self.run_child(
+            """
 import numpy as np
 from Bio.Cluster import _cluster, kmedoids
 
@@ -4021,7 +4036,8 @@ for size in (3, 5):
 clusterid, error, nfound = kmedoids(np.array([1.5]), nclusters=2, rng_seed=1)
 assert clusterid.tolist() == [0, 1], clusterid
 print("OK")
-""")
+"""
+        )
 
     def test_treecluster_read_only_memmap(self):
         """Check treecluster takes a distance matrix memory-mapped read-only.
@@ -4029,7 +4045,8 @@ print("OK")
         Methods "m" and "a" wrote into the distance matrix, which segfaulted
         when its pages were mapped read-only.
         """
-        self.run_child("""
+        self.run_child(
+            """
 import os
 import tempfile
 import numpy as np
@@ -4055,7 +4072,8 @@ with tempfile.TemporaryDirectory() as directory:
         raise AssertionError("no ValueError")
     del distances
 print("OK")
-""")
+"""
+        )
 
 
 class LimitedReads:
