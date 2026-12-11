@@ -188,7 +188,8 @@ def GC123(seq):
     if isinstance(seq, str):
         # Upper-case only a, c, g and t, so every letter keeps its position
         seq = seq.translate(_ACGT_UPPER)
-        d = {nt: [seq[pos::3].count(nt) for pos in range(3)] for nt in "ATGC"}
+        frames = (seq[0::3], seq[1::3], seq[2::3])
+        d = {nt: [frame.count(nt) for frame in frames] for nt in "ATGC"}
     else:
         d = {nt: [0, 0, 0] for nt in "ATGC"}
         for i in range(0, len(seq), 3):
@@ -541,18 +542,25 @@ def molecular_weight(
     else:
         water = 18.0153
 
-    counts = {letter: seq.count(letter) for letter in weight_table}
-    if sum(counts.values()) != len(seq):
-        for x in seq:
-            if x not in weight_table:
-                raise ValueError(
-                    f"'{x!r}' is not a valid unambiguous letter for {seq_type}"
-                )
-
-    weight = (
-        sum(counts[letter] * w for letter, w in weight_table.items())
-        - (len(seq) - 1) * water
-    )
+    if len(seq) < 6 * len(weight_table):
+        # One pass is quicker than a count per letter for a short sequence
+        counts = None
+        try:
+            weight = sum(weight_table[x] for x in seq)
+        except KeyError as e:
+            raise ValueError(
+                f"'{e}' is not a valid unambiguous letter for {seq_type}"
+            ) from None
+    else:
+        counts = {letter: seq.count(letter) for letter in weight_table}
+        if sum(counts.values()) != len(seq):
+            for x in seq:
+                if x not in weight_table:
+                    raise ValueError(
+                        f"'{x!r}' is not a valid unambiguous letter for {seq_type}"
+                    )
+        weight = sum(counts[letter] * w for letter, w in weight_table.items())
+    weight -= (len(seq) - 1) * water
     if circular:
         weight -= water
 
@@ -563,10 +571,13 @@ def molecular_weight(
             comp = {"A": "T", "T": "A", "C": "G", "G": "C"}
         elif seq_type == "RNA":
             comp = {"A": "U", "U": "A", "C": "G", "G": "C"}
-        weight += (
-            sum(counts[letter] * weight_table[comp[letter]] for letter in weight_table)
-            - (len(seq) - 1) * water
-        )
+        if counts is None:
+            comp_weight = sum(weight_table[comp[x]] for x in seq)
+        else:
+            comp_weight = sum(
+                counts[letter] * weight_table[comp[letter]] for letter in weight_table
+            )
+        weight += comp_weight - (len(seq) - 1) * water
         if circular:
             weight -= water
 

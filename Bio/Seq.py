@@ -3240,13 +3240,15 @@ def _translate_str(
             raise ValueError("Gap character should be a single character string.")
 
     n3 = n - n % 3
-    fast_table = _get_fast_codon_table(codon_table)
+    resume = 0
+    # Below about 20 codons the codon-by-codon loop is quicker
+    fast_table = _get_fast_codon_table(codon_table) if n3 >= 60 else None
     if fast_table is not None:
         lookup = fast_table.__getitem__
         parts: list[str] = []
-        # With to_stop, translate in chunks that double in size, so that an
-        # early stop codon costs no more than in the codon-by-codon loop.
-        start, size = 0, 192 if to_stop else n3
+        # Translate in chunks that double in size, so that an early stop
+        # codon (with to_stop) or an ambiguous codon costs little extra.
+        start, size = 0, 48
         try:
             while start < n3:
                 end = min(start + size, n3)
@@ -3266,7 +3268,12 @@ def _translate_str(
                 start = end
                 size *= 2
         except KeyError:
-            pass  # e.g. an ambiguous, gap or invalid codon
+            # e.g. an ambiguous, gap or invalid codon: go on codon by codon
+            # from this chunk, keeping the chunks before it if stop-free
+            done = "".join(parts)
+            if "*" not in done:
+                amino_acids.append(done)
+                resume = start
         else:
             translated = "".join(parts)
             if "*" not in translated:
@@ -3275,7 +3282,7 @@ def _translate_str(
                 return translated.replace("*", stop_symbol)
 
     valid_letters: set[str] | None = None
-    for i in range(0, n3, 3):
+    for i in range(resume, n3, 3):
         codon = sequence[i : i + 3]
         try:
             amino_acids.append(forward_table[codon])
