@@ -34,6 +34,22 @@ from Bio.Seq import Seq
 from Bio.Seq import UndefinedSequenceError
 from Bio.SeqRecord import SeqRecord
 
+_SQ_WRITE_TAGS = {
+    "alternate_locus": "AH",
+    "assembly": "AS",
+    "MD5": "M5",
+    "species": "SP",
+    "URI": "UR",
+}
+
+_SQ_READ_TAGS = {
+    "AH": "alternate_locus",
+    "AS": "assembly",
+    "M5": "MD5",
+    "SP": "species",
+    "UR": "URI",
+}
+
 
 class AlignmentWriter(interfaces.AlignmentWriter):
     """Alignment file writer for the Sequence Alignment/Map (SAM) file format."""
@@ -52,71 +68,168 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         super().__init__(target)
         self.md = md
 
+    @staticmethod
+    def _format_sq_header(record):
+        fields = ["@SQ", f"SN:{record.id}", f"LN:{len(record.seq)}"]
+        for key, value in record.annotations.items():
+            if key in _SQ_WRITE_TAGS:
+                fields.append(f"{_SQ_WRITE_TAGS[key]}:{value}")
+            elif key == "names":
+                fields.append("AN:%s" % ",".join(value))
+            elif key == "topology":
+                if value not in ("linear", "circular"):
+                    raise ValueError(
+                        f"Expected topology 'linear' or 'circular' for "
+                        f"target {record.id}, found {value!r}"
+                    )
+                fields.append("PP:%s" % value)
+            else:
+                fields.append(f"{key[:2]}:{value}")
+        description = getattr(record, "description", "<unknown description>")
+        if description != "<unknown description>":
+            fields.append("DS:%s" % description)
+        return "\t".join(fields) + "\n"
+
     def write_header(self, stream, alignments):
         """Write the SAM header."""
-        try:
-            metadata = alignments.metadata
-        except AttributeError:
-            metadata = {}
-        try:
-            targets = alignments.targets
-        except AttributeError:
-            targets = {}
+        metadata = getattr(alignments, "metadata", {})
+        targets = getattr(alignments, "targets", {})
         values = metadata.get("HD")
         if values is not None:
             # if HD is present, then VN is required and must come first
             fields = ["@HD", "VN:%s" % values["VN"]]
-            for key, value in values.items():
-                if key == "VN":
-                    continue
-                fields.append(f"{key}:{value}")
-            line = "\t".join(fields) + "\n"
-            stream.write(line)
+            fields.extend(
+                f"{key}:{value}" for key, value in values.items() if key != "VN"
+            )
+            stream.write("\t".join(fields) + "\n")
         for record in targets:
-            fields = ["@SQ"]
-            fields.append("SN:%s" % record.id)
-            length = len(record.seq)
-            fields.append("LN:%d" % length)
-            for key, value in record.annotations.items():
-                if key == "alternate_locus":
-                    fields.append("AH:%s" % value)
-                elif key == "names":
-                    fields.append("AN:%s" % ",".join(value))
-                elif key == "assembly":
-                    fields.append("AS:%s" % value)
-                elif key == "MD5":
-                    fields.append("M5:%s" % value)
-                elif key == "species":
-                    fields.append("SP:%s" % value)
-                elif key == "topology":
-                    if value not in ("linear", "circular"):
-                        raise ValueError(
-                            f"Expected topology 'linear' or 'circular' for "
-                            f"target {record.id}, found {value!r}"
-                        )
-                    fields.append("PP:%s" % value)
-                elif key == "URI":
-                    fields.append("UR:%s" % value)
-                else:
-                    fields.append(f"{key[:2]}:{value}")
-            try:
-                description = record.description
-            except AttributeError:
-                pass
-            else:
-                if description != "<unknown description>":
-                    fields.append("DS:%s" % description)
-            line = "\t".join(fields) + "\n"
-            stream.write(line)
+            stream.write(self._format_sq_header(record))
         for tag, rows in metadata.items():
             if tag == "HD":  # already written
                 continue
             for row in rows:
-                fields = ["@" + tag]
-                for key, value in row.items():
-                    fields.append(f"{key}:{value}")
-                line = "\t".join(fields) + "\n"
-                stream.write(line)
+                fields = ["@" + tag] + [f"{key}:{value}" for key, value in row.items()]
+                stream.write("\t".join(fields) + "\n")
+
+    @staticmethod
+    def _format_cigar(coordinates, qSize, hard_clip_left, hard_clip_right, operations):
+        tStart, qStart = coordinates[0, :]
+        parts = []
+        if hard_clip_left is not None:
+            parts.append("%dH" % hard_clip_left)
+        if qStart > 0:
+            parts.append("%dS" % qStart)
+        qEnd = qStart
+        op_iter = (
+            zip(operations, coordinates[1:, :])
+            if operations is not None
+            else ((None, coord) for coord in coordinates[1:, :])
+        )
+        for operation, (tEnd, qEnd) in op_iter:
+            tCount = tEnd - tStart
+            qCount = qEnd - qStart
+            if tCount == 0:
+                if operation is not None and operation != ord("I"):
+                    raise ValueError(
+                        "Expected operation 'I' for a step that consumes "
+                        "only the query, found '%c'" % operation
+                    )
+                parts.append("%dI" % qCount)  # insertion to the reference
+                qStart = qEnd
+            elif qCount == 0:
+                if operation is None or operation == ord("D"):
+                    parts.append("%dD" % tCount)  # deletion from the reference
+                elif operation == ord("N"):
+                    parts.append("%dN" % tCount)  # skipped region from the reference
+                else:
+                    raise ValueError(f"Unexpected operation {operation}")
+                tStart = tEnd
+            else:
+                if tCount != qCount:
+                    raise ValueError("Unequal step sizes in alignment")
+                if operation is not None and operation != ord("M"):
+                    raise ValueError(
+                        "Expected operation 'M' for a step that consumes "
+                        "both target and query, found '%c'" % operation
+                    )
+                parts.append("%dM" % tCount)
+                tStart = tEnd
+                qStart = qEnd
+        if qEnd < qSize:
+            parts.append("%dS" % (qSize - qEnd))
+        if hard_clip_right is not None:
+            parts.append("%dH" % hard_clip_right)
+        return "".join(parts)
+
+    @staticmethod
+    def _calculate_md(coordinates, target, query, operations):
+        if query == "*":
+            raise ValueError("requested MD tag with undefined sequence")
+        tStart, qStart = coordinates[0, :]
+        number = 0
+        md_parts = []
+        op_iter = (
+            zip(operations, coordinates[1:, :])
+            if operations is not None
+            else ((None, coord) for coord in coordinates[1:, :])
+        )
+        for operation, (tEnd, qEnd) in op_iter:
+            tCount = tEnd - tStart
+            qCount = qEnd - qStart
+            if tCount == 0:
+                # insertion to the reference
+                qStart = qEnd
+            elif qCount == 0:
+                if operation != ord("N"):
+                    # deletion from the reference
+                    if number:
+                        md_parts.append(str(number))
+                        number = 0
+                    md_parts.append(f"^{target[tStart:tEnd]}")
+                tStart = tEnd
+            else:
+                # alignment match
+                if tCount != qCount:
+                    raise ValueError("Unequal step sizes in alignment")
+                for tc, qc in zip(target[tStart:tEnd], query[qStart:qEnd]):
+                    if tc == qc:
+                        number += 1
+                    else:
+                        md_parts.append(str(number) + tc)
+                        number = 0
+                tStart = tEnd
+                qStart = qEnd
+        if number:
+            md_parts.append(str(number))
+        return "MD:Z:" + "".join(md_parts)
+
+    @staticmethod
+    def _format_annotations(annotations):
+        fields = []
+        for key, value in annotations.items():
+            if isinstance(value, int):
+                datatype = "i"
+                value = str(value)
+            elif isinstance(value, float):
+                datatype = "f"
+                value = str(value)
+            elif isinstance(value, str):
+                datatype = "A" if len(value) == 1 else "Z"
+            elif isinstance(value, bytes):
+                datatype = "H"
+                value = "".join(map(str, value))
+            elif isinstance(value, np.array):
+                datatype = "B"
+                if not (
+                    np.issubdtype(value.dtype, np.integer)
+                    or np.issubdtype(value.dtype, float)
+                ):
+                    raise ValueError(
+                        f"Array of incompatible data type {value.dtype} in annotation '{key}'"
+                    )
+                value = "".join(map(str, value))
+            fields.append(f"{key}:{datatype}:{value}")
+        return fields
 
     def format_alignment(self, alignment, md=None, tlen=None):
         """Return a string with a single alignment formatted as one SAM line."""
@@ -132,20 +245,11 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             qName = "query"
             qual = "*"
         else:
-            try:
-                hard_clip_left = query.annotations["hard_clip_left"]
-            except (AttributeError, KeyError):
-                pass
-            try:
-                hard_clip_right = query.annotations["hard_clip_right"]
-            except (AttributeError, KeyError):
-                pass
-            try:
-                phred = query.letter_annotations["phred_quality"]
-            except (AttributeError, KeyError):
-                qual = "*"
-            else:
-                qual = "".join(chr(value + 33) for value in phred)
+            annotations = getattr(query, "annotations", {})
+            hard_clip_left = annotations.get("hard_clip_left")
+            hard_clip_right = annotations.get("hard_clip_right")
+            phred = getattr(query, "letter_annotations", {}).get("phred_quality")
+            qual = "*" if phred is None else "".join(chr(v + 33) for v in phred)
             query = query.seq
         qSize = len(query)
         try:
@@ -164,101 +268,28 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             coordinates = np.array(coordinates, np.intp)
             coordinates[:, 1] = qSize - coordinates[:, 1]
             hard_clip_left, hard_clip_right = hard_clip_right, hard_clip_left
+        flag |= getattr(alignment, "flag", 0)
         try:
-            flag |= alignment.flag
-        except AttributeError:
-            pass
-        try:
-            query = bytes(query)
+            query = str(bytes(query), "ASCII")
         except TypeError:  # string
             pass
         except UndefinedSequenceError:
             query = "*"
-        else:
-            query = str(query, "ASCII")
-        tStart, qStart = coordinates[0, :]
-        pos = tStart + 1  # 1-based coordinate
-        cigar = ""
-        if hard_clip_left is not None:
-            cigar += "%dH" % hard_clip_left
-        if qStart > 0:
-            cigar += "%dS" % qStart
+        pos = coordinates[0, 0] + 1  # 1-based coordinate
+        operations = getattr(alignment, "operations", None)
+        cigar = self._format_cigar(
+            coordinates, qSize, hard_clip_left, hard_clip_right, operations
+        )
+        mapq = getattr(alignment, "mapq", 255)  # 255 = not available
+        rnext = getattr(alignment, "rnext", "*")
+        if rnext == rname:
+            rnext = "="
         try:
-            operations = alignment.operations
-        except AttributeError:
-            operations = None
-            for tEnd, qEnd in coordinates[1:, :]:
-                tCount = tEnd - tStart
-                qCount = qEnd - qStart
-                if tCount == 0:
-                    cigar += "%dI" % qCount  # insertion to the reference
-                    qStart = qEnd
-                elif qCount == 0:
-                    cigar += "%dD" % tCount  # deletion from the reference
-                    tStart = tEnd
-                else:
-                    if tCount != qCount:
-                        raise ValueError("Unequal step sizes in alignment")
-                    cigar += "%dM" % tCount
-                    tStart = tEnd
-                    qStart = qEnd
-        else:
-            for operation, (tEnd, qEnd) in zip(operations, coordinates[1:, :]):
-                tCount = tEnd - tStart
-                qCount = qEnd - qStart
-                if tCount == 0:
-                    if operation != ord("I"):
-                        raise ValueError(
-                            "Expected operation 'I' for a step that consumes "
-                            "only the query, found '%c'" % operation
-                        )
-                    cigar += "%dI" % qCount  # insertion to the reference
-                    qStart = qEnd
-                elif qCount == 0:
-                    if operation == ord("N"):
-                        cigar += "%dN" % tCount  # skipped region from the reference
-                    elif operation == ord("D"):
-                        cigar += "%dD" % tCount  # deletion from the reference
-                    else:
-                        raise ValueError(f"Unexpected operation {operation}")
-                    tStart = tEnd
-                else:
-                    if tCount != qCount:
-                        raise ValueError("Unequal step sizes in alignment")
-                    if operation != ord("M"):
-                        raise ValueError(
-                            "Expected operation 'M' for a step that consumes "
-                            "both target and query, found '%c'" % operation
-                        )
-                    cigar += "%dM" % tCount
-                    tStart = tEnd
-                    qStart = qEnd
-        if qEnd < qSize:
-            cigar += "%dS" % (qSize - qEnd)
-        if hard_clip_right is not None:
-            cigar += "%dH" % hard_clip_right
-        try:
-            mapq = alignment.mapq
-        except AttributeError:
-            mapq = 255  # not available
-        try:
-            rnext = alignment.rnext
-        except AttributeError:
-            rnext = "*"
-        else:
-            if rnext == rname:
-                rnext = "="
-        try:
-            pnext = alignment.pnext
+            pnext = alignment.pnext + 1  # 1-based coordinates
         except AttributeError:
             pnext = 0
-        else:
-            pnext += 1  # 1-based coordinates
         if tlen is None:
-            try:
-                tlen = alignment.tlen
-            except AttributeError:
-                tlen = 0
+            tlen = getattr(alignment, "tlen", 0)
         fields = [
             qName,
             str(flag),
@@ -275,114 +306,20 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         if md is None:
             md = self.md
         if md is True:
-            if query == "*":
-                raise ValueError("requested MD tag with undefined sequence")
-            # calculate the MD tag from the alignment coordinates and sequences
-            tStart, qStart = coordinates[0, :]
-            number = 0
-            md = ""
-            if operations is None:
-                for tEnd, qEnd in coordinates[1:, :]:
-                    tCount = tEnd - tStart
-                    qCount = qEnd - qStart
-                    if tCount == 0:
-                        # insertion to the reference
-                        qStart = qEnd
-                    elif qCount == 0:
-                        if True:
-                            # deletion from the reference
-                            if number:
-                                md += str(number)
-                                number = 0
-                            md += "^" + target[tStart:tEnd]
-                        tStart = tEnd
-                    else:
-                        # alignment match
-                        if tCount != qCount:
-                            raise ValueError("Unequal step sizes in alignment")
-                        for tc, qc in zip(target[tStart:tEnd], query[qStart:qEnd]):
-                            if tc == qc:
-                                number += 1
-                            else:
-                                md += str(number) + tc
-                                number = 0
-                        tStart = tEnd
-                        qStart = qEnd
-                if number:
-                    md += str(number)
-            else:
-                for operation, (tEnd, qEnd) in zip(operations, coordinates[1:, :]):
-                    tCount = tEnd - tStart
-                    qCount = qEnd - qStart
-                    if tCount == 0:
-                        # insertion to the reference
-                        qStart = qEnd
-                    elif qCount == 0:
-                        if operation != ord("N"):
-                            # deletion from the reference
-                            if number:
-                                md += str(number)
-                                number = 0
-                            md += "^" + target[tStart:tEnd]
-                        tStart = tEnd
-                    else:
-                        # alignment match
-                        if tCount != qCount:
-                            raise ValueError("Unequal step sizes in alignment")
-                        for tc, qc in zip(target[tStart:tEnd], query[qStart:qEnd]):
-                            if tc == qc:
-                                number += 1
-                            else:
-                                md += str(number) + tc
-                                number = 0
-                        tStart = tEnd
-                        qStart = qEnd
-                if number:
-                    md += str(number)
-            field = "MD:Z:%s" % md
-            fields.append(field)
+            fields.append(self._calculate_md(coordinates, target, query, operations))
         try:
             score = alignment.score
         except AttributeError:
             pass
         else:
-            field = "AS:i:%.0f" % score
-            fields.append(field)
+            fields.append("AS:i:%.0f" % score)
         try:
-            annotations = alignment.annotations
+            alignment_annotations = alignment.annotations
         except AttributeError:
             pass
         else:
-            for key, value in annotations.items():
-                if isinstance(value, int):
-                    datatype = "i"
-                    value = str(value)
-                elif isinstance(value, float):
-                    datatype = "f"
-                    value = str(value)
-                elif isinstance(value, str):
-                    if len(value) == 1:
-                        datatype = "A"
-                    else:
-                        datatype = "Z"
-                elif isinstance(value, bytes):
-                    datatype = "H"
-                    value = "".join(map(str, value))
-                elif isinstance(value, np.array):
-                    datatype = "B"
-                    if np.issubdtype(value.dtype, np.integer):
-                        pass
-                    elif np.issubdtype(value.dtype, float):
-                        pass
-                    else:
-                        raise ValueError(
-                            f"Array of incompatible data type {value.dtype} in annotation '{key}'"
-                        )
-                    value = "".join(map(str, value))
-                field = f"{key}:{datatype}:{value}"
-                fields.append(field)
-        line = "\t".join(fields) + "\n"
-        return line
+            fields.extend(self._format_annotations(alignment_annotations))
+        return "\t".join(fields) + "\n"
 
     def write_alignments(self, stream, alignments):
         """Write alignments to the output file, and return the number of alignments."""
@@ -490,6 +427,43 @@ class AlignmentIterator(interfaces.AlignmentIterator):
 
     fmt = "SAM"
 
+    @staticmethod
+    def _parse_sq_header(fields):
+        annotations = {}
+        description = None
+        for field in fields:
+            key, value = field.split(":", 1)
+            if len(key) != 2:
+                raise ValueError(
+                    f"Expected a two-letter tag in @SQ header field "
+                    f"{field!r}, found {key!r}"
+                )
+            if key == "SN":
+                rname = value
+            elif key == "LN":
+                length = int(value)
+            elif key in _SQ_READ_TAGS:
+                annotations[_SQ_READ_TAGS[key]] = value
+            elif key == "AN":
+                annotations["names"] = value.split(",")
+            elif key == "DS":
+                description = value
+            elif key == "TP":
+                if value not in ("linear", "circular"):
+                    raise ValueError(
+                        f"Expected TP:linear or TP:circular in @SQ "
+                        f"header line, found {field!r}"
+                    )
+                annotations["topology"] = value
+            else:
+                annotations[key] = value
+        record = SeqRecord(
+            Seq(None, length=length), id=rname, description="", annotations=annotations
+        )
+        if description is not None:
+            record.description = description
+        return record
+
     def _read_header(self, stream):
         self.metadata = {}
         self.targets = []
@@ -499,52 +473,10 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 break
             fields = line[1:].strip().split("\t")
             tag = fields[0]
-            values = {}
             if tag == "SQ":
-                annotations = {}
-                description = None
-                for field in fields[1:]:
-                    key, value = field.split(":", 1)
-                    if len(key) != 2:
-                        raise ValueError(
-                            f"Expected a two-letter tag in @SQ header field "
-                            f"{field!r}, found {key!r}"
-                        )
-                    if key == "SN":
-                        rname = value
-                    elif key == "LN":
-                        length = int(value)
-                    elif key == "AH":
-                        annotations["alternate_locus"] = value
-                    elif key == "AN":
-                        annotations["names"] = value.split(",")
-                    elif key == "AS":
-                        annotations["assembly"] = value
-                    elif key == "DS":
-                        description = value
-                    elif key == "M5":
-                        annotations["MD5"] = value
-                    elif key == "SP":
-                        annotations["species"] = value
-                    elif key == "TP":
-                        if value not in ("linear", "circular"):
-                            raise ValueError(
-                                f"Expected TP:linear or TP:circular in @SQ "
-                                f"header line, found {field!r}"
-                            )
-                        annotations["topology"] = value
-                    elif key == "UR":
-                        annotations["URI"] = value
-                    else:
-                        annotations[key] = value
-                sequence = Seq(None, length=length)
-                record = SeqRecord(
-                    sequence, id=rname, description="", annotations=annotations
-                )
-                if description is not None:
-                    record.description = description
-                self.targets.append(record)
+                self.targets.append(self._parse_sq_header(fields[1:]))
             else:
+                values = {}
                 for field in fields[1:]:
                     key, value = field.split(":", 1)
                     if len(key) != 2:
@@ -556,12 +488,232 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 if tag == "HD":
                     self.metadata[tag] = values
                 else:
-                    if tag not in self.metadata:
-                        self.metadata[tag] = []
-                    self.metadata[tag].append(values)
+                    self.metadata.setdefault(tag, []).append(values)
         self._target_indices = {
             record.id: index for index, record in enumerate(self.targets)
         }
+
+    @staticmethod
+    def _parse_optional_tags(fields, qname):
+        md = None
+        score = None
+        annotations = {}
+        for field in fields:
+            tag, datatype, value = field.split(":", 2)
+            if tag == "AS":
+                if datatype != "i":
+                    raise ValueError(
+                        f"Expected type 'i' for tag AS of {qname}, found {field!r}"
+                    )
+                score = int(value)
+            elif tag == "MD":
+                if datatype != "Z":
+                    raise ValueError(
+                        f"Expected type 'Z' for tag MD of {qname}, found {field!r}"
+                    )
+                md = value
+            else:
+                if datatype == "i":
+                    value = int(value)
+                elif datatype == "f":
+                    value = float(value)
+                elif datatype in ("A", "Z"):  # string
+                    pass
+                elif datatype == "H":
+                    n = len(value)
+                    value = bytes(int(value[i : i + 2]) for i in range(0, n, 2))
+                elif datatype == "B":
+                    letter = value[0]
+                    if letter in "cCsSiI":
+                        dtype = int
+                    elif letter == "f":
+                        dtype = float
+                    else:
+                        raise ValueError(
+                            f"Unknown number type '{letter}' in tag '{field}'"
+                        )
+                    value = np.array(value[1:].split(","), dtype)
+                annotations[tag] = value
+        return md, score, annotations
+
+    @staticmethod
+    def _parse_cigar(cigar, target_pos, query=None):
+        query_pos = 0
+        coordinates = [[target_pos, query_pos]]
+        number = ""
+        operations = bytearray()
+        store_operations = False
+        hard_clip_left = None
+        hard_clip_right = None
+        collect_md = query is not None
+        target_pieces = [] if collect_md else None
+        starts = [target_pos] if collect_md else None
+        sizes = [] if collect_md else None
+        size = 0
+        q_idx = 0
+        for letter in cigar:
+            if letter in "M=X":
+                length = int(number)
+                target_pos += length
+                query_pos += length
+                if letter != "M":
+                    store_operations = True
+                if collect_md:
+                    target_pieces.append(query[q_idx : q_idx + length])
+                    q_idx += length
+                    size += length
+            elif letter == "I":
+                # I: insertion to the reference
+                length = int(number)
+                query_pos += length
+                if collect_md:
+                    q_idx += length
+            elif letter == "S":
+                # S: soft clipping
+                length = int(number)
+                if query_pos == 0:
+                    coordinates[0][1] += length
+                query_pos += length
+                if collect_md:
+                    q_idx += length
+                number = ""
+                continue
+            elif letter in "DN":
+                # D: deletion from the reference; N: skipped region
+                length = int(number)
+                target_pos += length
+                if letter == "N":
+                    store_operations = True
+                if collect_md:
+                    if letter == "D":
+                        size += length
+                    starts.append(target_pos)
+                    sizes.append(size)
+                    size = 0
+            elif letter == "H":  # hard clipping
+                if query_pos == 0:
+                    hard_clip_left = int(number)
+                else:
+                    hard_clip_right = int(number)
+                number = ""
+                continue
+            elif letter == "P":  # padding
+                raise NotImplementedError("padding operator is not yet implemented")
+            else:
+                number += letter
+                continue
+            coordinates.append([target_pos, query_pos])
+            operations.append(ord(letter))
+            number = ""
+        if collect_md:
+            sizes.append(size)
+            target_seq = "".join(target_pieces)
+        else:
+            target_seq = None
+        return (
+            coordinates,
+            operations,
+            store_operations,
+            query_pos,
+            hard_clip_left,
+            hard_clip_right,
+            target_seq,
+            starts,
+            sizes,
+        )
+
+    def _reconstruct_target_from_md(self, md, seq, rname, starts, sizes):
+        target_parts = []
+        seq_idx = 0
+        number = ""
+        letters = iter(md)
+        for letter in letters:
+            if letter in "ACGTNacgtn":
+                if number:
+                    step = int(number)
+                    target_parts.append(seq[seq_idx : seq_idx + step])
+                    seq_idx += step
+                    number = ""
+                target_parts.append(letter)
+                seq_idx += 1
+            elif letter == "^":
+                if number:
+                    step = int(number)
+                    target_parts.append(seq[seq_idx : seq_idx + step])
+                    seq_idx += step
+                    number = ""
+                for letter in letters:
+                    if letter not in "ACGTNacgtn":
+                        break
+                    target_parts.append(letter)
+                else:
+                    break
+                number = letter
+            else:
+                number += letter
+        if number:
+            step = int(number)
+            target_parts.append(seq[seq_idx : seq_idx + step])
+        reconstructed = "".join(target_parts)
+        rname_target = self.targets[self._target_indices[rname]]
+        length = len(rname_target.seq)
+        data = {}
+        index = 0
+        for start, size in zip(starts, sizes):
+            data[start] = reconstructed[index : index + size]
+            index += size
+        return SeqRecord._from_validated(
+            Seq(data, length=length),
+            rname_target.id,
+            rname_target.name,
+            rname_target.description,
+            annotations={
+                key: copy.copy(val) for key, val in rname_target.annotations.items()
+            },
+        )
+
+    def _get_target_record(self, rname):
+        index = self._target_indices.get(rname)
+        if index is None:
+            if self.targets:
+                raise ValueError(f"Found target {rname} missing from header")
+            return SeqRecord(None, id=rname, description="")
+        return self.targets[index]
+
+    @staticmethod
+    def _build_query_record(
+        query,
+        query_pos,
+        qname,
+        cigar,
+        flag,
+        strand,
+        hard_clip_left,
+        hard_clip_right,
+        qual,
+    ):
+        if query == "*":
+            sequence = Seq(None, length=query_pos)
+        else:
+            sequence = Seq(query)
+            if not (flag & 0x4):  # not unmapped
+                if len(query) != query_pos:
+                    raise ValueError(
+                        f"Expected {query_pos} letters in the sequence of "
+                        f"{qname} (from CIGAR {cigar}), found {len(query)}"
+                    )
+                if strand == "-":
+                    sequence = sequence.reverse_complement()
+        query_record = SeqRecord(sequence, id=qname, description="")
+        if hard_clip_left is not None:
+            query_record.annotations["hard_clip_left"] = hard_clip_left
+        if hard_clip_right is not None:
+            query_record.annotations["hard_clip_right"] = hard_clip_right
+        if qual != "*":
+            query_record.letter_annotations["phred_quality"] = [
+                ord(c) - 33 for c in qual
+            ]
+        return query_record
 
     def _read_next_alignment(self, stream):
         try:
@@ -588,276 +740,53 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             tlen = int(fields[8])
             query = fields[9]
             qual = fields[10]
-            md = None
-            score = None
-            annotations = {}
-            for field in fields[11:]:
-                tag, datatype, value = field.split(":", 2)
-                if tag == "AS":
-                    if datatype != "i":
-                        raise ValueError(
-                            f"Expected type 'i' for tag AS of {qname}, "
-                            f"found {field!r}"
-                        )
-                    score = int(value)
-                elif tag == "MD":
-                    if datatype != "Z":
-                        raise ValueError(
-                            f"Expected type 'Z' for tag MD of {qname}, "
-                            f"found {field!r}"
-                        )
-                    md = value
-                else:
-                    if datatype == "i":
-                        value = int(value)
-                    elif datatype == "f":
-                        value = float(value)
-                    elif datatype in ("A", "Z"):  # string
-                        pass
-                    elif datatype == "H":
-                        n = len(value)
-                        value = bytes(int(value[i : i + 2]) for i in range(0, n, 2))
-                    elif datatype == "B":
-                        letter = value[0]
-                        value = value[1:].split(",")
-                        if letter in "cCsSiI":
-                            dtype = int
-                        elif letter == "f":
-                            dtype = float
-                        else:
-                            raise ValueError(
-                                f"Unknown number type '{letter}' in tag '{field}'"
-                            )
-                        value = np.array(value, dtype)
-                    annotations[tag] = value
-            if flag & 0x10:
-                strand = "-"
-            else:
-                strand = "+"
+            md, score, annotations = self._parse_optional_tags(fields[11:], qname)
+            strand = "-" if (flag & 0x10) else "+"
             hard_clip_left = None
             hard_clip_right = None
             store_operations = False
+            query_pos = 0
             if flag & 0x4:  # unmapped
                 target = None
                 coordinates = None
-            elif md is None:
-                query_pos = 0
-                coordinates = [[target_pos, query_pos]]
-                number = ""
-                operations = bytearray()
-                for letter in cigar:
-                    if letter == "M":
-                        # M: alignment match
-                        length = int(number)
-                        target_pos += length
-                        query_pos += length
-                    elif letter in "=X":
-                        # =: sequence match
-                        # X: sequence mismatch
-                        length = int(number)
-                        target_pos += length
-                        query_pos += length
-                        store_operations = True
-                    elif letter == "I":
-                        # I: insertion to the reference
-                        length = int(number)
-                        query_pos += length
-                    elif letter == "S":
-                        # S: soft clipping
-                        length = int(number)
-                        if query_pos == 0:
-                            coordinates[0][1] += length
-                        query_pos += length
-                        number = ""
-                        continue
-                    elif letter == "D":
-                        # D: deletion from the reference
-                        length = int(number)
-                        target_pos += length
-                    elif letter == "N":
-                        # N: skipped region from the reference
-                        length = int(number)
-                        target_pos += length
-                        store_operations = True
-                    elif letter == "H":  # hard clipping
-                        if query_pos == 0:
-                            hard_clip_left = int(number)
-                        else:
-                            hard_clip_right = int(number)
-                        number = ""
-                        continue
-                    elif letter == "P":  # padding
-                        raise NotImplementedError(
-                            "padding operator is not yet implemented"
-                        )
-                    else:
-                        number += letter
-                        continue
-                    coordinates.append([target_pos, query_pos])
-                    operations.append(ord(letter))
-                    number = ""
-                index = self._target_indices.get(rname)
-                if index is None:
-                    if self.targets:
-                        raise ValueError(f"Found target {rname} missing from header")
-                    target = SeqRecord(None, id=rname, description="")
-                else:
-                    target = self.targets[index]
             else:
-                query_pos = 0
-                coordinates = [[target_pos, query_pos]]
-                seq = query
-                target = ""
-                starts = [target_pos]
-                size = 0
-                sizes = []
-                number = ""
-                operations = bytearray()
-                for letter in cigar:
-                    if letter in "M":
-                        # M: alignment match
-                        length = int(number)
-                        target_pos += length
-                        query_pos += length
-                        target += seq[:length]
-                        seq = seq[length:]
-                        size += length
-                    elif letter in "=X":
-                        # =: sequence match
-                        # X: sequence mismatch
-                        length = int(number)
-                        target_pos += length
-                        query_pos += length
-                        target += seq[:length]
-                        seq = seq[length:]
-                        size += length
-                        store_operations = True
-                    elif letter == "I":
-                        # I: insertion to the reference
-                        length = int(number)
-                        query_pos += length
-                        seq = seq[length:]
-                    elif letter == "S":
-                        # S: soft clipping
-                        length = int(number)
-                        if query_pos == 0:
-                            coordinates[0][1] += length
-                        query_pos += length
-                        seq = seq[length:]
-                        number = ""
-                        continue
-                    elif letter == "D":  # deletion from the reference
-                        length = int(number)
-                        target_pos += length
-                        size += length
-                        starts.append(target_pos)
-                        sizes.append(size)
-                        size = 0
-                    elif letter == "N":  # skipped region from the reference
-                        length = int(number)
-                        target_pos += length
-                        starts.append(target_pos)
-                        sizes.append(size)
-                        size = 0
-                        store_operations = True
-                    elif letter == "H":
-                        # hard clipping (clipped sequences not present in sequence)
-                        if query_pos == 0:
-                            hard_clip_left = int(number)
-                        else:
-                            hard_clip_right = int(number)
-                        number = ""
-                        continue
-                    elif letter == "P":  # padding
-                        raise NotImplementedError(
-                            "padding operator is not yet implemented"
-                        )
-                    else:
-                        number += letter
-                        continue
-                    coordinates.append([target_pos, query_pos])
-                    operations.append(ord(letter))
-                    number = ""
-                sizes.append(size)
-                seq = target
-                target = ""
-                number = ""
-                letters = iter(md)
-                for letter in letters:
-                    if letter in "ACGTNacgtn":
-                        if number:
-                            number = int(number)
-                            target += seq[:number]
-                            seq = seq[number:]
-                            number = ""
-                        target += letter
-                        seq = seq[1:]
-                    elif letter == "^":
-                        if number:
-                            number = int(number)
-                            target += seq[:number]
-                            seq = seq[number:]
-                            number = ""
-                        for letter in letters:
-                            if letter not in "ACGTNacgtn":
-                                break
-                            target += letter
-                        else:
-                            break
-                        number = letter
-                    else:
-                        number += letter
-                if number:
-                    number = int(number)
-                    target += seq[:number]
-                seq = target
-                rname_target = self.targets[self._target_indices[rname]]
-                length = len(rname_target.seq)
-                data = {}
-                index = 0
-                for start, size in zip(starts, sizes):
-                    data[start] = seq[index : index + size]
-                    index += size
-
-                target = SeqRecord._from_validated(
-                    Seq(data, length=length),
-                    rname_target.id,
-                    rname_target.name,
-                    rname_target.description,
-                    annotations={
-                        key: copy.copy(val)
-                        for key, val in rname_target.annotations.items()
-                    },
+                (
+                    coordinates,
+                    operations,
+                    store_operations,
+                    query_pos,
+                    hard_clip_left,
+                    hard_clip_right,
+                    target_seq,
+                    starts,
+                    sizes,
+                ) = self._parse_cigar(
+                    cigar, target_pos, query=query if md is not None else None
                 )
-            if coordinates is not None:
+                target = (
+                    self._get_target_record(rname)
+                    if md is None
+                    else self._reconstruct_target_from_md(
+                        md, target_seq, rname, starts, sizes
+                    )
+                )
                 coordinates = np.array(coordinates, np.intp).transpose()
                 if strand == "-":
                     coordinates[1, :] = query_pos - coordinates[1, :]
-            if query == "*":
-                length = query_pos
-                sequence = Seq(None, length=length)
-            else:
-                sequence = Seq(query)
-                if not (flag & 0x4):  # not unmapped
-                    if len(query) != query_pos:
-                        raise ValueError(
-                            f"Expected {query_pos} letters in the sequence of "
-                            f"{qname} (from CIGAR {cigar}), found {len(query)}"
-                        )
-                    if strand == "-":
-                        sequence = sequence.reverse_complement()
-            query = SeqRecord(sequence, id=qname, description="")
             if strand == "-":
                 hard_clip_left, hard_clip_right = hard_clip_right, hard_clip_left
-            if hard_clip_left is not None:
-                query.annotations["hard_clip_left"] = hard_clip_left
-            if hard_clip_right is not None:
-                query.annotations["hard_clip_right"] = hard_clip_right
-            if qual != "*":
-                phred = [ord(c) - 33 for c in qual]
-                query.letter_annotations["phred_quality"] = phred
-            records = [target, query]
-            alignment = Alignment(records, coordinates)
+            query_record = self._build_query_record(
+                query,
+                query_pos,
+                qname,
+                cigar,
+                flag,
+                strand,
+                hard_clip_left,
+                hard_clip_right,
+                qual,
+            )
+            alignment = Alignment([target, query_record], coordinates)
             alignment.flag = flag
             if mapq != 255:
                 alignment.mapq = mapq

@@ -99,6 +99,30 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 
+class _StockholmState:
+    """Mutable parse state for a single Stockholm alignment (PRIVATE)."""
+
+    def __init__(self):
+        self.records = []
+        # The aligned sequences may be split over several blocks, each
+        # listing every sequence once; store the pieces of each
+        # sequence, and the width of each block, as they are read.
+        self.aligned_sequences = {}  # seqname -> list of pieces
+        self.widths = []  # of each block
+        self.seqname = None  # of the last sequence line, which #=GR follows
+        self.gr_features = set()  # of the #=GR lines read for it so far
+        self.operations = bytearray()
+        self.references = []
+        self.reference_comments = []
+        self.database_references = []
+        self.nested_domains = []
+        self.gf = defaultdict(list)
+        self.gc = {}
+        self.gc_widths = defaultdict(list)  # of the pieces of each feature
+        self.gs = defaultdict(lambda: {"DR": []})
+        self.gr = defaultdict(lambda: defaultdict(str))
+
+
 class AlignmentIterator(interfaces.AlignmentIterator):
     """Alignment iterator for alignment files in the Stockholm format.
 
@@ -328,288 +352,285 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 f"{len(aligned_sequences)} sequences once"
             )
 
+    @staticmethod
+    def _parse_sequence_line(line, state):
+        # Format: "<seqname> <sequence>"
+        try:
+            seqname, aligned_sequence = line.split(None, 1)
+        except ValueError:
+            # This might be someone attempting to store a zero length sequence?
+            raise ValueError(
+                "Could not split line into sequence name and aligned sequence:\n" + line
+            ) from None
+        pieces = state.aligned_sequences.setdefault(seqname, [])
+        if len(pieces) == len(state.widths):
+            # This sequence has a piece in every block read so far,
+            # so it starts a new block; the previous one must be
+            # complete. The first sequence line starts the first.
+            AlignmentIterator._check_blocks_complete(
+                state.aligned_sequences, state.widths
+            )
+            state.widths.append(len(aligned_sequence))
+            state.operations.extend(b"M" * len(aligned_sequence))
+        elif len(aligned_sequence) != state.widths[-1]:
+            raise ValueError(
+                f"Aligned sequence {seqname} consists of {len(aligned_sequence)} "
+                f"letters, expected {state.widths[-1]} letters"
+            )
+        offset = len(state.operations) - state.widths[-1]  # columns before this block
+        for i, letter in enumerate(aligned_sequence, offset):
+            if letter == "-":
+                if state.operations[i] == ord("I"):
+                    raise ValueError(
+                        f"Expected '.' in insert column {i + 1} of "
+                        f"{seqname}, as in earlier sequences; found '-'"
+                    )
+                state.operations[i] = ord("D")  # deletion
+            elif letter == ".":
+                if state.operations[i] == ord("D"):
+                    raise ValueError(
+                        f"Expected '-' in match column {i + 1} of "
+                        f"{seqname}, as in earlier sequences; found '.'"
+                    )
+                state.operations[i] = ord("I")  # insertion
+        if not pieces:  # the first block introduces the sequences
+            state.records.append(SeqRecord(None, id=seqname, description=""))
+        pieces.append(aligned_sequence.replace(".", "-"))
+        state.seqname = seqname
+        state.gr_features = set()
+
+    @staticmethod
+    def _parse_gf_line(line, state):
+        # Generic per-File annotation, free text
+        # Format: #=GF <feature> <free text>
+        try:
+            feature, text = line[5:].strip().split(None, 1)
+        except ValueError:
+            raise ValueError(
+                f"Expected '#=GF <feature> <text>', found:\n{line}"
+            ) from None
+        # These features add to the reference, database reference or
+        # nested domain that the last RN, DR or NE line started.
+        opener, started = {
+            "RM": ("RN", state.references),
+            "RT": ("RN", state.references),
+            "RA": ("RN", state.references),
+            "RL": ("RN", state.references),
+            "DC": ("DR", state.database_references),
+            "NL": ("NE", state.nested_domains),
+        }.get(feature, (None, True))
+        if not started:
+            raise ValueError(f"Expected a #=GF {opener} line before:\n{line}")
+        if feature == "RN":
+            if not (text.startswith("[") and text.endswith("]")):
+                raise ValueError(
+                    f"Expected a reference number in square brackets, found:\n{line}"
+                )
+            reference = defaultdict(list)
+            reference["number"] = int(text[1:-1])
+            if state.reference_comments:
+                reference["comment"] = " ".join(state.reference_comments)
+                state.reference_comments = []
+            state.references.append(reference)
+        elif feature == "RM":
+            reference = state.references[-1]
+            if reference["medline"]:
+                raise ValueError(
+                    f"Expected one #=GF RM line for reference "
+                    f"{reference['number']}, found a second one:\n{line}"
+                )
+            reference["medline"] = text
+        elif feature in ("RT", "RA", "RL"):
+            key = {"RT": "title", "RA": "author", "RL": "location"}[feature]
+            state.references[-1][key].append(text)
+        elif feature == "RC":
+            state.reference_comments.append(text)
+        elif feature == "DR":
+            state.database_references.append({"reference": text})
+        elif feature == "DC":
+            database_reference = state.database_references[-1]
+            if "comment" in database_reference:
+                raise ValueError(
+                    f"Expected one #=GF DC line for database reference "
+                    f"{database_reference['reference']}, found a second one:\n{line}"
+                )
+            database_reference["comment"] = text
+        elif feature == "NE":
+            state.nested_domains.append({"accession": text})
+        elif feature == "NL":
+            nested_domain = state.nested_domains[-1]
+            if "location" in nested_domain:
+                raise ValueError(
+                    f"Expected one #=GF NL line for nested domain "
+                    f"{nested_domain['accession']}, found a second one:\n{line}"
+                )
+            nested_domain["location"] = text
+        else:
+            # Each feature key could be used more than once,
+            # so store the entries as a list of strings.
+            state.gf[feature].append(text)
+
+    @staticmethod
+    def _parse_gc_line(line, state):
+        # Generic per-Column annotation, exactly 1 char per column
+        # Format: "#=GC <feature> <exactly 1 char per column>"
+        try:
+            feature, text = line[5:].strip().split(None, 2)
+        except ValueError:
+            raise ValueError(
+                f"Expected '#=GC <feature> <annotation>', found:\n{line}"
+            ) from None
+        text = text.strip()
+        state.gc[feature] = state.gc.get(feature, "") + text
+        # Might be interleaved blocks; the widths are checked at //
+        state.gc_widths[feature].append(len(text))
+
+    @staticmethod
+    def _parse_gs_line(line, state):
+        # Generic per-Sequence annotation, free text
+        # Format: "#=GS <seqname> <feature> <free text>"
+        # Not state.seqname: a #=GS line may name another sequence, and
+        # must not break the link from a sequence line to its #=GR.
+        try:
+            name, feature, text = line[5:].strip().split(None, 2)
+        except ValueError:
+            # Free text can sometimes be empty, which a one line split throws an error for.
+            # See https://github.com/biopython/biopython/issues/2982 for more details
+            try:
+                name, feature = line[5:].strip().split(None, 1)
+            except ValueError:
+                raise ValueError(
+                    f"Expected '#=GS <seqname> <feature> <text>', found:\n{line}"
+                ) from None
+            text = ""
+        if feature == "DR":
+            state.gs[name][feature].append(text)
+        else:
+            if feature in state.gs[name]:
+                raise ValueError(
+                    f"Expected one #=GS {feature} line for {name}, "
+                    f"found a second one:\n{line}"
+                )
+            state.gs[name][feature] = text
+
+    @staticmethod
+    def _parse_gr_line(line, state):
+        # Generic per-Sequence AND per-Column markup
+        # Format: "#=GR <seqname> <feature> <exactly 1 char per column>"
+        terms = line[5:].split(None, 2)
+        if len(terms) != 3:
+            raise ValueError(
+                f"Expected '#=GR <seqname> <feature> <annotation>', found:\n{line}"
+            )
+        if terms[0] != state.seqname:
+            raise ValueError(
+                f"Expected #=GR line for {state.seqname} (the preceding "
+                f"sequence), found:\n{line}"
+            )
+        feature = terms[1]
+        if feature in state.gr_features:
+            raise ValueError(
+                f"Expected one #=GR {feature} line for {state.seqname} in "
+                f"this block, found a second one:\n{line}"
+            )
+        state.gr_features.add(feature)
+        text = terms[2].strip()
+        if len(text) != state.widths[-1]:  # the width of seqname's block
+            raise ValueError(
+                f"#=GR {feature} line of {state.seqname} has length "
+                f"{len(text)}, expected {state.widths[-1]}"
+            )
+        state.gr[state.seqname][feature] += text  # append to any previous piece
+
+    @classmethod
+    def _finalize_alignment(cls, state):
+        if not state.aligned_sequences:
+            raise ValueError("Found '//' before any sequence lines")
+        cls._check_blocks_complete(state.aligned_sequences, state.widths)
+        for feature, lengths in state.gc_widths.items():
+            # A #=GC line may come before or after the sequences of
+            # its block, so match the pieces to the blocks by order.
+            if lengths != state.widths:
+                raise ValueError(
+                    f"#=GC {feature} lines have lengths {lengths}, "
+                    f"expected the block widths {state.widths}"
+                )
+        aligned_sequences = [
+            "".join(pieces) for pieces in state.aligned_sequences.values()
+        ]
+        aligned_sequences = np.array(
+            [np.frombuffer(row.encode(), np.int8) for row in aligned_sequences]
+        )
+        skipped_columns = np.nonzero((aligned_sequences == ord("-")).all(0))[0]
+        aligned_sequences = np.delete(aligned_sequences, skipped_columns, 1)
+        aligned_sequences = [row.tobytes() for row in aligned_sequences]
+        sequences, coordinates = Alignment.parse_printed_alignment(aligned_sequences)
+        for sequence, record in zip(sequences, state.records):
+            record.seq = Seq(sequence)
+        alignment = Alignment(state.records, coordinates)
+        for index in sorted(skipped_columns, reverse=True):
+            del state.operations[index]
+        alignment.operations = state.operations
+        alignment.annotations = {}
+        if state.references:
+            alignment.annotations["references"] = [
+                {
+                    **reference,
+                    "title": " ".join(reference["title"]),
+                    "author": " ".join(reference["author"]),
+                    "location": " ".join(reference["location"]),
+                }
+                for reference in state.references
+            ]
+        if state.database_references:
+            alignment.annotations["database references"] = state.database_references
+        if state.nested_domains:
+            alignment.annotations["nested domains"] = state.nested_domains
+        rows, _columns = alignment.shape
+        cls._store_per_file_annotations(alignment, state.gf, rows)
+        cls._store_per_column_annotations(alignment, state.gc, skipped_columns)
+        cls._store_per_sequence_annotations(alignment, state.gs)
+        cls._store_per_sequence_and_per_column_annotations(
+            alignment, state.gr, aligned_sequences, skipped_columns
+        )
+        return alignment
+
     def _read_next_alignment(self, stream):
-        records = None  # until the header starts an alignment
+        state = None  # until the header starts an alignment
+        markup_handlers = {
+            "#=GF": self._parse_gf_line,
+            "#=GC": self._parse_gc_line,
+            "#=GS": self._parse_gs_line,
+            "#=GR": self._parse_gr_line,
+        }
         for line in stream:
             line = line.strip()
             if not line:
                 continue
-            elif line == "# STOCKHOLM 1.0":
-                if records is not None:
+            if line == "# STOCKHOLM 1.0":
+                if state is not None:
                     raise ValueError(
                         "Expected '//' to end the alignment, found the next "
                         "'# STOCKHOLM 1.0' header"
                     )
-                # Starting a new alignment
-                records = []
-                # The aligned sequences may be split over several blocks, each
-                # listing every sequence once; store the pieces of each
-                # sequence, and the width of each block, as they are read.
-                aligned_sequences = {}  # seqname -> list of pieces
-                widths = []  # of each block
-                seqname = None  # of the last sequence line, which #=GR follows
-                gr_features = set()  # of the #=GR lines read for it so far
-                operations = bytearray()
-                references = []
-                reference_comments = []
-                database_references = []
-                nested_domains = []
-                gf = defaultdict(list)
-                gc = {}
-                gc_widths = defaultdict(list)  # of the pieces of each feature
-                gs = defaultdict(lambda: {"DR": []})
-                gr = defaultdict(lambda: defaultdict(str))
-            elif records is None:
+                state = _StockholmState()
+            elif state is None:
                 if line.startswith("#") and not line.startswith("#="):
                     continue  # a comment outside an alignment
                 raise ValueError(
                     f"Expected the '# STOCKHOLM 1.0' header, found:\n{line}"
                 )
             elif line == "//":
-                # Reached the end of the alignment.
-                if not aligned_sequences:
-                    raise ValueError("Found '//' before any sequence lines")
-                AlignmentIterator._check_blocks_complete(aligned_sequences, widths)
-                for feature, lengths in gc_widths.items():
-                    # A #=GC line may come before or after the sequences of
-                    # its block, so match the pieces to the blocks by order.
-                    if lengths != widths:
-                        raise ValueError(
-                            f"#=GC {feature} lines have lengths {lengths}, "
-                            f"expected the block widths {widths}"
-                        )
-                aligned_sequences = [
-                    "".join(pieces) for pieces in aligned_sequences.values()
-                ]
-                aligned_sequences = np.array(
-                    [np.frombuffer(row.encode(), np.int8) for row in aligned_sequences]
-                )
-                skipped_columns = np.nonzero((aligned_sequences == ord("-")).all(0))[0]
-                aligned_sequences = np.delete(aligned_sequences, skipped_columns, 1)
-                aligned_sequences = [row.tobytes() for row in aligned_sequences]
-                sequences, coordinates = Alignment.parse_printed_alignment(
-                    aligned_sequences
-                )
-                for sequence, record in zip(sequences, records):
-                    record.seq = Seq(sequence)
-                alignment = Alignment(records, coordinates)
-                for index in sorted(skipped_columns, reverse=True):
-                    del operations[index]
-                alignment.operations = operations
-                alignment.annotations = {}
-                if references:
-                    alignment.annotations["references"] = []
-                    for reference in references:
-                        reference = dict(reference)
-                        reference["title"] = " ".join(reference["title"])
-                        reference["author"] = " ".join(reference["author"])
-                        reference["location"] = " ".join(reference["location"])
-                        alignment.annotations["references"].append(reference)
-                if database_references:
-                    alignment.annotations["database references"] = database_references
-                if nested_domains:
-                    alignment.annotations["nested domains"] = nested_domains
-                rows, columns = alignment.shape
-                AlignmentIterator._store_per_file_annotations(alignment, gf, rows)
-                AlignmentIterator._store_per_column_annotations(
-                    alignment, gc, skipped_columns
-                )
-                AlignmentIterator._store_per_sequence_annotations(alignment, gs)
-                AlignmentIterator._store_per_sequence_and_per_column_annotations(
-                    alignment, gr, aligned_sequences, skipped_columns
-                )
-                return alignment
+                return self._finalize_alignment(state)
             elif not line.startswith("#"):
-                # Sequence
-                # Format: "<seqname> <sequence>"
-                try:
-                    seqname, aligned_sequence = line.split(None, 1)
-                except ValueError:
-                    # This might be someone attempting to store a zero length sequence?
-                    raise ValueError(
-                        "Could not split line into sequence name and aligned sequence:\n"
-                        + line
-                    ) from None
-                pieces = aligned_sequences.setdefault(seqname, [])
-                if len(pieces) == len(widths):
-                    # This sequence has a piece in every block read so far,
-                    # so it starts a new block; the previous one must be
-                    # complete. The first sequence line starts the first.
-                    AlignmentIterator._check_blocks_complete(aligned_sequences, widths)
-                    widths.append(len(aligned_sequence))
-                    operations.extend(b"M" * len(aligned_sequence))
-                elif len(aligned_sequence) != widths[-1]:
-                    raise ValueError(
-                        f"Aligned sequence {seqname} consists of {len(aligned_sequence)} letters, expected {widths[-1]} letters"
-                    )
-                offset = len(operations) - widths[-1]  # columns before this block
-                for i, letter in enumerate(aligned_sequence, offset):
-                    if letter == "-":
-                        if operations[i] == ord("I"):
-                            raise ValueError(
-                                f"Expected '.' in insert column {i + 1} of "
-                                f"{seqname}, as in earlier sequences; found '-'"
-                            )
-                        operations[i] = ord("D")  # deletion
-                    elif letter == ".":
-                        if operations[i] == ord("D"):
-                            raise ValueError(
-                                f"Expected '-' in match column {i + 1} of "
-                                f"{seqname}, as in earlier sequences; found '.'"
-                            )
-                        operations[i] = ord("I")  # insertion
-                if not pieces:  # the first block introduces the sequences
-                    record = SeqRecord(None, id=seqname, description="")
-                    records.append(record)
-                pieces.append(aligned_sequence.replace(".", "-"))
-                gr_features = set()
-            # The markup tag is followed by a space or a tab; compare it
-            # without that, so that a bare tag is not taken for a comment.
-            elif line[:5].rstrip() == "#=GF":
-                # Generic per-File annotation, free text
-                # Format: #=GF <feature> <free text>
-                try:
-                    feature, text = line[5:].strip().split(None, 1)
-                except ValueError:
-                    raise ValueError(
-                        f"Expected '#=GF <feature> <text>', found:\n{line}"
-                    ) from None
-                # These features add to the reference, database reference or
-                # nested domain that the last RN, DR or NE line started.
-                opener, started = {
-                    "RM": ("RN", references),
-                    "RT": ("RN", references),
-                    "RA": ("RN", references),
-                    "RL": ("RN", references),
-                    "DC": ("DR", database_references),
-                    "NL": ("NE", nested_domains),
-                }.get(feature, (None, True))
-                if not started:
-                    raise ValueError(f"Expected a #=GF {opener} line before:\n{line}")
-                if feature == "RN":
-                    if not (text.startswith("[") and text.endswith("]")):
-                        raise ValueError(
-                            f"Expected a reference number in square brackets, "
-                            f"found:\n{line}"
-                        )
-                    number = int(text[1:-1])
-                    reference = defaultdict(list)
-                    reference["number"] = number
-                    if reference_comments:
-                        reference["comment"] = " ".join(reference_comments)
-                        reference_comments = []
-                    references.append(reference)
-                elif feature == "RM":
-                    if reference["medline"]:
-                        raise ValueError(
-                            f"Expected one #=GF RM line for reference "
-                            f"{reference['number']}, found a second one:\n{line}"
-                        )
-                    reference["medline"] = text
-                elif feature == "RT":
-                    reference["title"].append(text)
-                elif feature == "RA":
-                    reference["author"].append(text)
-                elif feature == "RL":
-                    reference["location"].append(text)
-                elif feature == "RC":
-                    reference_comments.append(text)
-                elif feature == "DR":
-                    database_reference = {"reference": text}
-                    database_references.append(database_reference)
-                elif feature == "DC":
-                    if "comment" in database_reference:
-                        raise ValueError(
-                            f"Expected one #=GF DC line for database reference "
-                            f"{database_reference['reference']}, found a second "
-                            f"one:\n{line}"
-                        )
-                    database_reference["comment"] = text
-                elif feature == "NE":
-                    nested_domain = {"accession": text}
-                    nested_domains.append(nested_domain)
-                elif feature == "NL":
-                    if "location" in nested_domain:
-                        raise ValueError(
-                            f"Expected one #=GF NL line for nested domain "
-                            f"{nested_domain['accession']}, found a second "
-                            f"one:\n{line}"
-                        )
-                    nested_domain["location"] = text
-                else:
-                    # Each feature key could be used more than once,
-                    # so store the entries as a list of strings.
-                    gf[feature].append(text)
-            elif line[:5].rstrip() == "#=GC":
-                # Generic per-Column annotation, exactly 1 char per column
-                # Format: "#=GC <feature> <exactly 1 char per column>"
-                try:
-                    feature, text = line[5:].strip().split(None, 2)
-                except ValueError:
-                    raise ValueError(
-                        f"Expected '#=GC <feature> <annotation>', found:\n{line}"
-                    ) from None
-                if feature not in gc:
-                    gc[feature] = ""
-                gc[feature] += text.strip()  # append to any previous entry
-                # Might be interleaved blocks; the widths are checked at //
-                gc_widths[feature].append(len(text.strip()))
-            elif line[:5].rstrip() == "#=GS":
-                # Generic per-Sequence annotation, free text
-                # Format: "#=GS <seqname> <feature> <free text>"
-                # Not seqname: a #=GS line may name another sequence, and
-                # must not break the link from a sequence line to its #=GR.
-                try:
-                    name, feature, text = line[5:].strip().split(None, 2)
-                except ValueError:
-                    # Free text can sometimes be empty, which a one line split throws an error for.
-                    # See https://github.com/biopython/biopython/issues/2982 for more details
-                    try:
-                        name, feature = line[5:].strip().split(None, 1)
-                    except ValueError:
-                        raise ValueError(
-                            f"Expected '#=GS <seqname> <feature> <text>', "
-                            f"found:\n{line}"
-                        ) from None
-                    text = ""
-                if feature == "DR":
-                    gs[name][feature].append(text)
-                else:
-                    if feature in gs[name]:
-                        raise ValueError(
-                            f"Expected one #=GS {feature} line for {name}, "
-                            f"found a second one:\n{line}"
-                        )
-                    gs[name][feature] = text
-            elif line[:5].rstrip() == "#=GR":
-                # Generic per-Sequence AND per-Column markup
-                # Format: "#=GR <seqname> <feature> <exactly 1 char per column>"
-                terms = line[5:].split(None, 2)
-                if len(terms) != 3:
-                    raise ValueError(
-                        "Expected '#=GR <seqname> <feature> <annotation>', "
-                        f"found:\n{line}"
-                    )
-                if terms[0] != seqname:
-                    raise ValueError(
-                        f"Expected #=GR line for {seqname} (the preceding "
-                        f"sequence), found:\n{line}"
-                    )
-                feature = terms[1]
-                if feature in gr_features:
-                    raise ValueError(
-                        f"Expected one #=GR {feature} line for {seqname} in "
-                        f"this block, found a second one:\n{line}"
-                    )
-                gr_features.add(feature)
-                text = terms[2].strip()
-                if len(text) != widths[-1]:  # the width of seqname's block
-                    raise ValueError(
-                        f"#=GR {feature} line of {seqname} has length "
-                        f"{len(text)}, expected {widths[-1]}"
-                    )
-                gr[seqname][feature] += text  # append to any previous piece
-        if records is not None:
+                self._parse_sequence_line(line, state)
+            else:
+                # The markup tag is followed by a space or a tab; compare it
+                # without that, so that a bare tag is not taken for a comment.
+                handler = markup_handlers.get(line[:5].rstrip())
+                if handler is not None:
+                    handler(line, state)
+        if state is not None:
             raise ValueError("Expected '//' to end the alignment, found end of file")
 
 
@@ -623,6 +644,56 @@ class AlignmentWriter(interfaces.AlignmentWriter):
 
     fmt = "Stockholm"
 
+    def _format_gf_annotations(self, alignment_annotations, rows):
+        lines = []
+        # #=GF Above the alignment; alignment.annotations
+        for key, feature in self.gf_mapping.items():
+            if key == "comment":
+                # write this last
+                continue
+            value = alignment_annotations.get(key)
+            if value is not None:
+                if key in ("author", "wikipedia"):
+                    for item in value:
+                        lines.append(f"#=GF {feature}   {item}\n")
+                else:
+                    lines.append(f"#=GF {feature}   {value}\n")
+        for nested_domain in alignment_annotations.get("nested domains") or ():
+            if (accession := nested_domain.get("accession")) is not None:
+                lines.append(f"#=GF NE   {accession}\n")
+            if (location := nested_domain.get("location")) is not None:
+                lines.append(f"#=GF NL   {location}\n")
+        for reference in alignment_annotations.get("references") or ():
+            lines.append(
+                AlignmentWriter._format_long_text(
+                    "#=GF RC   ", reference.get("comment")
+                )
+            )
+            lines.append(f"#=GF RN   [{reference['number']}]\n")
+            lines.append(f"#=GF RM   {reference['medline']}\n")
+            lines.append(
+                AlignmentWriter._format_long_text("#=GF RT   ", reference["title"])
+            )
+            lines.append(f"#=GF RA   {reference['author']}\n")
+            lines.append(f"#=GF RL   {reference['location']}\n")
+        for database_reference in (
+            alignment_annotations.get("database references") or ()
+        ):
+            lines.append(f"#=GF DR   {database_reference['reference']}\n")
+            if (comment := database_reference.get("comment")) is not None:
+                lines.append(f"#=GF DC   {comment}\n")
+        if (comment := alignment_annotations.get("comment")) is not None:
+            prefix = "#=GF %s   " % self.gf_mapping["comment"]
+            lines.append(AlignmentWriter._format_long_text(prefix, comment))
+        known_extra = {"nested domains", "references", "database references"}
+        for key in alignment_annotations:
+            if key not in self.gf_mapping and key not in known_extra:
+                raise ValueError(
+                    "Unknown annotation %s found in alignment.annotations" % key
+                )
+        lines.append("#=GF SQ   %i\n" % rows)
+        return lines
+
     def format_alignment(self, alignment):
         """Return a string with a single alignment in the Stockholm format."""
         rows, columns = alignment.shape
@@ -632,70 +703,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         if columns == 0:
             raise ValueError("Non-empty sequences are required")
 
-        try:
-            alignment_annotations = alignment.annotations
-        except AttributeError:
-            alignment_annotations = {}
-        lines = []
-        lines.append("# STOCKHOLM 1.0\n")
-        # #=GF Above the alignment; alignment.annotations
-        for key, feature in self.gf_mapping.items():
-            if key == "comment":
-                # write this last
-                continue
-            value = alignment_annotations.get(key)
-            if value is not None:
-                feature = self.gf_mapping[key]
-                if key in ("author", "wikipedia"):
-                    for item in value:
-                        lines.append(f"#=GF {feature}   {item}\n")
-                else:
-                    lines.append(f"#=GF {feature}   {value}\n")
-        nested_domains = alignment_annotations.get("nested domains")
-        if nested_domains is not None:
-            for nested_domain in nested_domains:
-                accession = nested_domain.get("accession")
-                if accession is not None:
-                    lines.append(f"#=GF NE   {accession}\n")
-                location = nested_domain.get("location")
-                if location is not None:
-                    lines.append(f"#=GF NL   {location}\n")
-        references = alignment_annotations.get("references")
-        if references is not None:
-            for reference in references:
-                comment = reference.get("comment")
-                lines.append(AlignmentWriter._format_long_text("#=GF RC   ", comment))
-                lines.append(f"#=GF RN   [{reference['number']}]\n")
-                lines.append(f"#=GF RM   {reference['medline']}\n")
-                title = reference["title"]
-                lines.append(AlignmentWriter._format_long_text("#=GF RT   ", title))
-                lines.append(f"#=GF RA   {reference['author']}\n")
-                lines.append(f"#=GF RL   {reference['location']}\n")
-        database_references = alignment_annotations.get("database references")
-        if database_references is not None:
-            for database_reference in database_references:
-                lines.append(f"#=GF DR   {database_reference['reference']}\n")
-                comment = database_reference.get("comment")
-                if comment is not None:
-                    lines.append(f"#=GF DC   {comment}\n")
-        key = "comment"
-        value = alignment_annotations.get(key)
-        if value is not None:
-            prefix = "#=GF %s   " % self.gf_mapping[key]
-            lines.append(AlignmentWriter._format_long_text(prefix, value))
-        for key in alignment_annotations:
-            if key in self.gf_mapping:
-                continue
-            if key == "nested domains":
-                continue
-            if key == "references":
-                continue
-            if key == "database references":
-                continue
-            raise ValueError(
-                "Unknown annotation %s found in alignment.annotations" % key
-            )
-        lines.append("#=GF SQ   %i\n" % rows)
+        alignment_annotations = getattr(alignment, "annotations", {})
+        lines = ["# STOCKHOLM 1.0\n"]
+        lines.extend(self._format_gf_annotations(alignment_annotations, rows))
         # #=GS Above the alignment or just below the corresponding sequence;
         #    record.annotations
         # #=GR Just below the corresponding sequence;
@@ -735,8 +745,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         if alignment.column_annotations:
             for key, value in alignment.column_annotations.items():
                 feature = self.gc_mapping.get(key, key)
-                line = f"#=GC {feature} ".ljust(start) + value + "\n"
-                lines.append(line)
+                lines.append(f"#=GC {feature} ".ljust(start) + value + "\n")
         lines.append("//\n")
         return "".join(lines)
 
@@ -759,13 +768,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
     @staticmethod
     def _format_record(width, start, aligned_sequence, record):
         """Format lines for a single SeqRecord (PRIVATE)."""
-        name = record.id.ljust(start)
-        line = name + aligned_sequence + "\n"
-        yield line
-        indices = [
-            index for index, letter in enumerate(aligned_sequence) if letter in ".-"
-        ]
-        indices.reverse()
+        yield record.id.ljust(start) + aligned_sequence + "\n"
         name = record.id.ljust(width)
         for key, value in record.letter_annotations.items():
             feature = AlignmentWriter.gr_mapping.get(key, key)
@@ -775,9 +778,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 if letter not in ".-":
                     values[i] = ord(value[j])
                     j += 1
-            value = values.decode()
-            line = f"#=GR {name}  {feature} ".ljust(start) + value + "\n"
-            yield line
+            yield f"#=GR {name}  {feature} ".ljust(start) + values.decode() + "\n"
 
 
 if __name__ == "__main__":
