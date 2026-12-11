@@ -4496,10 +4496,10 @@ weighted = Align.MultipleSeqAlignment(
         self.assertLess(peak, 1_000_000)  # 8 bytes per cell would be 8 MB
         (peak, size, shape) = results[4]
         self.assertEqual(shape, "(20, 20)")
-        self.assertLess(peak, 4 * 100 * 2000)  # one letter code per cell
+        self.assertLess(peak, 4 * 100 * 2000)  # 8 bytes per cell would be 1.6 MB
         (peak, size, shape) = results[5]
         self.assertEqual(shape, "(20, 20)")
-        self.assertLess(peak, 4 * 30 * 2000)
+        self.assertLess(peak, 4 * 30 * 2000)  # the weighted sums keep a byte per cell
 
     def test_msa_substitutions_non_ascii_bytes(self):
         # Seq(b"\xe9A") is not text; the original loop raises on it

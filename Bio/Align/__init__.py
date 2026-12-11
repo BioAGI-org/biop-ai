@@ -1152,15 +1152,10 @@ class MultipleSeqAlignment:
             [record.annotations.get("weight", 1.0) for record in self]
         )
         if weights is not None and n > 0:  # an empty alignment takes the loop
-            # one byte per letter, read once
-            chars = np.empty((n, length), dtype=np.uint8)
-            for row, record in zip(chars, self):
-                raw = _extract_bytes(record.seq, 0, length)
-                if raw is None or len(raw) != length or not raw.isascii():
-                    break
-                row[:] = np.frombuffer(raw, dtype=np.uint8)
-            else:
-                return self._fast_substitutions(chars, weights)
+            sequences = [record.seq for record in self]
+            m = self._fast_substitutions(sequences, length, weights)
+            if m is not None:
+                return m
         letters = set.union(*(set(record.seq) for record in self))
         try:
             letters.remove("-")
@@ -1189,22 +1184,29 @@ class MultipleSeqAlignment:
         return m
 
     @staticmethod
-    def _fast_substitutions(chars, weights):
-        """Return the substitutions of the ASCII letters in chars as an Array.
+    def _fast_substitutions(sequences, length, weights):
+        """Return the substitutions as an Array, or None to fall back to the loop.
 
         Arguments:
-         - chars   - the letters of the alignment, as an (n, length) uint8
-                     array; they are overwritten by their codes.
-         - weights - the weight of each row, as a float64 array.
+         - sequences - the sequence of each record.
+         - length    - the length of the alignment.
+         - weights   - the weight of each record, as a float64 array.
 
-        Letters are mapped to small codes a chunk of columns at a time, so
-        that the temporaries stay at the chunk size.
+        Returns None unless each sequence can be read as ASCII bytes (see
+        _extract_bytes) for the full length. The sequences are read a chunk
+        of columns at a time and their letters mapped to small codes, so the
+        temporaries stay at the chunk size; only the weighted sums keep the
+        codes of all records, one byte per letter.
         """
-        n, length = chars.shape
+        n = len(sequences)
         present = np.zeros(256, dtype=bool)
-        flat = chars.reshape(-1)
-        for start in range(0, flat.size, _COLUMN_CHUNK):
-            present[flat[start : start + _COLUMN_CHUNK]] = True
+        for sequence in sequences:
+            for begin in range(0, length, _COLUMN_CHUNK):
+                end = min(begin + _COLUMN_CHUNK, length)
+                raw = _extract_bytes(sequence, begin, end)
+                if raw is None or len(raw) != end - begin or not raw.isascii():
+                    return None
+                present[np.frombuffer(raw, dtype=np.uint8)] = True
         present[45] = False  # "-"
         unique_bytes = np.flatnonzero(present)
         letters = "".join(chr(b) for b in unique_bytes.tolist())
@@ -1212,14 +1214,13 @@ class MultipleSeqAlignment:
         k = len(unique_bytes)
         if k == 0 or n < 2 or length == 0:
             return m
-        # Replace the letters by their codes, in place: gaps become -1.
-        lut = np.full(256, 255, dtype=np.uint8)
+        lut = np.full(256, -1, dtype=np.int8)  # -1 for "-"
         lut[unique_bytes] = np.arange(k)  # k <= 128, as the letters are ASCII
-        for row in chars:
-            for begin in range(0, length, _COLUMN_CHUNK):
-                part = row[begin : begin + _COLUMN_CHUNK]
-                part[:] = lut[part]
-        codes = chars.view(np.int8)
+
+        def read_codes(sequence, begin, end):
+            raw = _extract_bytes(sequence, begin, end)
+            return lut[np.frombuffer(raw, dtype=np.uint8)]
+
         if (weights == 1.0).all():
             # Integer pair counts, exact: C[a, b] summed over columns counts
             # the ordered pairs of rows with letters a and b, including each
@@ -1231,9 +1232,10 @@ class MultipleSeqAlignment:
                 end = min(begin + _COLUMN_CHUNK, length)
                 block = one_hot[:, : end - begin]
                 block[...] = 0
-                for row in codes[:, begin:end]:
-                    columns = np.flatnonzero(row >= 0)
-                    block[row[columns], columns] += 1
+                for sequence in sequences:
+                    codes = read_codes(sequence, begin, end)
+                    columns = np.flatnonzero(codes >= 0)
+                    block[codes[columns], columns] += 1
                 pairs += block @ block.T
                 diagonal += block.sum(axis=1)
             pairs[np.diag_indices(k)] -= diagonal
@@ -1243,6 +1245,11 @@ class MultipleSeqAlignment:
         # (record, earlier record, column), so the sums are bit-identical.
         # For each record, the earlier records are taken in order, a few rows
         # or, for long rows, a chunk of columns of one row at a time.
+        codes = np.empty((n, length), dtype=np.int8)
+        for row, sequence in zip(codes, sequences):
+            for begin in range(0, length, _COLUMN_CHUNK):
+                end = min(begin + _COLUMN_CHUNK, length)
+                row[begin:end] = read_codes(sequence, begin, end)
         counts = np.zeros((k, k))
         step = max(1, _COLUMN_CHUNK // length)
         for i in range(1, n):
