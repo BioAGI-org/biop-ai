@@ -732,9 +732,7 @@ biopython/biopython#5357, withdrawn, proposed returning NaN for an undefined
 dihedral instead, but left ``calc_angle`` and ``Vector.angle`` returning pi.
 
 ``Bio.PDB.SASA.ShrakeRupley.compute`` is faster: it no longer builds a
-``KDTree`` for every atom's sphere points. ``Bio.PDB.vectors.Vector`` dot
-products, norms and angles are a little faster too. Results are unchanged
-apart from rounding in the last digit of some angles.
+``KDTree`` for every atom's sphere points. Results are unchanged.
 
 Rerooting a ``Bio.Phylo`` tree no longer lengthens it. When the outgroup
 given to ``root_with_outgroup`` was a child of the old root and

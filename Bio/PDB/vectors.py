@@ -290,9 +290,7 @@ class Vector:
 
     def __mul__(self, other):
         """Return Vector.Vector (dot product)."""
-        a, b, c = self._ar.tolist()
-        d, e, f = other._ar.tolist()
-        return np.float64(a * d + b * e + c * f)
+        return sum(self._ar * other._ar)
 
     def __truediv__(self, x):
         """Return Vector(coords/a)."""
@@ -326,13 +324,11 @@ class Vector:
 
     def norm(self):
         """Return vector norm."""
-        x, y, z = self._ar.tolist()
-        return np.float64(math.sqrt(x * x + y * y + z * z))
+        return np.sqrt(sum(self._ar * self._ar))
 
     def normsq(self):
         """Return square of vector norm."""
-        x, y, z = self._ar.tolist()
-        return np.float64(abs(x * x + y * y + z * z))
+        return abs(sum(self._ar * self._ar))
 
     def normalize(self):
         """Normalize the Vector object.
@@ -341,9 +337,8 @@ class Vector:
         If you need to chain function calls or create a new object
         use the ``normalized`` method.
         """
-        n = self.norm()
-        if n:
-            self._ar = self._ar / n
+        if self.norm():
+            self._ar = self._ar / self.norm()
 
     def normalized(self):
         """Return a normalized copy of the Vector.
@@ -364,12 +359,9 @@ class Vector:
         if n1 == 0 or n2 == 0:
             raise ValueError("Cannot calculate an angle with a zero-length vector")
         c = (self * other) / (n1 * n2)
-        # Take care of roundoff errors while preserving NaN
-        if c > 1.0:
-            c = 1.0
-        elif c < -1.0:
-            c = -1.0
-        return np.float64(math.acos(c))
+        # Take care of roundoff errors
+        c = np.clip(c, -1, 1)
+        return np.arccos(c)
 
     def get_array(self):
         """Return (a copy of) the array of coordinates."""

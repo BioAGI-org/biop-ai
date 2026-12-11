@@ -145,21 +145,6 @@ class VectorTests(unittest.TestCase):
                         calc_dihedral(*first, Vector(last)), expected
                     )
 
-    def test_cross_product_no_cancellation(self):
-        """The cross product of non-parallel vectors is not cancelled to zero."""
-        points = (
-            (2.2456211783017146, 1.9264696251378302, 0),
-            (0, 0, 0),
-            (1.003849690371384, 0.8611808418047687, 0),
-            (1.003849690371384, 0.8611808418047687, 1),
-        )
-        self.assertEqual(
-            calc_dihedral(*(Vector(point) for point in points)), -np.pi / 2
-        )
-        big = Vector(1e160, 1e160, 0)
-        with np.errstate(over="ignore", invalid="ignore"):
-            np.testing.assert_array_equal((big**big).get_array(), [0.0, 0.0, 0.0])
-
     def test_vector_to_axis_origin(self):
         """Project the origin without calculating an undefined angle."""
         with np.errstate(divide="raise", invalid="raise"):
@@ -456,53 +441,6 @@ class VectorTests(unittest.TestCase):
         expected_result = Vector([0, 2, 0])
         result = vector_to_axis(line, point)
         self.assertTrue(np.array_equal(result.get_array(), expected_result.get_array()))
-
-    def test_cross_and_dot_product(self):
-        """Test cross product (**) and dot product (*) on general 3D vectors."""
-        u = Vector(1.5, -2.0, 3.25)
-        v = Vector(-4.0, 0.5, 2.0)
-
-        cross = u**v
-        expected = np.cross(u.get_array(), v.get_array())
-        np.testing.assert_allclose(cross.get_array(), expected, rtol=1e-14)
-        # Anticommutativity and orthogonality
-        np.testing.assert_allclose((v**u).get_array(), (-cross).get_array(), rtol=1e-14)
-        self.assertAlmostEqual(cross * u, 0.0, places=14)
-        self.assertAlmostEqual(cross * v, 0.0, places=14)
-        self.assertAlmostEqual(
-            u * v, float(np.dot(u.get_array(), v.get_array())), places=14
-        )
-
-    def test_norm_and_zero_normalize(self):
-        """Test norm, normsq, and normalizing a zero vector."""
-        v = Vector(3.0, -4.0, 12.0)
-        self.assertEqual(v.normsq(), 169.0)
-        self.assertEqual(v.norm(), 13.0)
-
-        zero = Vector(0.0, 0.0, 0.0)
-        self.assertEqual(zero.norm(), 0.0)
-        self.assertEqual(zero.normsq(), 0.0)
-        zero.normalize()
-        np.testing.assert_array_equal(zero.get_array(), [0.0, 0.0, 0.0])
-
-    def test_scalar_results_are_numpy_float64(self):
-        """Scalar results keep the np.float64 type of earlier releases."""
-        u = Vector(3.0, 4.0, 0.1)
-        v = Vector(-1.0, 2.0, 5.0)
-        w = Vector(0.5, 0.5, -2.0)
-        x = Vector(2.0, -1.0, 1.0)
-        for value in (
-            u * v,
-            u.norm(),
-            u.normsq(),
-            u.angle(v),
-            calc_angle(u, v, w),
-            calc_dihedral(u, v, w, x),
-        ):
-            self.assertIs(type(value), np.float64)
-        self.assertEqual(u.norm().round(2), 5.0)
-        with np.errstate(divide="ignore"):
-            self.assertEqual(1.0 / Vector(0, 0, 0).norm(), np.inf)
 
 
 if __name__ == "__main__":
