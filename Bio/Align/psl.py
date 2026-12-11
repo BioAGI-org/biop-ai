@@ -43,6 +43,105 @@ from Bio.SeqFeature import SimpleLocation
 from Bio.SeqRecord import SeqRecord
 
 
+def _seq_to_bytes(seq):
+    try:
+        return bytes(seq)
+    except TypeError:  # string
+        return bytes(seq, "ASCII")
+    except UndefinedSequenceError:  # sequence contents is unknown
+        return None
+
+
+def _count_block_matches(tSeq, qSeq, qCount, mask, wildcard):
+    t_bytes = _seq_to_bytes(tSeq)
+    q_bytes = _seq_to_bytes(qSeq)
+    if t_bytes is None or q_bytes is None:
+        # contents of at least one sequence is unknown;
+        # count all aligned letters as matches:
+        return qCount, 0, 0, 0
+    matches = 0
+    misMatches = 0
+    repMatches = 0
+    nCount = 0
+    if mask in ("lower", "upper"):
+        if mask == "lower":
+            t_norm, q_norm = t_bytes.upper(), q_bytes.upper()
+        else:
+            t_norm, q_norm = t_bytes.lower(), q_bytes.lower()
+        for u1, u2, c1 in zip(t_norm, q_norm, t_bytes):
+            if u1 == wildcard or u2 == wildcard:
+                nCount += 1
+            elif u1 == u2:
+                if u1 == c1:
+                    matches += 1
+                else:
+                    repMatches += 1
+            else:
+                misMatches += 1
+    else:
+        for u1, u2 in zip(t_bytes.upper(), q_bytes.upper()):
+            if u1 == wildcard or u2 == wildcard:
+                nCount += 1
+            elif u1 == u2:
+                matches += 1
+            else:
+                misMatches += 1
+    return matches, misMatches, repMatches, nCount
+
+
+def _validate_block_lists(blockCount, blockSizes, qStarts, tStarts):
+    if min(blockSizes) < 0:
+        raise ValueError("Negative block size %d" % min(blockSizes))
+    if len(blockSizes) != blockCount:
+        raise ValueError(
+            "Inconsistent number of blocks (%d found, expected %d)"
+            % (len(blockSizes), blockCount)
+        )
+    if len(qStarts) != blockCount:
+        raise ValueError(
+            "Inconsistent number of query start positions (%d found, expected %d)"
+            % (len(qStarts), blockCount)
+        )
+    if len(tStarts) != blockCount:
+        raise ValueError(
+            "Inconsistent number of target start positions (%d found, expected %d)"
+            % (len(tStarts), blockCount)
+        )
+
+
+def _build_coordinates_from_blocks(tBlockSizes, qBlockSizes, tStarts, qStarts):
+    qPosition = qStarts[0]
+    tPosition = tStarts[0]
+    coordinates = [[tPosition, qPosition]]
+    for tBlockSize, qBlockSize, tStart, qStart in zip(
+        tBlockSizes, qBlockSizes, tStarts, qStarts
+    ):
+        if tStart != tPosition:
+            coordinates.append([tStart, qPosition])
+            tPosition = tStart
+        if qStart != qPosition:
+            coordinates.append([tPosition, qStart])
+            qPosition = qStart
+        tPosition += tBlockSize
+        qPosition += qBlockSize
+        coordinates.append([tPosition, qPosition])
+    return np.array(coordinates, np.intp).transpose()
+
+
+def _validate_endpoints(coordinates, tStart, tEnd, qStart, qEnd):
+    checks = (
+        ("tStart", tStart, coordinates[0, 0]),
+        ("tEnd", tEnd, coordinates[0, -1]),
+        ("qStart", qStart, coordinates[1, 0]),
+        ("qEnd", qEnd, coordinates[1, -1]),
+    )
+    for name, found, expected in checks:
+        if found != expected:
+            raise ValueError(
+                "Inconsistent %s found (%d, expected %d)" % (name, found, expected)
+            )
+
+
 class AlignmentWriter(interfaces.AlignmentWriter):
     """Alignment file writer for the Pattern Space Layout (PSL) file format."""
 
@@ -104,32 +203,8 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
         )
         # fmt: on
 
-    def format_alignment(self, alignment):
-        """Return a string with a single alignment formatted as one PSL line."""
-        if not isinstance(alignment, Alignment):
-            raise TypeError("Expected an Alignment object")
-        coordinates = alignment.coordinates
-        if not coordinates.size:  # alignment consists of gaps only
-            return ""
-        target, query = alignment.sequences
-        try:
-            qName = query.id
-        except AttributeError:
-            qName = "query"
-        try:
-            query = query.seq
-        except AttributeError:
-            pass
-        try:
-            tName = target.id
-        except AttributeError:
-            tName = "target"
-        try:
-            target = target.seq
-        except AttributeError:
-            pass
-        tSize = len(target)
-        qSize = len(query)
+    @staticmethod
+    def _normalize_orientation(coordinates, target, query, tSize, qSize):
         steps = abs(np.diff(coordinates, 1))
         aligned = steps.min(0) > 0
         tCount, qCount = steps[:, aligned].sum(1)
@@ -144,7 +219,6 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
                 coordinates = coordinates.copy()
                 coordinates[1, :] = qSize - coordinates[1, :]
             else:
-                # mapped to forward strand
                 strand = "+"
         elif tCount == 3 * qCount:
             dnax = True
@@ -155,26 +229,21 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
                 coordinates = coordinates.copy()
                 coordinates[0, :] = tSize - coordinates[0, :]
             else:
-                # mapped to forward strand
                 strand = "+"
         else:
             raise ValueError("inconsistent step sizes %d, %d" % (tCount, qCount))
-        # fmt: on
-        wildcard = self.wildcard
-        mask = self.mask
-        # variable names follow those in the PSL file format specification
-        matches = 0
-        misMatches = 0
-        repMatches = 0
-        nCount = 0
-        qNumInsert = 0
-        qBaseInsert = 0
-        tNumInsert = 0
-        tBaseInsert = 0
+        return coordinates, target, query, strand, dnax
+
+    def _extract_blocks_and_counts(
+        self, coordinates, target, query, tSize, qSize, dnax
+    ):
+        matches = misMatches = repMatches = nCount = 0
+        qNumInsert = qBaseInsert = tNumInsert = tBaseInsert = 0
         blockSizes = []
         qStarts = []
         tStarts = []
         tStart, qStart = coordinates[:, 0]
+        tCount = qCount = 0
         for tEnd, qEnd in coordinates[:, 1:].transpose():
             if tStart == tEnd:
                 if qStart > 0 and qEnd < qSize:
@@ -199,83 +268,82 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
                             f"in every aligned block (translated DNA aligned to "
                             f"protein), found steps {tCount}, {qCount}"
                         )
-                else:
+                elif tCount != 3 * qCount or not dnax:
                     # translated DNA aligned to protein, typically generated by
                     # blat -t=dnax -q=prot
-                    if tCount != 3 * qCount or not dnax:
-                        raise ValueError(
-                            f"Expected equal target and query steps in every "
-                            f"aligned block, or target steps three times the "
-                            f"query steps in every block, found steps "
-                            f"{tCount}, {qCount}"
-                        )
-                tSeq = target[tStart:tEnd]
-                qSeq = query[qStart:qEnd]
-                try:
-                    tSeq = bytes(tSeq)
-                except TypeError:  # string
-                    tSeq = bytes(tSeq, "ASCII")
-                except UndefinedSequenceError:  # sequence contents is unknown
-                    tSeq = None
-                try:
-                    qSeq = bytes(qSeq)
-                except TypeError:  # string
-                    qSeq = bytes(qSeq, "ASCII")
-                except UndefinedSequenceError:  # sequence contents is unknown
-                    qSeq = None
-                if tSeq is None or qSeq is None:
-                    # contents of at least one sequence is unknown;
-                    # count all aligned letters as matches:
-                    matches += qCount
-                else:
-                    if mask == "lower":
-                        for u1, u2, c1 in zip(tSeq.upper(), qSeq.upper(), tSeq):
-                            if u1 == wildcard or u2 == wildcard:
-                                nCount += 1
-                            elif u1 == u2:
-                                if u1 == c1:
-                                    matches += 1
-                                else:
-                                    repMatches += 1
-                            else:
-                                misMatches += 1
-                    elif mask == "upper":
-                        for u1, u2, c1 in zip(tSeq.lower(), qSeq.lower(), tSeq):
-                            if u1 == wildcard or u2 == wildcard:
-                                nCount += 1
-                            elif u1 == u2:
-                                if u1 == c1:
-                                    matches += 1
-                                else:
-                                    repMatches += 1
-                            else:
-                                misMatches += 1
-                    else:
-                        for u1, u2 in zip(tSeq.upper(), qSeq.upper()):
-                            if u1 == wildcard or u2 == wildcard:
-                                nCount += 1
-                            elif u1 == u2:
-                                matches += 1
-                            else:
-                                misMatches += 1
+                    raise ValueError(
+                        f"Expected equal target and query steps in every "
+                        f"aligned block, or target steps three times the "
+                        f"query steps in every block, found steps "
+                        f"{tCount}, {qCount}"
+                    )
+                m, mm, rm, nc = _count_block_matches(
+                    target[tStart:tEnd],
+                    query[qStart:qEnd],
+                    qCount,
+                    self.mask,
+                    self.wildcard,
+                )
+                matches += m
+                misMatches += mm
+                repMatches += rm
+                nCount += nc
                 tStart = tEnd
                 qStart = qEnd
-        try:
-            matches = alignment.matches
-        except AttributeError:
-            pass
-        try:
-            misMatches = alignment.misMatches
-        except AttributeError:
-            pass
-        try:
-            repMatches = alignment.repMatches
-        except AttributeError:
-            pass
-        try:
-            nCount = alignment.nCount
-        except AttributeError:
-            pass
+        return (
+            matches,
+            misMatches,
+            repMatches,
+            nCount,
+            qNumInsert,
+            qBaseInsert,
+            tNumInsert,
+            tBaseInsert,
+            blockSizes,
+            qStarts,
+            tStarts,
+            tCount,
+            qCount,
+        )
+
+    def format_alignment(self, alignment):
+        """Return a string with a single alignment formatted as one PSL line."""
+        if not isinstance(alignment, Alignment):
+            raise TypeError("Expected an Alignment object")
+        coordinates = alignment.coordinates
+        if not coordinates.size:  # alignment consists of gaps only
+            return ""
+        target, query = alignment.sequences
+        qName = getattr(query, "id", "query")
+        query = getattr(query, "seq", query)
+        tName = getattr(target, "id", "target")
+        target = getattr(target, "seq", target)
+        tSize = len(target)
+        qSize = len(query)
+        coordinates, target, query, strand, dnax = self._normalize_orientation(
+            coordinates, target, query, tSize, qSize
+        )
+        (
+            matches,
+            misMatches,
+            repMatches,
+            nCount,
+            qNumInsert,
+            qBaseInsert,
+            tNumInsert,
+            tBaseInsert,
+            blockSizes,
+            qStarts,
+            tStarts,
+            tCount,
+            qCount,
+        ) = self._extract_blocks_and_counts(
+            coordinates, target, query, tSize, qSize, dnax
+        )
+        matches = getattr(alignment, "matches", matches)
+        misMatches = getattr(alignment, "misMatches", misMatches)
+        repMatches = getattr(alignment, "repMatches", repMatches)
+        nCount = getattr(alignment, "nCount", nCount)
         tStart = tStarts[0]  # start of alignment in target
         qStart = qStarts[0]  # start of alignment in query
         tEnd = tStarts[-1] + tCount  # end of alignment in target
@@ -285,10 +353,6 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
                 tStart, tEnd = tSize - tEnd, tSize - tStart
             else:
                 qStart, qEnd = qSize - qEnd, qSize - qStart
-        blockCount = len(blockSizes)
-        blockSizes = ",".join(map(str, blockSizes)) + ","
-        qStarts = ",".join(map(str, qStarts)) + ","
-        tStarts = ",".join(map(str, tStarts)) + ","
         if dnax:
             strand = "+" + strand
         words = [
@@ -309,13 +373,12 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
             str(tSize),
             str(tStart),
             str(tEnd),
-            str(blockCount),
-            blockSizes,
-            qStarts,
-            tStarts,
+            str(len(blockSizes)),
+            ",".join(map(str, blockSizes)) + ",",
+            ",".join(map(str, qStarts)) + ",",
+            ",".join(map(str, tStarts)) + ",",
         ]
-        line = "\t".join(words) + "\n"
-        return line
+        return "\t".join(words) + "\n"
 
 
 class AlignmentIterator(interfaces.AlignmentIterator):
@@ -344,6 +407,83 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         else:
             self._line = line
 
+    @staticmethod
+    def _validate_inserts(coordinates, qSize, tSize, words):
+        qNumInsert = qBaseInsert = tNumInsert = tBaseInsert = 0
+        tStart, qStart = coordinates[:, 0]
+        for tEnd, qEnd in coordinates[:, 1:].transpose():
+            tCount = tEnd - tStart
+            qCount = qEnd - qStart
+            if tCount == 0:
+                if qStart > 0 and qEnd < qSize:
+                    qNumInsert += 1
+                    qBaseInsert += qCount
+                qStart = qEnd
+            elif qCount == 0:
+                if tStart > 0 and tEnd < tSize:
+                    tNumInsert += 1
+                    tBaseInsert += tCount
+                tStart = tEnd
+            else:
+                tStart = tEnd
+                qStart = qEnd
+        checks = (
+            ("qNumInsert", words[4], qNumInsert),
+            ("qBaseInsert", words[5], qBaseInsert),
+            ("tNumInsert", words[6], tNumInsert),
+            ("tBaseInsert", words[7], tBaseInsert),
+        )
+        for name, raw, expected in checks:
+            if expected != int(raw):
+                raise ValueError(
+                    "Inconsistent %s found (%s, expected %d)" % (name, raw, expected)
+                )
+
+    @staticmethod
+    def _build_cds_feature(coordinates, tSeqs, strand):
+        tPrev, qStart = coordinates[:, 0]
+        locations = []
+        strand_sign = +1 if strand == "++" else -1
+        for tCurr, qEnd in coordinates[:, 1:].transpose():
+            tLow, tHigh = (tPrev, tCurr) if strand == "++" else (tCurr, tPrev)
+            if qStart < qEnd and tLow < tHigh:
+                locations.append(
+                    SimpleLocation(
+                        ExactPosition(tLow),
+                        ExactPosition(tHigh),
+                        strand=strand_sign,
+                    )
+                )
+            tPrev = tCurr
+            qStart = qEnd
+        location = (
+            CompoundLocation(locations, "join") if len(locations) > 1 else locations[0]
+        )
+        return SeqFeature(
+            location, type="CDS", qualifiers={"translation": ["".join(tSeqs)]}
+        )
+
+    @classmethod
+    def _parse_pslx_sequences(
+        cls, words, nonempty, qStarts, tStarts, qSize, tSize, strand, coordinates
+    ):
+        qSeqs = list(compress(words[21].rstrip(",").split(","), nonempty))
+        tSeqs = list(compress(words[22].rstrip(",").split(","), nonempty))
+        qSeq = dict(zip(qStarts, qSeqs))
+        feature = None
+        if strand in ("++", "+-"):
+            # protein sequence aligned against translated DNA sequence
+            target_sequence = Seq(None, length=tSize)
+            query_sequence = Seq(qSeq, length=qSize)
+            feature = cls._build_cds_feature(coordinates, tSeqs, strand)
+        else:
+            tSeq = dict(zip(tStarts, tSeqs))
+            target_sequence = Seq(tSeq, length=tSize)
+            query_sequence = Seq(qSeq, length=qSize)
+            if strand == "-":
+                query_sequence = query_sequence.reverse_complement()
+        return target_sequence, query_sequence, feature
+
     def _read_next_alignment(self, stream):
         try:
             line = self._line
@@ -366,28 +506,10 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             tName = words[13]
             tSize = int(words[14])
             blockCount = int(words[17])
-            blockSizes = [
-                int(blockSize) for blockSize in words[18].rstrip(",").split(",")
-            ]
-            qStarts = [int(start) for start in words[19].rstrip(",").split(",")]
-            tStarts = [int(start) for start in words[20].rstrip(",").split(",")]
-            if min(blockSizes) < 0:
-                raise ValueError("Negative block size %d" % min(blockSizes))
-            if len(blockSizes) != blockCount:
-                raise ValueError(
-                    "Inconsistent number of blocks (%d found, expected %d)"
-                    % (len(blockSizes), blockCount)
-                )
-            if len(qStarts) != blockCount:
-                raise ValueError(
-                    "Inconsistent number of query start positions (%d found, expected %d)"
-                    % (len(qStarts), blockCount)
-                )
-            if len(tStarts) != blockCount:
-                raise ValueError(
-                    "Inconsistent number of target start positions (%d found, expected %d)"
-                    % (len(tStarts), blockCount)
-                )
+            blockSizes = [int(b) for b in words[18].rstrip(",").split(",")]
+            qStarts = [int(s) for s in words[19].rstrip(",").split(",")]
+            tStarts = [int(s) for s in words[20].rstrip(",").split(",")]
+            _validate_block_lists(blockCount, blockSizes, qStarts, tStarts)
             # UCSC tools accept a zero-size block. It has no aligned columns,
             # so drop it; the insert counts are then checked without it.
             nonempty = [blockSize > 0 for blockSize in blockSizes]
@@ -396,162 +518,33 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             qStarts = np.array(list(compress(qStarts, nonempty)))
             tStarts = np.array(list(compress(tStarts, nonempty)))
             qBlockSizes = np.array(list(compress(blockSizes, nonempty)))
-            if strand in ("++", "+-"):
-                # protein sequence aligned against translated DNA sequence
-                tBlockSizes = 3 * qBlockSizes
-            else:
-                tBlockSizes = qBlockSizes
-            qPosition = qStarts[0]
-            tPosition = tStarts[0]
-            coordinates = [[tPosition, qPosition]]
-            for tBlockSize, qBlockSize, tStart, qStart in zip(
+            tBlockSizes = 3 * qBlockSizes if strand in ("++", "+-") else qBlockSizes
+            coordinates = _build_coordinates_from_blocks(
                 tBlockSizes, qBlockSizes, tStarts, qStarts
-            ):
-                if tStart != tPosition:
-                    coordinates.append([tStart, qPosition])
-                    tPosition = tStart
-                if qStart != qPosition:
-                    coordinates.append([tPosition, qStart])
-                    qPosition = qStart
-                tPosition += tBlockSize
-                qPosition += qBlockSize
-                coordinates.append([tPosition, qPosition])
-            coordinates = np.array(coordinates, np.intp).transpose()
-            qNumInsert = 0
-            qBaseInsert = 0
-            tNumInsert = 0
-            tBaseInsert = 0
-            tStart, qStart = coordinates[:, 0]
-            for tEnd, qEnd in coordinates[:, 1:].transpose():
-                tCount = tEnd - tStart
-                qCount = qEnd - qStart
-                if tCount == 0:
-                    if qStart > 0 and qEnd < qSize:
-                        qNumInsert += 1
-                        qBaseInsert += qCount
-                    qStart = qEnd
-                elif qCount == 0:
-                    if tStart > 0 and tEnd < tSize:
-                        tNumInsert += 1
-                        tBaseInsert += tCount
-                    tStart = tEnd
-                else:
-                    tStart = tEnd
-                    qStart = qEnd
-            if qNumInsert != int(words[4]):
-                raise ValueError(
-                    "Inconsistent qNumInsert found (%s, expected %d)"
-                    % (words[4], qNumInsert)
-                )
-            if qBaseInsert != int(words[5]):
-                raise ValueError(
-                    "Inconsistent qBaseInsert found (%s, expected %d)"
-                    % (words[5], qBaseInsert)
-                )
-            if tNumInsert != int(words[6]):
-                raise ValueError(
-                    "Inconsistent tNumInsert found (%s, expected %d)"
-                    % (words[6], tNumInsert)
-                )
-            if tBaseInsert != int(words[7]):
-                raise ValueError(
-                    "Inconsistent tBaseInsert found (%s, expected %d)"
-                    % (words[7], tBaseInsert)
-                )
-            qStart = int(words[11])
-            qEnd = int(words[12])
-            tStart = int(words[15])
-            tEnd = int(words[16])
+            )
+            self._validate_inserts(coordinates, qSize, tSize, words)
+            qStart, qEnd = int(words[11]), int(words[12])
+            tStart, tEnd = int(words[15]), int(words[16])
             if strand == "-":
                 qStart, qEnd = qEnd, qStart
                 coordinates[1, :] = qSize - coordinates[1, :]
             elif strand == "+-":
                 tStart, tEnd = tEnd, tStart
                 coordinates[0, :] = tSize - coordinates[0, :]
-            if tStart != coordinates[0, 0]:
-                raise ValueError(
-                    "Inconsistent tStart found (%d, expected %d)"
-                    % (tStart, coordinates[0, 0])
+            _validate_endpoints(coordinates, tStart, tEnd, qStart, qEnd)
+            if pslx:
+                target_sequence, query_sequence, feature = self._parse_pslx_sequences(
+                    words, nonempty, qStarts, tStarts, qSize, tSize, strand, coordinates
                 )
-            if tEnd != coordinates[0, -1]:
-                raise ValueError(
-                    "Inconsistent tEnd found (%d, expected %d)"
-                    % (tEnd, coordinates[0, -1])
-                )
-            if qStart != coordinates[1, 0]:
-                raise ValueError(
-                    "Inconsistent qStart found (%d, expected %d)"
-                    % (qStart, coordinates[1, 0])
-                )
-            if qEnd != coordinates[1, -1]:
-                raise ValueError(
-                    "Inconsistent qEnd found (%d, expected %d)"
-                    % (qEnd, coordinates[1, -1])
-                )
-            feature = None
-            if pslx is True:
-                qSeqs = list(compress(words[21].rstrip(",").split(","), nonempty))
-                tSeqs = list(compress(words[22].rstrip(",").split(","), nonempty))
-                qSeq = dict(zip(qStarts, qSeqs))
-                if strand in ("++", "+-"):
-                    # protein sequence aligned against translated DNA sequence
-                    target_sequence = Seq(None, length=tSize)
-                    query_sequence = Seq(qSeq, length=qSize)
-                    if strand == "++":
-                        tStart, qStart = coordinates[:, 0]
-                        locations = []
-                        for tEnd, qEnd in coordinates[:, 1:].transpose():
-                            if qStart < qEnd and tStart < tEnd:
-                                location = SimpleLocation(
-                                    ExactPosition(tStart),
-                                    ExactPosition(tEnd),
-                                    strand=+1,
-                                )
-                                locations.append(location)
-                            qStart = qEnd
-                            tStart = tEnd
-                        if len(locations) > 1:
-                            location = CompoundLocation(locations, "join")
-                        tSeq = "".join(tSeqs)
-                        qualifiers = {"translation": [tSeq]}
-                        feature = SeqFeature(
-                            location, type="CDS", qualifiers=qualifiers
-                        )
-                    elif strand == "+-":
-                        tEnd, qStart = coordinates[:, 0]
-                        locations = []
-                        for tStart, qEnd in coordinates[:, 1:].transpose():
-                            if qStart < qEnd and tStart < tEnd:
-                                location = SimpleLocation(
-                                    ExactPosition(tStart),
-                                    ExactPosition(tEnd),
-                                    strand=-1,
-                                )
-                                locations.append(location)
-                            tEnd = tStart
-                            qStart = qEnd
-                        if len(locations) > 1:
-                            location = CompoundLocation(locations, "join")
-                        tSeq = "".join(tSeqs)
-                        qualifiers = {"translation": [tSeq]}
-                        feature = SeqFeature(
-                            location, type="CDS", qualifiers=qualifiers
-                        )
-                else:
-                    tSeq = dict(zip(tStarts, tSeqs))
-                    target_sequence = Seq(tSeq, length=tSize)
-                    query_sequence = Seq(qSeq, length=qSize)
-                    if strand == "-":
-                        query_sequence = query_sequence.reverse_complement()
             else:
                 target_sequence = Seq(None, length=tSize)
                 query_sequence = Seq(None, length=qSize)
+                feature = None
             target_record = SeqRecord(target_sequence, id=tName, description="")
             query_record = SeqRecord(query_sequence, id=qName, description="")
             if feature is not None:
                 target_record.features.append(feature)
-            records = [target_record, query_record]
-            alignment = Alignment(records, coordinates)
+            alignment = Alignment([target_record, query_record], coordinates)
             alignment.matches = int(words[0])
             alignment.misMatches = int(words[1])
             alignment.repMatches = int(words[2])
