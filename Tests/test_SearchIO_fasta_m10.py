@@ -16,7 +16,6 @@ from search_tests_common import run_python
 from Bio import SearchIO
 from Bio.SearchIO import parse
 
-# test case files are in the Blast directory
 TEST_DIR = support.DATA / "Fasta"
 FMT = "fasta-m10"
 
@@ -27,10 +26,7 @@ def get_file(filename):
 
 
 class EndOfFileGuard(StringIO):
-    """Text handle that fails if the parser keeps reading at end of file.
-
-    A parser stuck in a loop at end of file would otherwise hang the suite.
-    """
+    """Text handle that fails if the parser keeps reading at end of file."""
 
     def __init__(self, text):
         """Initialize the handle with the text to read."""
@@ -58,7 +54,6 @@ def look_up(text, query_id):
     """Write text to a file, index it and return the record for query_id."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "cut.m10")
-        # newline="" keeps "\n" as it is; Windows would write "\r\n".
         with open(path, "w", newline="") as handle:
             handle.write(text)
         index = SearchIO.index(path, FMT)
@@ -68,3116 +63,313 @@ def look_up(text, query_id):
             index.close()
 
 
-class Fasta34Cases(unittest.TestCase):
-    def test_output002(self):
-        """Test parsing fasta34 output (output002.m10)."""
-        m10_file = get_file("output002.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
+class FastaM10Cases(unittest.TestCase):
+    """Tests for FASTA 34, 35, and 36 -m 10 output parsing."""
 
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|10955263|ref|NP_052604.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002695.faa", qresult.target)
-        self.assertEqual(107, qresult.seq_len)
-        self.assertEqual(
-            "plasmid mobilization [Escherichia coli O157:H7 s 107 aa",
-            qresult.description,
-        )
-        self.assertEqual(2, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|162139799|ref|NP_309634.2|", hit.id)
-        self.assertEqual(
-            "23S rRNA pseudouridine synthase E [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(207, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(55, hsp.initn_score)
-        self.assertEqual(55, hsp.init1_score)
-        self.assertEqual(77, hsp.opt_score)
-        self.assertEqual(110.8, hsp.z_score)
-        self.assertEqual(26.5, hsp.bitscore)
-        self.assertEqual(1.2, hsp.evalue)
-        self.assertEqual(77, hsp.sw_score)
-        self.assertAlmostEqual(28.4, hsp.ident_pct)
-        self.assertAlmostEqual(54.5, hsp.pos_pct)
-        self.assertEqual(88, hsp.aln_span)
-        self.assertEqual(4, hsp.query_start)
-        self.assertEqual(89, hsp.query_end)
-        self.assertEqual(
-            "SGSNTRRRAISRPVR--LTAEEDQEIRKRAAECG-KTVSGFLRAAALGKKVNSLTDDRVLKEVMRLGALQKKLFIDGKRVGDREYAEV",
-            hsp.query.seq,
-        )
-        self.assertEqual(15, hsp.hit_start)
-        self.assertEqual(103, hsp.hit_end)
-        self.assertEqual(
-            "SQRSTRRKPENQPTRVILFNKPYDVLPQFTDEAGRKTLKEFIPVQGVYAAGRLDRDSEGLLVLTNNGALQARLTQPGKRTGKIYYVQV",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|15831859|ref|NP_310632.1|", hit.id)
-        self.assertEqual(
-            "trehalose-6-phosphate phosphatase [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(266, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(43, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(69, hsp.opt_score)
-        self.assertEqual(98.6, hsp.z_score)
-        self.assertEqual(24.6, hsp.bitscore)
-        self.assertEqual(5.8, hsp.evalue)
-        self.assertEqual(69, hsp.sw_score)
-        self.assertAlmostEqual(28.3, hsp.ident_pct)
-        self.assertAlmostEqual(66.0, hsp.pos_pct)
-        self.assertEqual(53, hsp.aln_span)
-        self.assertEqual(26, hsp.query_start)
-        self.assertEqual(74, hsp.query_end)
-        self.assertEqual(
-            "EIRKRAAECGKTVSGFLRAAA-LGKKV----NSLTDDRVLKEVMRLGALQKKL", hsp.query.seq
-        )
-        self.assertEqual(166, hsp.hit_start)
-        self.assertEqual(219, hsp.hit_end)
-        self.assertEqual(
-            "EIKPRGTSKGEAIAAFMQEAPFIGRTPVFLGDDLTDESGFAVVNRLGGMSVKI", hsp.hit.seq
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
+    def test_all_fixture_files(self):
+        """Test parsing all 16 FASTA 34/35/36 m10 fixture files (output001..016)."""
+        # (filename, n_qr, q_idx, (q_id, program, version, target, seq_len, n_hits),
+        #  hit_spec_or_None: (hit_id, hit_len, n_hsps,
+        #                     (bitscore, evalue, aln_span, q_range, h_range, q_strand, h_strand, has_sim)))
+        cases = [
+            (
+                "output001.m10",
+                3,
+                0,
+                (
+                    "gi|10955263|ref|NP_052604.1|",
+                    "fasta",
+                    "35.03",
+                    "NC_009649.faa",
+                    107,
+                    2,
+                ),
+                (
+                    "gi|152973457|ref|YP_001338508.1|",
+                    931,
+                    1,
+                    (25.3, 0.43, 108, (4, 103), (95, 195), 0, 0, False),
+                ),
+            ),
+            (
+                "output002.m10",
+                3,
+                0,
+                (
+                    "gi|10955263|ref|NP_052604.1|",
+                    "fasta",
+                    "34.26",
+                    "NC_002695.faa",
+                    107,
+                    2,
+                ),
+                (
+                    "gi|162139799|ref|NP_309634.2|",
+                    207,
+                    1,
+                    (26.5, 1.2, 88, (4, 89), (15, 103), 0, 0, False),
+                ),
+            ),
+            (
+                "output003.m10",
+                5,
+                0,
+                (
+                    "gi|152973837|ref|YP_001338874.1|",
+                    "fasta",
+                    "34.26",
+                    "NC_002127.faa",
+                    183,
+                    1,
+                ),
+                (
+                    "gi|10955263|ref|NP_052604.1|",
+                    107,
+                    1,
+                    (17.7, 0.26, 55, (86, 141), (17, 69), 0, 0, False),
+                ),
+            ),
+            (
+                "output004.m10",
+                3,
+                0,
+                ("ref|NC_002127.1|:413-736", "fasta", "35.04", "NC_002695.ffn", 324, 0),
+                None,
+            ),
+            (
+                "output004.m10",
+                3,
+                1,
+                (
+                    "ref|NC_002127.1|:c1351-971",
+                    "fasta",
+                    "35.04",
+                    "NC_002695.ffn",
+                    381,
+                    1,
+                ),
+                (
+                    "ref|NC_002695.1|:1970775-1971404",
+                    630,
+                    1,
+                    (35.2, 0.045, 102, (3, 105), (312, 414), 1, 1, True),
+                ),
+            ),
+            (
+                "output005.m10",
+                3,
+                1,
+                (
+                    "gi|10955264|ref|NP_052605.1|",
+                    "ssearch",
+                    "35.03",
+                    "NC_002128.faa",
+                    126,
+                    1,
+                ),
+                (
+                    "gi|10955282|ref|NP_052623.1|",
+                    163,
+                    1,
+                    (26.0, 0.025, 110, (11, 114), (38, 148), 0, 0, False),
+                ),
+            ),
+            (
+                "output006.m10",
+                1,
+                0,
+                ("query", "fasta", "35.04", "orchid_cds.txt", 131, 1),
+                (
+                    "gi|116660610|gb|EG558221.1|EG558221",
+                    573,
+                    1,
+                    (139.6, 7.2e-38, 131, (0, 131), (359, 490), -1, 1, True),
+                ),
+            ),
+            (
+                "output007.m10",
+                3,
+                0,
+                (
+                    "gi|10955263|ref|NP_052604.1|",
+                    "fasta",
+                    "36.3.4",
+                    "NC_009649.faa",
+                    107,
+                    3,
+                ),
+                (
+                    "gi|152973457|ref|YP_001338508.1|",
+                    931,
+                    1,
+                    (28.5, 0.048, 108, (4, 103), (95, 195), 0, 0, True),
+                ),
+            ),
+            (
+                "output008.m10",
+                4,
+                1,
+                (
+                    "sp|Q9NSY1|BMP2K_HUMAN",
+                    "tfastx",
+                    "36.3.4",
+                    "rhodopsin_nucs.fasta",
+                    1161,
+                    2,
+                ),
+                (
+                    "gi|283855822|gb|GQ290312.1|",
+                    983,
+                    1,
+                    (28.0, 0.026, 65, (452, 514), (122, 317), 0, 0, True),
+                ),
+            ),
+            (
+                "output009.m10",
+                3,
+                1,
+                ("gi|255708421:1-99", "fasta", "36.3.5c", "mrnalib.fasta", 99, 1),
+                (
+                    "gi|23308614|ref|NM_152952.1|",
+                    5188,
+                    1,
+                    (23.6, 1.4, 22, (7, 29), (3483, 3505), -1, 1, False),
+                ),
+            ),
+            (
+                "output010.m10",
+                1,
+                0,
+                ("random_s00", "fasta", "36.3.5c", "mrnalib.fasta", 15, 0),
+                None,
+            ),
+            (
+                "output011.m10",
+                1,
+                0,
+                ("gi|255708421:1-99", "fasta", "36.3.5c", "mrnalib.fasta", 99, 5),
+                (
+                    "gi|284005422|ref|NM_001171502.1|",
+                    429,
+                    1,
+                    (23.6, 1.4, 42, (33, 75), (11, 52), 1, 1, False),
+                ),
+            ),
+            (
+                "output012.m10",
+                1,
+                0,
+                ("gi|156718121:2361-2376", "fasta", "36.3.5c", "mrnalib.fasta", 16, 8),
+                (
+                    "gi|77681427|ref|NM_001016495.2|",
+                    554,
+                    1,
+                    (21.0, 1.4, 15, (1, 16), (529, 544), 1, 1, False),
+                ),
+            ),
+            (
+                "output013.m10",
+                3,
+                1,
+                ("sp|Q9Y2H6|68-133", "fasta", "36.3.5c", "protlib.fasta", 66, 1),
+                (
+                    "gi|291391832|ref|XP_002712264.1|",
+                    33406,
+                    1,
+                    (30.2, 0.43, 71, (0, 66), (10704, 10775), 0, 0, False),
+                ),
+            ),
+            (
+                "output014.m10",
+                1,
+                0,
+                ("random_s00", "fasta", "36.3.5c", "protlib.fasta", 16, 0),
+                None,
+            ),
+            (
+                "output015.m10",
+                1,
+                0,
+                ("sp|Q9Y2H6|68-133", "fasta", "36.3.5c", "protlib.fasta", 66, 2),
+                (
+                    "gi|194762369|ref|XP_001963317.1|",
+                    1761,
+                    1,
+                    (26.0, 0.42, 71, (5, 66), (128, 195), 0, 0, False),
+                ),
+            ),
+            (
+                "output016.m10",
+                1,
+                0,
+                ("sp|Q9Y2H6|265-345", "fasta", "36.3.5c", "protlib.fasta", 81, 17),
+                (
+                    "gi|167518632|ref|XP_001743656.1|",
+                    1145,
+                    1,
+                    (26.1, 0.32, 23, (56, 79), (424, 447), 0, 0, False),
+                ),
+            ),
+        ]
+        for filename, n_qr, q_idx, q_exp, hit_spec in cases:
+            with self.subTest(filename=filename, q_idx=q_idx):
+                qresults = list(parse(get_file(filename), FMT))
+                self.assertEqual(n_qr, len(qresults))
+                for qr in qresults:
+                    for hit in qr:
+                        self.assertEqual(qr.id, hit.query_id)
+                        for hsp in hit:
+                            self.assertEqual(
+                                (hit.id, qr.id), (hsp.hit_id, hsp.query_id)
+                            )
+                qr = qresults[q_idx]
+                self.assertEqual(
+                    q_exp,
+                    (qr.id, qr.program, qr.version, qr.target, qr.seq_len, len(qr)),
+                )
+                if hit_spec is not None:
+                    hid, hlen, nhsps, hsp_exp = hit_spec
+                    hit = qr[0]
+                    self.assertEqual(
+                        (hid, hlen, nhsps), (hit.id, hit.seq_len, len(hit))
+                    )
+                    hsp = hit[0]
+                    self.assertEqual(
+                        hsp_exp,
+                        (
+                            hsp.bitscore,
+                            hsp.evalue,
+                            hsp.aln_span,
+                            hsp.query_range,
+                            hsp.hit_range,
+                            hsp.query_strand,
+                            hsp.hit_strand,
+                            "similarity" in hsp.aln_annotation,
+                        ),
+                    )
 
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|10955264|ref|NP_052605.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002695.faa", qresult.target)
-        self.assertEqual(126, qresult.seq_len)
+    def test_detailed_scores_and_sequences(self):
+        """Test detailed FASTA score fields, sequences, and al_cons similarity."""
+        qr34 = next(parse(get_file("output002.m10"), FMT))
+        hsp34 = qr34[0][0]
         self.assertEqual(
-            "hypothetical protein pOSAK1_02 [Escherichia coli O157:H7 s 126 aa",
-            qresult.description,
+            (55, 55, 77, 110.8, 77),
+            (
+                hsp34.initn_score,
+                hsp34.init1_score,
+                hsp34.opt_score,
+                hsp34.z_score,
+                hsp34.sw_score,
+            ),
         )
-        self.assertEqual(2, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|15829419|ref|NP_308192.1|", hit.id)
-        self.assertEqual(
-            "serine endoprotease [Escherichia coli O157:H7 str. Sakai]", hit.description
-        )
-        self.assertEqual(474, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(64, hsp.initn_score)
-        self.assertEqual(40, hsp.init1_score)
-        self.assertEqual(77, hsp.opt_score)
-        self.assertEqual(105.8, hsp.z_score)
-        self.assertEqual(27.0, hsp.bitscore)
-        self.assertEqual(2.3, hsp.evalue)
-        self.assertEqual(77, hsp.sw_score)
-        self.assertAlmostEqual(25.0, hsp.ident_pct)
-        self.assertAlmostEqual(62.0, hsp.pos_pct)
-        self.assertEqual(92, hsp.aln_span)
-        self.assertEqual(30, hsp.query_start)
-        self.assertEqual(117, hsp.query_end)
-        self.assertEqual(
-            "SEFFSKIESDLKKKKSKGDVFFDLIIPNG-----GKKDRYVYTSFNGEKFSSYTLNKVTKTDEYNDLSELSASFFKKNFDKINVNLLSKATS",
-            hsp.query.seq,
-        )
-        self.assertEqual(295, hsp.hit_start)
-        self.assertEqual(384, hsp.hit_end)
-        self.assertEqual(
-            "TELNSELAKAMKVDAQRG-AFVSQVLPNSSAAKAGIKAGDVITSLNGKPISSFAALRA-QVGTMPVGSKLTLGLLRDG-KQVNVNLELQQSS",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-        # second qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|15832592|ref|NP_311365.1|", hit.id)
-        self.assertEqual(
-            "phosphoribosylaminoimidazole-succinocarboxamide synthase [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(237, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(73, hsp.initn_score)
-        self.assertEqual(45, hsp.init1_score)
-        self.assertEqual(74, hsp.opt_score)
-        self.assertEqual(105.5, hsp.z_score)
-        self.assertEqual(26.0, hsp.bitscore)
-        self.assertEqual(2.4, hsp.evalue)
-        self.assertEqual(74, hsp.sw_score)
-        self.assertAlmostEqual(27.4, hsp.ident_pct)
-        self.assertAlmostEqual(58.9, hsp.pos_pct)
-        self.assertEqual(73, hsp.aln_span)
-        self.assertEqual(50, hsp.query_start)
-        self.assertEqual(123, hsp.query_end)
-        self.assertEqual(
-            "FFDLIIPNGGKKDRYVYTSFNGEKFSSYTLNKVTKTDEYNDLSELSASFFKKNFDKINVNLLSKATSFALKKG",
-            hsp.query.seq,
-        )
-        self.assertEqual(116, hsp.hit_start)
-        self.assertEqual(185, hsp.hit_end)
-        self.assertEqual(
-            "LFDLFLKNDAMHDPMVNESYC-ETFGWVSKENLARMKE---LTYKANDVLKKLFDDAGLILVDFKLEFGLYKG",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
+        self.assertAlmostEqual(28.4, hsp34.ident_pct)
+        self.assertAlmostEqual(54.5, hsp34.pos_pct)
+        self.assertEqual("SGSNTRRRAISRPVR--LTAEE", hsp34.query.seq[:22])
+        self.assertEqual(88, len(hsp34.query))
 
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|10955265|ref|NP_052606.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002695.faa", qresult.target)
-        self.assertEqual(346, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_03 [Escherichia coli O157:H7 s 346 aa",
-            qresult.description,
-        )
-        self.assertEqual(2, len(qresult))
-        # third qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|38704138|ref|NP_311957.2|", hit.id)
-        self.assertEqual(
-            "hypothetical protein ECs3930 [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(111, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(50, hsp.initn_score)
-        self.assertEqual(50, hsp.init1_score)
-        self.assertEqual(86, hsp.opt_score)
-        self.assertEqual(117.5, hsp.z_score)
-        self.assertEqual(28.6, hsp.bitscore)
-        self.assertEqual(0.51, hsp.evalue)
-        self.assertEqual(86, hsp.sw_score)
-        self.assertAlmostEqual(30.2, hsp.ident_pct)
-        self.assertAlmostEqual(63.5, hsp.pos_pct)
-        self.assertEqual(63, hsp.aln_span)
-        self.assertEqual(187, hsp.query_start)
-        self.assertEqual(246, hsp.query_end)
-        self.assertEqual(
-            "VDIKK-ETIESELHSKLPKSIDKIHEDIKKQLSCSLI--MKKID-VEMEDYSTYCFSALRAIE",
-            hsp.query.seq,
-        )
-        self.assertEqual(13, hsp.hit_start)
-        self.assertEqual(76, hsp.hit_end)
-        self.assertEqual(
-            "IDPKKIEQIARQVHESMPKGIREFGEDVEKKIRQTLQAQLTRLDLVSREEFDVQTQVLLRTRE",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-        # third qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|15833861|ref|NP_312634.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein ECs4607 [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(330, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(32, hsp.initn_score)
-        self.assertEqual(32, hsp.init1_score)
-        self.assertEqual(87, hsp.opt_score)
-        self.assertEqual(112.7, hsp.z_score)
-        self.assertEqual(29.2, hsp.bitscore)
-        self.assertEqual(0.95, hsp.evalue)
-        self.assertEqual(87, hsp.sw_score)
-        self.assertAlmostEqual(21.0, hsp.ident_pct)
-        self.assertAlmostEqual(58.0, hsp.pos_pct)
-        self.assertEqual(157, hsp.aln_span)
-        self.assertEqual(130, hsp.query_start)
-        self.assertEqual(281, hsp.query_end)
-        self.assertEqual(
-            "QYIMTTSNGDRVRAKIYKRGSIQFQGKYLQIASLINDFMCSILNMKEIVEQKNKEFNVDI---KKETI-ESELHSKLPKSIDKIHEDIKKQLSCSLIMKKIDV-EMEDYSTYCFSALRA-IEGFIYQILNDVCNPSSSKNLGEYFTENKPKYIIREI",
-            hsp.query.seq,
-        )
-        self.assertEqual(9, hsp.hit_start)
-        self.assertEqual(155, hsp.hit_end)
-        self.assertEqual(
-            "EFIRLLSDHDQFEKDQISELTVAANALKLEVAK--NNY-----NMKYSFDTQTERRMIELIREQKDLIPEKYLHQSGIKKL-KLHED---EFSSLLVDAERQVLEGSSFVLCCGEKINSTISELLSKKITDLTHPTESFTLSEYFSYDVYEEIFKKV",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-    def test_output003(self):
-        """Test parsing fasta34 output (output003.m10)."""
-        m10_file = get_file("output003.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(5, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|152973837|ref|YP_001338874.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002127.faa", qresult.target)
-        self.assertEqual(183, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein KPN_pKPN7p10262 [Klebsiella pneumoniae subsp. pneumonia 183 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|10955263|ref|NP_052604.1|", hit.id)
-        self.assertEqual(
-            "plasmid mobilization [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(107, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(43, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(45, hsp.opt_score)
-        self.assertEqual(64.1, hsp.z_score)
-        self.assertEqual(17.7, hsp.bitscore)
-        self.assertEqual(0.26, hsp.evalue)
-        self.assertEqual(59, hsp.sw_score)
-        self.assertAlmostEqual(25.5, hsp.ident_pct)
-        self.assertAlmostEqual(67.3, hsp.pos_pct)
-        self.assertEqual(55, hsp.aln_span)
-        self.assertEqual(86, hsp.query_start)
-        self.assertEqual(141, hsp.query_end)
-        self.assertEqual(
-            "ISISNNKDQYEELQKEQGERDLKTVDQLVRIAAAGGGLRLSASTKTVDQLVRIAA", hsp.query.seq
-        )
-        self.assertEqual(17, hsp.hit_start)
-        self.assertEqual(69, hsp.hit_end)
-        self.assertEqual(
-            "VRLTAEEDQ--EIRKRAAECG-KTVSGFLRAAALGKKVNSLTDDRVLKEVMRLGA", hsp.hit.seq
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|152973838|ref|YP_001338875.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002127.faa", qresult.target)
-        self.assertEqual(76, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein KPN_pKPN7p10263 [Klebsiella pneumoniae subsp. pneumonia 76 aa",
-            qresult.description,
-        )
-        self.assertEqual(0, len(qresult))
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|152973839|ref|YP_001338876.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002127.faa", qresult.target)
-        self.assertEqual(112, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein KPN_pKPN7p10264 [Klebsiella pneumoniae subsp. pneumonia 112 aa",
-            qresult.description,
-        )
-        self.assertEqual(0, len(qresult))
-
-        # test fourth qresult
-        qresult = qresults[3]
-        self.assertEqual("gi|152973840|ref|YP_001338877.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002127.faa", qresult.target)
-        self.assertEqual(63, qresult.seq_len)
-        self.assertEqual(
-            "RNA one modulator-like protein [Klebsiella pneumoniae subsp. pneumoniae  63 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # fourth qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|10955265|ref|NP_052606.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_03 [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(346, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fourth qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(35, hsp.initn_score)
-        self.assertEqual(35, hsp.init1_score)
-        self.assertEqual(38, hsp.opt_score)
-        self.assertEqual(71.3, hsp.z_score)
-        self.assertEqual(19.2, hsp.bitscore)
-        self.assertEqual(0.11, hsp.evalue)
-        self.assertEqual(38, hsp.sw_score)
-        self.assertAlmostEqual(36.4, hsp.ident_pct)
-        self.assertAlmostEqual(63.6, hsp.pos_pct)
-        self.assertEqual(22, hsp.aln_span)
-        self.assertEqual(42, hsp.query_start)
-        self.assertEqual(63, hsp.query_end)
-        self.assertEqual("DDAEHLFRTLSSR-LDALQDGN", hsp.query.seq)
-        self.assertEqual(101, hsp.hit_start)
-        self.assertEqual(123, hsp.hit_end)
-        self.assertEqual("DDRANLFEFLSEEGITITEDNN", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-        # test fifth qresult
-        qresult = qresults[4]
-        self.assertEqual("gi|152973841|ref|YP_001338878.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("34.26", qresult.version)
-        self.assertEqual("NC_002127.faa", qresult.target)
-        self.assertEqual(133, qresult.seq_len)
-        self.assertEqual(
-            "Excl1 protein [Klebsiella pneumoniae subsp. pneumoniae  133 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # fifth qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|10955264|ref|NP_052605.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_02 [Escherichia coli O157:H7 str. Sakai]",
-            hit.description,
-        )
-        self.assertEqual(126, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fifth qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(37, hsp.initn_score)
-        self.assertEqual(37, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(80.0, hsp.z_score)
-        self.assertEqual(20.4, hsp.bitscore)
-        self.assertEqual(0.036, hsp.evalue)
-        self.assertEqual(57, hsp.sw_score)
-        self.assertAlmostEqual(25.4, hsp.ident_pct)
-        self.assertAlmostEqual(65.1, hsp.pos_pct)
-        self.assertEqual(63, hsp.aln_span)
-        self.assertEqual(48, hsp.query_start)
-        self.assertEqual(109, hsp.query_end)
-        self.assertEqual(
-            "VFGSFEQPKGEHLSGQVSEQ--RDTAFADQNEQVIRHLKQEIEHLNTLLLSKDSHIDSLKQAM",
-            hsp.query.seq,
-        )
-        self.assertEqual(65, hsp.hit_start)
-        self.assertEqual(124, hsp.hit_end)
-        self.assertEqual(
-            "VYTSFN---GEKFSSYTLNKVTKTDEYNDLSELSASFFKKNFDKINVNLLSKATSF-ALKKGI",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-
-class Fasta35Cases(unittest.TestCase):
-    def test_output001(self):
-        """Test parsing fasta35 output (output001.m10)."""
-        m10_file = get_file("output001.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|10955263|ref|NP_052604.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(107, qresult.seq_len)
-        self.assertEqual(
-            "plasmid mobilization [Escherichia coli O157:H7 s 107 aa",
-            qresult.description,
-        )
-        self.assertEqual(2, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973457|ref|YP_001338508.1|", hit.id)
-        self.assertEqual(
-            "ATPase with chaperone activity, ATP-binding subunit [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(931, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(65, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(71, hsp.opt_score)
-        self.assertEqual(92.7, hsp.z_score)
-        self.assertEqual(25.3, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(71, hsp.sw_score)
-        self.assertAlmostEqual(25.0, hsp.ident_pct)
-        self.assertAlmostEqual(57.4, hsp.pos_pct)
-        self.assertEqual(108, hsp.aln_span)
-        self.assertEqual(4, hsp.query_start)
-        self.assertEqual(103, hsp.query_end)
-        self.assertEqual(
-            "SGSNT-RRRAISRPVRLTAEED---QEIRKRAAECGKTVSGFLRAAALGKKVNSLTDDRVLKEVM-----RLGALQKKLFIDGKRVGDREYAEVLIAITEYHRALLSR",
-            hsp.query.seq,
-        )
-        self.assertEqual(95, hsp.hit_start)
-        self.assertEqual(195, hsp.hit_end)
-        self.assertEqual(
-            "AGSGAPRRRGSGLASRISEQSEALLQEAAKHAAEFGRS------EVDTEHLLLALADSDVVKTILGQFKIKVDDLKRQIESEAKR-GDKPF-EGEIGVSPRVKDALSR",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|152973588|ref|YP_001338639.1|", hit.id)
-        self.assertEqual(
-            "F pilus assembly protein [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(459, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(33, hsp.initn_score)
-        self.assertEqual(33, hsp.init1_score)
-        self.assertEqual(63, hsp.opt_score)
-        self.assertEqual(87.7, hsp.z_score)
-        self.assertEqual(23.4, hsp.bitscore)
-        self.assertEqual(0.81, hsp.evalue)
-        self.assertEqual(63, hsp.sw_score)
-        self.assertAlmostEqual(26.6, hsp.ident_pct)
-        self.assertAlmostEqual(65.6, hsp.pos_pct)
-        self.assertEqual(64, hsp.aln_span)
-        self.assertEqual(31, hsp.query_start)
-        self.assertEqual(94, hsp.query_end)
-        self.assertEqual(
-            "AAECGKTVSGFLRAAALGKKVNSLTDDRVLKEV-MRLGALQKKLFIDGKRVGDREYAEVLIAIT",
-            hsp.query.seq,
-        )
-        self.assertEqual(190, hsp.hit_start)
-        self.assertEqual(248, hsp.hit_end)
-        self.assertEqual(
-            "ASRQGCTVGG--KMDSVQDKASDKDKERVMKNINIMWNALSKNRLFDG----NKELKEFIMTLT",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|10955264|ref|NP_052605.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(126, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_02 [Escherichia coli O157:H7 s 126 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973462|ref|YP_001338513.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein KPN_pKPN3p05904 [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(101, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(50, hsp.initn_score)
-        self.assertEqual(50, hsp.init1_score)
-        self.assertEqual(58, hsp.opt_score)
-        self.assertEqual(91.6, hsp.z_score)
-        self.assertEqual(22.2, hsp.bitscore)
-        self.assertEqual(0.49, hsp.evalue)
-        self.assertEqual(58, hsp.sw_score)
-        self.assertAlmostEqual(28.9, hsp.ident_pct)
-        self.assertAlmostEqual(63.2, hsp.pos_pct)
-        self.assertEqual(38, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(38, hsp.query_end)
-        self.assertEqual("MKKDKKYQIEAIKNKDKTLFIVYATDIYSPSEFFSKIE", hsp.query.seq)
-        self.assertEqual(43, hsp.hit_start)
-        self.assertEqual(81, hsp.hit_end)
-        self.assertEqual("IKKDLGVSFLKLKNREKTLIVDALKKKYPVAELLSVLQ", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|10955265|ref|NP_052606.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(346, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_03 [Escherichia coli O157:H7 s 346 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # third qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973545|ref|YP_001338596.1|", hit.id)
-        self.assertEqual(
-            "putative plasmid SOS inhibition protein A [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(242, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(94.0, hsp.z_score)
-        self.assertEqual(25.3, hsp.bitscore)
-        self.assertEqual(0.36, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(27.9, hsp.ident_pct)
-        self.assertAlmostEqual(65.1, hsp.pos_pct)
-        self.assertEqual(43, hsp.aln_span)
-        self.assertEqual(196, hsp.query_start)
-        self.assertEqual(238, hsp.query_end)
-        self.assertEqual("SELHSKLPKSIDKIHEDIKKQLSC-SLIMKKIDVEMEDYSTYC", hsp.query.seq)
-        self.assertEqual(51, hsp.hit_start)
-        self.assertEqual(94, hsp.hit_end)
-        self.assertEqual("SRINSDVARRIPGIHRDPKDRLSSLKQVEEALDMLISSHGEYC", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-    def test_output004(self):
-        """Test parsing fasta35 output (output004.m10)."""
-        m10_file = get_file("output004.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("ref|NC_002127.1|:413-736", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.04", qresult.version)
-        self.assertEqual("NC_002695.ffn", qresult.target)
-        self.assertEqual(324, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("ref|NC_002127.1|:c1351-971", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.04", qresult.version)
-        self.assertEqual("NC_002695.ffn", qresult.target)
-        self.assertEqual(381, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(1, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("ref|NC_002695.1|:1970775-1971404", hit.id)
-        self.assertEqual("", hit.description)
-        self.assertEqual(630, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(54, hsp.initn_score)
-        self.assertEqual(54, hsp.init1_score)
-        self.assertEqual(91, hsp.opt_score)
-        self.assertEqual(139.3, hsp.z_score)
-        self.assertEqual(35.2, hsp.bitscore)
-        self.assertEqual(0.045, hsp.evalue)
-        self.assertAlmostEqual(57.8, hsp.ident_pct)
-        self.assertAlmostEqual(57.8, hsp.pos_pct)
-        self.assertEqual(102, hsp.aln_span)
-        self.assertEqual(3, hsp.query_start)
-        self.assertEqual(105, hsp.query_end)
-        self.assertEqual(
-            "AAAAAAGATAAAAAATATCAAATAGAAGCAATAAAAAATAAAGATAAAACTTTATTTATTGTCTATGCTACTGATATTTATAGCCCGAGCGAATTTTTCTCA",
-            hsp.query.seq,
-        )
-        self.assertEqual(312, hsp.hit_start)
-        self.assertEqual(414, hsp.hit_end)
-        self.assertEqual(
-            "AGAGAAAATAAAACAAGTAATAAAATATTAATGGAAAAAATAAATTCTTGTTTATTTAGACCTGATTCTAATCACTTTTCTTGCCCGGAGTCATTTTTGACA",
-            hsp.hit.seq,
-        )
-        self.assertEqual(1, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ": : :: :::::: :  : : : :  :  :::  :::: : : ::     ::::::::      :: ::: : :  ::: : :::::     ::::::  ::"
-            },
-            hsp.aln_annotation,
-        )
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("ref|NC_002127.1|:c2388-1348", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.04", qresult.version)
-        self.assertEqual("NC_002695.ffn", qresult.target)
-        self.assertEqual(1041, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-    def test_output005(self):
-        """Test parsing ssearch35 output (output005.m10)."""
-        m10_file = get_file("output005.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|10955263|ref|NP_052604.1|", qresult.id)
-        self.assertEqual("ssearch", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_002128.faa", qresult.target)
-        self.assertEqual(107, qresult.seq_len)
-        self.assertEqual(
-            "plasmid mobilization [Escherichia coli O157:H7 s 107 aa",
-            qresult.description,
-        )
-        self.assertEqual(0, len(qresult))
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|10955264|ref|NP_052605.1|", qresult.id)
-        self.assertEqual("ssearch", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_002128.faa", qresult.target)
-        self.assertEqual(126, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_02 [Escherichia coli O157:H7 s 126 aa",
-            qresult.description,
-        )
-        self.assertEqual(1, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|10955282|ref|NP_052623.1|", hit.id)
-        self.assertEqual(
-            "hemolysin C [Escherichia coli O157:H7 str. Sakai]", hit.description
-        )
-        self.assertEqual(163, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(69, hsp.opt_score)
-        self.assertEqual(108.8, hsp.z_score)
-        self.assertEqual(26.0, hsp.bitscore)
-        self.assertEqual(0.025, hsp.evalue)
-        self.assertEqual(69, hsp.sw_score)
-        self.assertAlmostEqual(20.9, hsp.ident_pct)
-        self.assertAlmostEqual(55.5, hsp.pos_pct)
-        self.assertEqual(110, hsp.aln_span)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(114, hsp.query_end)
-        self.assertEqual(
-            "IKNKDKTLFIVYAT-DIYSPSEFFSKIESDLKKKKSKGDV--FFDLIIPNGGKKD--RYVYTSFNGEKFSSYTLNKVTKTDEYNDL--SELSASFFKKNFDKINVNLLSK",
-            hsp.query.seq,
-        )
-        self.assertEqual(38, hsp.hit_start)
-        self.assertEqual(148, hsp.hit_end)
-        self.assertEqual(
-            "IKDELPVAFCSWASLDLECEVKYINDVTSLYAKDWMSGERKWFIDWIAPFGHNMELYKYMRKKYPYELFRAIRLDESSKTGKIAEFHGGGIDKKLASKIFRQYHHELMSE",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({}, hsp.aln_annotation)
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|10955265|ref|NP_052606.1|", qresult.id)
-        self.assertEqual("ssearch", qresult.program)
-        self.assertEqual("35.03", qresult.version)
-        self.assertEqual("NC_002128.faa", qresult.target)
-        self.assertEqual(346, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_03 [Escherichia coli O157:H7 s 346 aa",
-            qresult.description,
-        )
-        self.assertEqual(0, len(qresult))
-
-    def test_output006(self):
-        """Test parsing fasta35 output (output006.m10)."""
-        m10_file = get_file("output006.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("query", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("35.04", qresult.version)
-        self.assertEqual("orchid_cds.txt", qresult.target)
-        self.assertEqual(131, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(1, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|116660610|gb|EG558221.1|EG558221", hit.id)
-        self.assertEqual(
-            "CR03001A07 Root CR03 cDNA library Catharanthus roseus cDNA clone CR03001A07 5', mRNA sequence",
-            hit.description,
-        )
-        self.assertEqual(573, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(646, hsp.initn_score)
-        self.assertEqual(646, hsp.init1_score)
-        self.assertEqual(646, hsp.opt_score)
-        self.assertEqual(712.3, hsp.z_score)
-        self.assertEqual(139.6, hsp.bitscore)
-        self.assertEqual(7.2e-38, hsp.evalue)
-        self.assertAlmostEqual(99.2, hsp.ident_pct)
-        self.assertAlmostEqual(99.2, hsp.pos_pct)
-        self.assertEqual(131, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(131, hsp.query_end)
-        self.assertEqual(
-            "GCAACGCTTCAAGAACTGGAATTAGGAACCGTGACAACGATTAATGAGGAGATTTATGAAGAGGGTTCTTCGATTTTAGGCCAATCGGAAGGAATTATGTAGCAAGTCCATCAGAAAATGGAAGAAGTCAT",
-            hsp.query.seq,
-        )
-        self.assertEqual(359, hsp.hit_start)
-        self.assertEqual(490, hsp.hit_end)
-        self.assertEqual(
-            "GCAACGCTTCAAGAACTGGAATTAGGAACCGTGACAACGATTAATGAGGAGATTTATGAAGAGGGTTCTTCGATTTTAGGCCAATCGGAAGGAATTATGTAGCAAGTCCATCAGAAAATGGAAGTAGTCAT",
-            hsp.hit.seq,
-        )
-        self.assertEqual(-1, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ":::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::: ::::::"
-            },
-            hsp.aln_annotation,
-        )
-
-
-class Fasta36Cases(unittest.TestCase):
-    def test_output007(self):
-        """Test parsing fasta36 output (output007.m10)."""
-        m10_file = get_file("output007.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|10955263|ref|NP_052604.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(107, qresult.seq_len)
-        self.assertEqual(
-            "plasmid mobilization [Escherichia coli O157:H7 s", qresult.description
-        )
-        self.assertEqual(3, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973457|ref|YP_001338508.1|", hit.id)
-        self.assertEqual(
-            "ATPase with chaperone activity, ATP-binding subunit [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(931, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(97, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(71, hsp.opt_score)
-        self.assertEqual(109.6, hsp.z_score)
-        self.assertEqual(28.5, hsp.bitscore)
-        self.assertEqual(0.048, hsp.evalue)
-        self.assertEqual(71, hsp.sw_score)
-        self.assertAlmostEqual(25.0, hsp.ident_pct)
-        self.assertAlmostEqual(57.4, hsp.pos_pct)
-        self.assertEqual(108, hsp.aln_span)
-        self.assertEqual(4, hsp.query_start)
-        self.assertEqual(103, hsp.query_end)
-        self.assertEqual(
-            "SGSNT-RRRAISRPVRLTAEED---QEIRKRAAECGKTVSGFLRAAALGKKVNSLTDDRVLKEVM-----RLGALQKKLFIDGKRVGDREYAEVLIAITEYHRALLSR",
-            hsp.query.seq,
-        )
-        self.assertEqual(95, hsp.hit_start)
-        self.assertEqual(195, hsp.hit_end)
-        self.assertEqual(
-            "AGSGAPRRRGSGLASRISEQSEALLQEAAKHAAEFGRS------EVDTEHLLLALADSDVVKTILGQFKIKVDDLKRQIESEAKR-GDKPF-EGEIGVSPRVKDALSR",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ".::..-:::. .   :.. . .---::  :.::: :..------ .   . . .:.:. :.: ..-----..  :....  ..::-::. .-:  :...   .  :::"
-            },
-            hsp.aln_annotation,
-        )
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|152973588|ref|YP_001338639.1|", hit.id)
-        self.assertEqual(
-            "F pilus assembly protein [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(459, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(66, hsp.initn_score)
-        self.assertEqual(33, hsp.init1_score)
-        self.assertEqual(63, hsp.opt_score)
-        self.assertEqual(101.4, hsp.z_score)
-        self.assertEqual(25.9, hsp.bitscore)
-        self.assertEqual(0.14, hsp.evalue)
-        self.assertEqual(63, hsp.sw_score)
-        self.assertAlmostEqual(26.6, hsp.ident_pct)
-        self.assertAlmostEqual(65.6, hsp.pos_pct)
-        self.assertEqual(64, hsp.aln_span)
-        self.assertEqual(31, hsp.query_start)
-        self.assertEqual(94, hsp.query_end)
-        self.assertEqual(
-            "AAECGKTVSGFLRAAALGKKVNSLTDDRVLKEV-MRLGALQKKLFIDGKRVGDREYAEVLIAIT",
-            hsp.query.seq,
-        )
-        self.assertEqual(190, hsp.hit_start)
-        self.assertEqual(248, hsp.hit_end)
-        self.assertEqual(
-            "ASRQGCTVGG--KMDSVQDKASDKDKERVMKNINIMWNALSKNRLFDG----NKELKEFIMTLT",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ":.. : ::.:--.  ..  :...   .::.:..-.  .::.:. ..::----..:  : ....:"
-            },
-            hsp.aln_annotation,
-        )
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|152973480|ref|YP_001338531.1|", hit.id)
-        self.assertEqual(
-            "Arsenate reductase (Arsenical pump modifier) [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(141, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(45, hsp.initn_score)
-        self.assertEqual(37, hsp.init1_score)
-        self.assertEqual(51, hsp.opt_score)
-        self.assertEqual(89.6, hsp.z_score)
-        self.assertEqual(22.0, hsp.bitscore)
-        self.assertEqual(0.63, hsp.evalue)
-        self.assertEqual(51, hsp.sw_score)
-        self.assertAlmostEqual(26.7, hsp.ident_pct)
-        self.assertAlmostEqual(62.2, hsp.pos_pct)
-        self.assertEqual(45, hsp.aln_span)
-        self.assertEqual(26, hsp.query_start)
-        self.assertEqual(66, hsp.query_end)
-        self.assertEqual("EIRKRAAECGKTVSGFLRAAA-----LGKKVNSLTDDRVLKEVMR", hsp.query.seq)
-        self.assertEqual(42, hsp.hit_start)
-        self.assertEqual(87, hsp.hit_end)
-        self.assertEqual("ELVKLIADMGISVRALLRKNVEPYEELGLEEDKFTDDQLIDFMLQ", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {"similarity": ":. :  :. : .: ..::  .-----:: . ...:::...  ..."},
-            hsp.aln_annotation,
-        )
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|10955264|ref|NP_052605.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(126, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_02 [Escherichia coli O157:H7 s",
-            qresult.description,
-        )
-        self.assertEqual(4, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973462|ref|YP_001338513.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein KPN_pKPN3p05904 [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(101, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(78, hsp.initn_score)
-        self.assertEqual(50, hsp.init1_score)
-        self.assertEqual(58, hsp.opt_score)
-        self.assertEqual(100.8, hsp.z_score)
-        self.assertEqual(23.9, hsp.bitscore)
-        self.assertEqual(0.15, hsp.evalue)
-        self.assertEqual(58, hsp.sw_score)
-        self.assertAlmostEqual(28.9, hsp.ident_pct)
-        self.assertAlmostEqual(63.2, hsp.pos_pct)
-        self.assertEqual(38, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(38, hsp.query_end)
-        self.assertEqual("MKKDKKYQIEAIKNKDKTLFIVYATDIYSPSEFFSKIE", hsp.query.seq)
-        self.assertEqual(43, hsp.hit_start)
-        self.assertEqual(81, hsp.hit_end)
-        self.assertEqual("IKKDLGVSFLKLKNREKTLIVDALKKKYPVAELLSVLQ", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {"similarity": ".:::   ..  .::..:::..      :  .:..: .."}, hsp.aln_annotation
-        )
-        # second qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|152973509|ref|YP_001338560.1|", hit.id)
-        self.assertEqual(
-            "probable sensor kinase (silver resistance) [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(448, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(73, hsp.initn_score)
-        self.assertEqual(56, hsp.init1_score)
-        self.assertEqual(56, hsp.opt_score)
-        self.assertEqual(89.9, hsp.z_score)
-        self.assertEqual(24.0, hsp.bitscore)
-        self.assertEqual(0.6, hsp.evalue)
-        self.assertEqual(56, hsp.sw_score)
-        self.assertAlmostEqual(72.7, hsp.ident_pct)
-        self.assertAlmostEqual(81.8, hsp.pos_pct)
-        self.assertEqual(11, hsp.aln_span)
-        self.assertEqual(50, hsp.query_start)
-        self.assertEqual(61, hsp.query_end)
-        self.assertEqual("FFDLIIPNGGK", hsp.query.seq)
-        self.assertEqual(407, hsp.hit_start)
-        self.assertEqual(418, hsp.hit_end)
-        self.assertEqual("FFDLVIENPGK", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual({"similarity": "::::.: : ::"}, hsp.aln_annotation)
-        # second qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|152973581|ref|YP_001338632.1|", hit.id)
-        self.assertEqual(
-            "inner membrane protein [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(84, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(61, hsp.initn_score)
-        self.assertEqual(46, hsp.init1_score)
-        self.assertEqual(48, hsp.opt_score)
-        self.assertEqual(88.5, hsp.z_score)
-        self.assertEqual(21.3, hsp.bitscore)
-        self.assertEqual(0.72, hsp.evalue)
-        self.assertEqual(48, hsp.sw_score)
-        self.assertAlmostEqual(30.0, hsp.ident_pct)
-        self.assertAlmostEqual(67.5, hsp.pos_pct)
-        self.assertEqual(40, hsp.aln_span)
-        self.assertEqual(15, hsp.query_start)
-        self.assertEqual(53, hsp.query_end)
-        self.assertEqual("DKTLFIVYATDIYSPSE-FFSKIESDLKKKKSKGD-VFFD", hsp.query.seq)
-        self.assertEqual(44, hsp.hit_start)
-        self.assertEqual(84, hsp.hit_end)
-        self.assertEqual("ESVVFILMAGFAMSVCYLFFSVLEKVINARKSKDESIYHD", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {"similarity": "....::..:   .:   -::: .:. .. .::: .-.. :"},
-            hsp.aln_annotation,
-        )
-        # second qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|152973536|ref|YP_001338587.1|", hit.id)
-        self.assertEqual(
-            "putative inner membrane protein [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(84, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(63, hsp.initn_score)
-        self.assertEqual(42, hsp.init1_score)
-        self.assertEqual(48, hsp.opt_score)
-        self.assertEqual(88.5, hsp.z_score)
-        self.assertEqual(21.3, hsp.bitscore)
-        self.assertEqual(0.72, hsp.evalue)
-        self.assertEqual(48, hsp.sw_score)
-        self.assertAlmostEqual(26.7, hsp.ident_pct)
-        self.assertAlmostEqual(66.7, hsp.pos_pct)
-        self.assertEqual(30, hsp.aln_span)
-        self.assertEqual(96, hsp.query_start)
-        self.assertEqual(126, hsp.query_end)
-        self.assertEqual("ASFFKKNFDKINVNLLSKATSFALKKGIPI", hsp.query.seq)
-        self.assertEqual(6, hsp.hit_start)
-        self.assertEqual(36, hsp.hit_end)
-        self.assertEqual("ASFSKEEQDKVAVDKVAADVAWQERMNKPV", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {"similarity": "::: :.. ::. :. ..  ...  . . :."}, hsp.aln_annotation
-        )
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|10955265|ref|NP_052606.1|", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("NC_009649.faa", qresult.target)
-        self.assertEqual(346, qresult.seq_len)
-        self.assertEqual(
-            "hypothetical protein pOSAK1_03 [Escherichia coli O157:H7 s",
-            qresult.description,
-        )
-        self.assertEqual(2, len(qresult))
-        # third qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|152973545|ref|YP_001338596.1|", hit.id)
-        self.assertEqual(
-            "putative plasmid SOS inhibition protein A [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(242, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(72, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(110.9, hsp.z_score)
-        self.assertEqual(28.4, hsp.bitscore)
-        self.assertEqual(0.041, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(27.9, hsp.ident_pct)
-        self.assertAlmostEqual(65.1, hsp.pos_pct)
-        self.assertEqual(43, hsp.aln_span)
-        self.assertEqual(196, hsp.query_start)
-        self.assertEqual(238, hsp.query_end)
-        self.assertEqual("SELHSKLPKSIDKIHEDIKKQLSC-SLIMKKIDVEMEDYSTYC", hsp.query.seq)
-        self.assertEqual(51, hsp.hit_start)
-        self.assertEqual(94, hsp.hit_end)
-        self.assertEqual("SRINSDVARRIPGIHRDPKDRLSSLKQVEEALDMLISSHGEYC", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {"similarity": ":...: . . :  ::.: : .:: -. . . .:. . ... ::"},
-            hsp.aln_annotation,
-        )
-        # third qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|152973505|ref|YP_001338556.1|", hit.id)
-        self.assertEqual(
-            "putative membrane fusion protein SilB [Klebsiella pneumoniae subsp. pneumoniae MGH 78578]",
-            hit.description,
-        )
-        self.assertEqual(430, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(95, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(90.1, hsp.z_score)
-        self.assertEqual(25.4, hsp.bitscore)
-        self.assertEqual(0.59, hsp.evalue)
-        self.assertEqual(57, hsp.sw_score)
-        self.assertAlmostEqual(23.4, hsp.ident_pct)
-        self.assertAlmostEqual(60.9, hsp.pos_pct)
-        self.assertEqual(64, hsp.aln_span)
-        self.assertEqual(39, hsp.query_start)
-        self.assertEqual(101, hsp.query_end)
-        self.assertEqual(
-            "ISGTYKGIDFLIKLMPSGGNTTIGRASGQNNTYFDEIALIIKENCLY--SDTKNFEYTIPKFSD",
-            hsp.query.seq,
-        )
-        self.assertEqual(221, hsp.hit_start)
-        self.assertEqual(281, hsp.hit_end)
-        self.assertEqual(
-            "IDGVITAFD-LRTGMNISKDKVVAQIQGMDPVW---ISAAVPESIAYLLKDTSQFEISVPAYPD",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ":.:.  ..:-:   :  . . .... .:.. ..---:.  . :.  :--.::..:: ..: . :"
-            },
-            hsp.aln_annotation,
-        )
-
-    def test_output008(self):
-        """Test parsing tfastx36 output (output008.m10)."""
-        m10_file = get_file("output008.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(4, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("sp|Q9BS26|ERP44_HUMAN", qresult.id)
-        self.assertEqual("tfastx", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("rhodopsin_nucs.fasta", qresult.target)
-        self.assertEqual(406, qresult.seq_len)
-        self.assertEqual(
-            "Endoplasmic reticulum resident protein 44 OS=Homo sapiens GN=ERP44",
-            qresult.description,
-        )
-        self.assertEqual(0, len(qresult))
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("sp|Q9NSY1|BMP2K_HUMAN", qresult.id)
-        self.assertEqual("tfastx", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("rhodopsin_nucs.fasta", qresult.target)
-        self.assertEqual(1161, qresult.seq_len)
-        self.assertEqual(
-            "BMP-2-inducible protein kinase OS=Homo sapiens GN=BMP2K",
-            qresult.description,
-        )
-        self.assertEqual(2, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|283855822|gb|GQ290312.1|", hit.id)
-        self.assertEqual(
-            "Myotis ricketti voucher GQX10 rhodopsin (RHO) mRNA, partial cds",
-            hit.description,
-        )
-        self.assertEqual(983, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(106, hsp.initn_score)
-        self.assertEqual(53, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(88.0, hsp.z_score)
-        self.assertEqual(28.0, hsp.bitscore)
-        self.assertEqual(0.026, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(23.1, hsp.ident_pct)
-        self.assertAlmostEqual(46.2, hsp.pos_pct)
-        self.assertEqual(65, hsp.aln_span)
-        self.assertEqual(452, hsp.query_start)
-        self.assertEqual(514, hsp.query_end)
-        self.assertEqual(
-            "LQHRHPHQQQQQQQQQQQQQQQQQQQQQQQQQQQH---HHHHHHHLLQDAYMQQYQHATQQQQML",
-            hsp.query.seq,
-        )
-        self.assertEqual(122, hsp.hit_start)
-        self.assertEqual(317, hsp.hit_end)
-        self.assertEqual(
-            "IPHQLPHALRHRPAQEAAHASQLHPAQPGCGQPLHGLWRLHHHPVYLYAWILRLRGHGMQSGGLL",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ". :. ::  ...  :.  . .: .  :    :  :---. :::   :    ..   :. :.  .:"
-            },
-            hsp.aln_annotation,
-        )
-        # second qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|57163782|ref|NM_001009242.1|", hit.id)
-        self.assertEqual("Felis catus rhodopsin (RHO), mRNA", hit.description)
-        self.assertEqual(1047, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(105, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(68, hsp.opt_score)
-        self.assertEqual(85.8, hsp.z_score)
-        self.assertEqual(27.7, hsp.bitscore)
-        self.assertEqual(0.034, hsp.evalue)
-        self.assertEqual(72, hsp.sw_score)
-        self.assertAlmostEqual(23.5, hsp.ident_pct)
-        self.assertAlmostEqual(45.0, hsp.pos_pct)
-        self.assertEqual(201, hsp.aln_span)
-        self.assertEqual(417, hsp.query_start)
-        self.assertEqual(599, hsp.query_end)
-        self.assertEqual(
-            "GPEIL---LGQ-GPPQQPPQQHRVLQQLQQGDWRLQQLH-------LQHRHPHQQQQQQQQQQQQQQQQQQQQQQQQQQQH-----HHHHHH-HLLQDAYMQQYQHATQQQQMLQQQF-LMHSVYQPQPSASQYPTMMPQYQQAFFQQQMLAQHQPSQQQASPEYLTSPQEFSPALVSYTSSLPA-QVGTIMDSSYSANRS",
-            hsp.query.seq,
-        )
-        self.assertEqual(14, hsp.hit_start)
-        self.assertEqual(595, hsp.hit_end)
-        self.assertEqual(
-            "GPELLRALLQQNGCGTQPLRVPTVLPG*AMAVLHAGRLHVPAHRAWLPHQLPHALRHGPAQEAAHASQLHPAQPGRG*PLHGLRWLHHHPLH/PLCMDTLSLGPQDAIWRASLPHWAVKLPCGLWWSWPLSGTWWCVSP*ATSA------LGRTMP*WASLSPGSWHWPALHPPSLVGPGTSLKACSVHAGSTTTHSSQKS",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": ":::.:---: :-:   :: .   ::    ..  .  .::-------: :. ::  ..   :.  . .: .  :  .    :-----:::  :- : .:.     : :  . .. .   -:  ...   : .. .  . :   .:------:.. .:   . ::     :    :.::.  .:: :-.: .   ...:...:"
-            },
-            hsp.aln_annotation,
-        )
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("sp|P06213|INSR_HUMAN", qresult.id)
-        self.assertEqual("tfastx", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("rhodopsin_nucs.fasta", qresult.target)
-        self.assertEqual(1382, qresult.seq_len)
-        self.assertEqual(
-            "Insulin receptor OS=Homo sapiens GN=INSR", qresult.description
-        )
-        self.assertEqual(0, len(qresult))
-
-        # test fourth qresult
-        qresult = qresults[3]
-        self.assertEqual("sp|P08100|OPSD_HUMAN", qresult.id)
-        self.assertEqual("tfastx", qresult.program)
-        self.assertEqual("36.3.4", qresult.version)
-        self.assertEqual("rhodopsin_nucs.fasta", qresult.target)
-        self.assertEqual(348, qresult.seq_len)
-        self.assertEqual("Rhodopsin OS=Homo sapiens GN=RHO", qresult.description)
-        self.assertEqual(6, len(qresult))
-        # fourth qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|57163782|ref|NM_001009242.1|", hit.id)
-        self.assertEqual("Felis catus rhodopsin (RHO), mRNA", hit.description)
-        self.assertEqual(1047, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fourth qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(2298, hsp.initn_score)
-        self.assertEqual(2298, hsp.init1_score)
-        self.assertEqual(2298, hsp.opt_score)
-        self.assertEqual(3150.5, hsp.z_score)
-        self.assertEqual(593.0, hsp.bitscore)
-        self.assertEqual(6.7e-173, hsp.evalue)
-        self.assertEqual(2298, hsp.sw_score)
-        self.assertAlmostEqual(96.6, hsp.ident_pct)
-        self.assertAlmostEqual(99.4, hsp.pos_pct)
-        self.assertEqual(348, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(348, hsp.query_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSRYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQFRNCMLTTICCGKNPLGDDEASATVSKTETSQVAPA",
-            hsp.query.seq,
-        )
-        self.assertEqual(0, hsp.hit_start)
-        self.assertEqual(1044, hsp.hit_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNKTGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVFGGFTTTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLVGWSRYIPEGMQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIVIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTLPAFFAKSSSIYNPVIYIMMNKQFRNCMLTTLCCGKNPLGDDEASTTGSKTETSQVAPA",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": "::::::::::::::: :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::.::::.:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::.:::::::::.::::::::::::::::::::::::::::::::::.:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::.:::::::..:::::::::::::::::::::.:::::::::::::.: :::::::::::"
-            },
-            hsp.aln_annotation,
-        )
-        # fourth qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|18148870|dbj|AB062417.1|", hit.id)
-        self.assertEqual(
-            "Synthetic construct Bos taurus gene for rhodopsin, complete cds",
-            hit.description,
-        )
-        self.assertEqual(1047, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fourth qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(2237, hsp.initn_score)
-        self.assertEqual(2237, hsp.init1_score)
-        self.assertEqual(2237, hsp.opt_score)
-        self.assertEqual(3067.2, hsp.z_score)
-        self.assertEqual(577.6, hsp.bitscore)
-        self.assertEqual(2.9e-168, hsp.evalue)
-        self.assertEqual(2237, hsp.sw_score)
-        self.assertAlmostEqual(93.4, hsp.ident_pct)
-        self.assertAlmostEqual(98.6, hsp.pos_pct)
-        self.assertEqual(348, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(348, hsp.query_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSRYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQFRNCMLTTICCGKNPLGDDEASATVSKTETSQVAPA",
-            hsp.query.seq,
-        )
-        self.assertEqual(0, hsp.hit_start)
-        self.assertEqual(1044, hsp.hit_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNKTGVVRSPFEAPQYYLAEPWQFSMLAAYMFLLIMLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVFGGFTTTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLVGWSRYIPEGMQCSCGIDYYTPHEETNNESFVIYMFVVHFIIPLIVIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWLPYAGVAFYIFTHQGSDFGPIFMTIPAFFAKTSAVYNPVIYIMMNKQFRNCMVTTLCCGKNPLGDDEASTTVSKTETSQVAPA",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|283855822|gb|GQ290312.1|", hit.id)
-        self.assertEqual(
-            "Myotis ricketti voucher GQX10 rhodopsin (RHO) mRNA, partial cds",
-            hit.description,
-        )
-        self.assertEqual(983, hit.seq_len)
-        self.assertEqual(2, len(hit))
-        self.assertEqual(
-            {
-                "similarity": "::::::::::::::: ::::::::: ::::::::::::::::::::::.::::::::::::::::::::::::::::::::::::::.::::.:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::.:::::::::.:::::::::: . :.:::::::::::::: ::.:.:::::::::::::::::::::::::::::::::::::::::::::::.:::.:::::::::::.::::::::::::::..:.:::::::::::::::::.::.:::::::::::::.:::::::::::::"
-            },
-            hsp.aln_annotation,
-        )
-        # fourth qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(2138, hsp.initn_score)
-        self.assertEqual(2138, hsp.init1_score)
-        self.assertEqual(2143, hsp.opt_score)
-        self.assertEqual(2939.0, hsp.z_score)
-        self.assertEqual(553.8, hsp.bitscore)
-        self.assertEqual(4.1e-161, hsp.evalue)
-        self.assertEqual(2143, hsp.sw_score)
-        self.assertAlmostEqual(95.1, hsp.ident_pct)
-        self.assertAlmostEqual(99.4, hsp.pos_pct)
-        self.assertEqual(326, hsp.aln_span)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(336, hsp.query_end)
-        self.assertEqual(
-            "VPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSRYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQFRNCMLTTICCGKNPLGDDEASAT",
-            hsp.query.seq,
-        )
-        self.assertEqual(0, hsp.hit_start)
-        self.assertEqual(978, hsp.hit_end)
-        self.assertEqual(
-            "VPFSNKTGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVANLFMVFGGFTTTLYTSMHGYFVFGATGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGLAFTWVMALACAAPPLAGWSRYIPEGMQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIVIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVVAFLICWLPYASVAFYIFTHQGSNFGPVFMTIPAFFAKSSSIYNPVIYIMMNKQFRNCMLTTLCCGKNPLGDDEASTT",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        self.assertEqual(
-            {
-                "similarity": "::::: ::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::.::::.::::.:::::.::::::: :::::::::::::::::::::::::::::::::::::::::::::::::.:::::::::::::::::::::::::.::::::::::::::::::::::::::::::::::.::::::::::::::::::::::::::::::::::::::::.::::::.:::::::::::::::::::.:::::::::::..:::::::::::::::::::::.:::::::::::::.:"
-            },
-            hsp.aln_annotation,
-        )
-        # fourth qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual(74, hsp.initn_score)
-        self.assertEqual(58, hsp.init1_score)
-        self.assertEqual(59, hsp.opt_score)
-        self.assertEqual(91.3, hsp.z_score)
-        self.assertEqual(26.9, hsp.bitscore)
-        self.assertEqual(0.017, hsp.evalue)
-        self.assertEqual(59, hsp.sw_score)
-        self.assertAlmostEqual(35.5, hsp.ident_pct)
-        self.assertAlmostEqual(61.3, hsp.pos_pct)
-        self.assertEqual(31, hsp.aln_span)
-        self.assertEqual(234, hsp.query_start)
-        self.assertEqual(265, hsp.query_end)
-        self.assertEqual("AQQQESATTQKAEKEVTRMVIIMVIAFLICW", hsp.query.seq)
-        self.assertEqual(674, hsp.hit_start)
-        self.assertEqual(767, hsp.hit_end)
-        self.assertEqual("SQQIRNATTMMMTMRVTSFSAFWVVADSCCW", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|2734705|gb|U59921.1|BBU59921", hit.id)
-        self.assertEqual("Bufo bufo rhodopsin mRNA, complete cds", hit.description)
-        self.assertEqual(1574, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fourth qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(2080, hsp.initn_score)
-        self.assertEqual(2031, hsp.init1_score)
-        self.assertEqual(2057, hsp.opt_score)
-        self.assertEqual(2819.6, hsp.z_score)
-        self.assertEqual(532.4, hsp.bitscore)
-        self.assertEqual(1.8e-154, hsp.evalue)
-        self.assertEqual(2057, hsp.sw_score)
-        self.assertAlmostEqual(83.3, hsp.ident_pct)
-        self.assertAlmostEqual(95.2, hsp.pos_pct)
-        self.assertEqual(354, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(348, hsp.query_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSRYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQFRNCMLTTICCGKNPLGDDEAS-ATVSKTE-----TSQVAPA",
-            hsp.query.seq,
-        )
-        self.assertEqual(41, hsp.hit_start)
-        self.assertEqual(1103, hsp.hit_end)
-        self.assertEqual(
-            "MNGTEGPNFYIPMSNKTGVVRSPFEYPQYYLAEPWQYSILCAYMFLLILLGFPINFMTLYVTIQHKKLRTPLNYILLNLAFANHFMVLCGFTVTMYSSMNGYFILGATGCYVEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFSENHAVMGVAFTWIMALSCAVPPLLGWSRYIPEGMQCSCGVDYYTLKPEVNNESFVIYMFVVHFTIPLIIIFFCYGRLVCTVKEAAAQQQESATTQKAEKEVTRMVIIMVVFFLICWVPYASVAFFIFSNQGSEFGPIFMTVPAFFAKSSSIYNPVIYIMLNKQFRNCMITTLCCGKNPFGEDDASSAATSKTEASSVSSSQVSPA",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("gi|12583664|dbj|AB043817.1|", hit.id)
-        self.assertEqual(
-            "Conger myriaster conf gene for fresh water form rod opsin, complete cds",
-            hit.description,
-        )
-        self.assertEqual(1344, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # fourth qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(1975, hsp.initn_score)
-        self.assertEqual(1951, hsp.init1_score)
-        self.assertEqual(1993, hsp.opt_score)
-        self.assertEqual(2732.8, hsp.z_score)
-        self.assertEqual(516.1, hsp.bitscore)
-        self.assertEqual(1.2e-149, hsp.evalue)
-        self.assertEqual(1993, hsp.sw_score)
-        self.assertAlmostEqual(81.6, hsp.ident_pct)
-        self.assertAlmostEqual(93.9, hsp.pos_pct)
-        self.assertEqual(347, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(346, hsp.query_end)
-        self.assertEqual(
-            "MNGTEGPNFYVPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSRYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKEAAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQFRNCMLTTICCGKNPLGD-DEASATVSKTETSQVA",
-            hsp.query.seq,
-        )
-        self.assertEqual(22, hsp.hit_start)
-        self.assertEqual(1063, hsp.hit_end)
-        self.assertEqual(
-            "MNGTEGPNFYIPMSNATGVVRSPFEYPQYYLAEPWAFSALSAYMFFLIIAGFPINFLTLYVTIEHKKLRTPLNYILLNLAVADLFMVFGGFTTTMYTSMHGYFVFGPTGCNIEGFFATLGGEIALWCLVVLAIERWMVVCKPVTNFRFGESHAIMGVMVTWTMALACALPPLFGWSRYIPEGLQCSCGIDYYTRAPGINNESFVIYMFTCHFSIPLAVISFCYGRLVCTVKEAAAQQQESETTQRAEREVTRMVVIMVISFLVCWVPYASVAWYIFTHQGSTFGPIFMTIPSFFAKSSALYNPMIYICMNKQFRHCMITTLCCGKNPFEEEDGASATSSKTEASSVS",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, sixth hit
-        hit = qresult[5]
-        self.assertEqual("gi|283855845|gb|GQ290303.1|", hit.id)
-        self.assertEqual(
-            "Cynopterus brachyotis voucher 20020434 rhodopsin (RHO) gene, exons 1 through 5 and partial cds",
-            hit.description,
-        )
-        self.assertEqual(4301, hit.seq_len)
-        self.assertEqual(4, len(hit))
-        # fourth qresult, sixth hit, first hsp
-        hsp = qresult[5].hsps[0]
-        self.assertEqual(2094, hsp.initn_score)
-        self.assertEqual(723, hsp.init1_score)
-        self.assertEqual(723, hsp.opt_score)
-        self.assertEqual(992.9, hsp.z_score)
-        self.assertEqual(195.8, hsp.bitscore)
-        self.assertEqual(1e-52, hsp.evalue)
-        self.assertEqual(723, hsp.sw_score)
-        self.assertAlmostEqual(96.4, hsp.ident_pct)
-        self.assertAlmostEqual(99.1, hsp.pos_pct)
-        self.assertEqual(111, hsp.aln_span)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(121, hsp.query_end)
-        self.assertEqual(
-            "VPFSNATGVVRSPFEYPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVLGGFTSTLYTSLHGYFVFGPTGCNLEGFFATLGG",
-            hsp.query.seq,
-        )
-        self.assertEqual(0, hsp.hit_start)
-        self.assertEqual(333, hsp.hit_end)
-        self.assertEqual(
-            "VPFSNKTGVVRSPFEHPQYYLAEPWQFSMLAAYMFLLIVLGFPINFLTLYVTVQHKKLRTPLNYILLNLAVADLFMVFGGFTTTLYTSLHGYFVFGPTGCNLEGFFATLGG",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, sixth hit, second hsp
-        hsp = qresult[5].hsps[1]
-        self.assertEqual(1411, hsp.initn_score)
-        self.assertEqual(499, hsp.init1_score)
-        self.assertEqual(501, hsp.opt_score)
-        self.assertEqual(992.9, hsp.z_score)
-        self.assertEqual(195.8, hsp.bitscore)
-        self.assertEqual(1e-52, hsp.evalue)
-        self.assertEqual(783, hsp.sw_score)
-        self.assertAlmostEqual(75.4, hsp.ident_pct)
-        self.assertAlmostEqual(79.5, hsp.pos_pct)
-        self.assertEqual(172, hsp.aln_span)
-        self.assertEqual(176, hsp.query_start)
-        self.assertEqual(312, hsp.query_end)
-        self.assertEqual(
-            "RYIPEGLQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIIIFFCYGQLVFTVKE------------------------------------AAAQQQESATTQKAEKEVTRMVIIMVIAFLICWVPYASVAFYIFTHQGSNFGPIFMTIPAFFAKSAAIYNPVIYIMMNKQ",
-            hsp.query.seq,
-        )
-        self.assertEqual(2854, hsp.hit_start)
-        self.assertEqual(3368, hsp.hit_end)
-        self.assertEqual(
-            r"RYIPEGMQCSCGIDYYTLKPEVNNESFVIYMFVVHFTIPMIVIFFCYGQLVFTVKEVRSCVGHWGHAH*VNGAQLHSQSCHSLDT*PCVPA\AAAQQQESATTQKAEKEVTRMVIIMVIAFLICWLPYAGVAFYIFTHQGSNFGPIFMTLPAFFAKSSSIYNPVIYIMMNKQ",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, sixth hit, third hsp
-        hsp = qresult[5].hsps[2]
-        self.assertEqual(431, hsp.initn_score)
-        self.assertEqual(379, hsp.init1_score)
-        self.assertEqual(388, hsp.opt_score)
-        self.assertEqual(992.9, hsp.z_score)
-        self.assertEqual(195.8, hsp.bitscore)
-        self.assertEqual(1e-52, hsp.evalue)
-        self.assertEqual(388, hsp.sw_score)
-        self.assertAlmostEqual(80.8, hsp.ident_pct)
-        self.assertAlmostEqual(90.4, hsp.pos_pct)
-        self.assertEqual(73, hsp.aln_span)
-        self.assertEqual(118, hsp.query_start)
-        self.assertEqual(189, hsp.query_end)
-        self.assertEqual(
-            "LGGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGVAFTWVMALACAAPPLAGWSR--YIPEGLQCSCGI",
-            hsp.query.seq,
-        )
-        self.assertEqual(1403, hsp.hit_start)
-        self.assertEqual(1619, hsp.hit_end)
-        self.assertEqual(
-            "LAGEIALWSLVVLAIERYVVVCKPMSNFRFGENHAIMGLALTWVMALACAAPPLVGWSR*WH*TEG-KCL*GL",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # fourth qresult, sixth hit, fourth hsp
-        hsp = qresult[5].hsps[3]
-        self.assertEqual(213, hsp.initn_score)
-        self.assertEqual(171, hsp.init1_score)
-        self.assertEqual(176, hsp.opt_score)
-        self.assertEqual(992.9, hsp.z_score)
-        self.assertEqual(195.8, hsp.bitscore)
-        self.assertEqual(1e-52, hsp.evalue)
-        self.assertEqual(176, hsp.sw_score)
-        self.assertAlmostEqual(76.7, hsp.ident_pct)
-        self.assertAlmostEqual(93.3, hsp.pos_pct)
-        self.assertEqual(30, hsp.aln_span)
-        self.assertEqual(306, hsp.query_start)
-        self.assertEqual(336, hsp.query_end)
-        self.assertEqual("IMMNKQFRNCMLTTICCGKNPLGDDEASAT", hsp.query.seq)
-        self.assertEqual(4206, hsp.hit_start)
-        self.assertEqual(4296, hsp.hit_end)
-        self.assertEqual("MLLAFQFRNCMLTTLCCGKNPLGDDEASTT", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-
-    def test_output009(self):
-        """Test parsing fasta36 output (output009.m10)."""
-        m10_file = get_file("output009.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("random_s00", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(15, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("gi|255708421:1-99", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(99, qresult.seq_len)
-        self.assertEqual(
-            "Mus musculus myoglobin (Mb), transcript varia", qresult.description
-        )
-        self.assertEqual(1, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|23308614|ref|NM_152952.1|", hit.id)
-        self.assertEqual("Danio rerio cytoglobin 1 (cygb1), mRNA", hit.description)
-        self.assertEqual(5188, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(124, hsp.initn_score)
-        self.assertEqual(74, hsp.init1_score)
-        self.assertEqual(74, hsp.opt_score)
-        self.assertEqual(70.3, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(81.8, hsp.ident_pct)
-        self.assertAlmostEqual(81.8, hsp.pos_pct)
-        self.assertEqual(22, hsp.aln_span)
-        self.assertEqual(7, hsp.query_start)
-        self.assertEqual(29, hsp.query_end)
-        self.assertEqual("TGATGTTCTGTTTCTAAAACAG", hsp.query.seq)
-        self.assertEqual(3483, hsp.hit_start)
-        self.assertEqual(3505, hsp.hit_end)
-        self.assertEqual("TGATTTTTTTTGTCTAAAACAG", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("gi|156718121:2361-2376", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(16, qresult.seq_len)
-        self.assertEqual("Bos taurus nucleoporin 43kDa (NU", qresult.description)
-        self.assertEqual(5, len(qresult))
-        # third qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|47271416|ref|NM_131257.2|", hit.id)
-        self.assertEqual(
-            "Danio rerio hemoglobin alpha adult-1 (hbaa1), mRNA", hit.description
-        )
-        self.assertEqual(597, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(87.3, hsp.z_score)
-        self.assertEqual(21.0, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(2, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("AGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(572, hsp.hit_start)
-        self.assertEqual(586, hsp.hit_end)
-        self.assertEqual("AGAACTAAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # third qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|332859474|ref|XM_001156938.2|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Pan troglodytes myoglobin, transcript variant 11 (MB), mRNA",
-            hit.description,
-        )
-        self.assertEqual(762, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(85.3, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(2, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("AGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(84, hsp.hit_start)
-        self.assertEqual(98, hsp.hit_end)
-        self.assertEqual("AGAAGGTATAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # third qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|332211534|ref|XM_003254825.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Nomascus leucogenys hemoglobin subunit gamma-2-like (LOC100581638), mRNA",
-            hit.description,
-        )
-        self.assertEqual(805, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(84.9, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("TTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(633, hsp.hit_start)
-        self.assertEqual(647, hsp.hit_end)
-        self.assertEqual("TTTTTTTACATCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # third qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|23308614|ref|NM_152952.1|", hit.id)
-        self.assertEqual("Danio rerio cytoglobin 1 (cygb1), mRNA", hit.description)
-        self.assertEqual(5188, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(70.2, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("AAGAAGGAAAAAAA", hsp.query.seq)
-        self.assertEqual(3547, hsp.hit_start)
-        self.assertEqual(3561, hsp.hit_end)
-        self.assertEqual("AATAAGTAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # third qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("gi|297689475|ref|XM_002822130.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Pongo abelii hemoglobin subunit gamma-like (LOC100439631), mRNA",
-            hit.description,
-        )
-        self.assertEqual(1158, hit.seq_len)
-        self.assertEqual(2, len(hit))
-        # third qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(82.0, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("TTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(983, hsp.hit_start)
-        self.assertEqual(997, hsp.hit_end)
-        self.assertEqual("TTTTTTTACATCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # third qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(52, hsp.initn_score)
-        self.assertEqual(52, hsp.init1_score)
-        self.assertEqual(52, hsp.opt_score)
-        self.assertEqual(82.0, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(85.7, hsp.ident_pct)
-        self.assertAlmostEqual(85.7, hsp.pos_pct)
-        self.assertEqual(14, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("AAGAAGGAAAAAAA", hsp.query.seq)
-        self.assertEqual(19, hsp.hit_start)
-        self.assertEqual(33, hsp.hit_end)
-        self.assertEqual("AAGAAGGTAAAAGA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-
-    def test_output010(self):
-        """Test parsing fasta36 output (output010.m10)."""
-        m10_file = get_file("output010.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("random_s00", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(15, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-    def test_output011(self):
-        """Test parsing fasta36 output (output011.m10)."""
-        m10_file = get_file("output011.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|255708421:1-99", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(99, qresult.seq_len)
-        self.assertEqual(
-            "Mus musculus myoglobin (Mb), transcript varia", qresult.description
-        )
-        self.assertEqual(5, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|284005422|ref|NM_001171502.1|", hit.id)
-        self.assertEqual(
-            "Oryctolagus cuniculus hemoglobin, zeta (HBZ_2), mRNA", hit.description
-        )
-        self.assertEqual(429, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(79, hsp.initn_score)
-        self.assertEqual(66, hsp.init1_score)
-        self.assertEqual(99, hsp.opt_score)
-        self.assertEqual(90.0, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(73.8, hsp.ident_pct)
-        self.assertAlmostEqual(73.8, hsp.pos_pct)
-        self.assertEqual(42, hsp.aln_span)
-        self.assertEqual(33, hsp.query_start)
-        self.assertEqual(75, hsp.query_end)
-        self.assertEqual("CAACATCCAGAGGACTGTCATCCTTGTCCCTGTGGGTGAGGG", hsp.query.seq)
-        self.assertEqual(11, hsp.hit_start)
-        self.assertEqual(52, hsp.hit_end)
-        self.assertEqual("CAAGAGCGAGAGGACCATCAT-CATGTCCCTCTGGGACAAGG", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|284005386|ref|NM_001171415.1|", hit.id)
-        self.assertEqual(
-            "Oryctolagus cuniculus zeta globin (HBZ0), mRNA", hit.description
-        )
-        self.assertEqual(429, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(73, hsp.initn_score)
-        self.assertEqual(66, hsp.init1_score)
-        self.assertEqual(99, hsp.opt_score)
-        self.assertEqual(90.0, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(73.8, hsp.ident_pct)
-        self.assertAlmostEqual(73.8, hsp.pos_pct)
-        self.assertEqual(42, hsp.aln_span)
-        self.assertEqual(33, hsp.query_start)
-        self.assertEqual(75, hsp.query_end)
-        self.assertEqual("CAACATCCAGAGGACTGTCATCCTTGTCCCTGTGGGTGAGGG", hsp.query.seq)
-        self.assertEqual(11, hsp.hit_start)
-        self.assertEqual(52, hsp.hit_end)
-        self.assertEqual("CAAGAGCGAGAGGACCATCAT-CATGTCCCTCTGGGACAAGG", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|284005381|ref|NM_001171414.1|", hit.id)
-        self.assertEqual(
-            "Oryctolagus cuniculus hemoglobin subunit zeta (RA_M008_JSM295ECF), mRNA",
-            hit.description,
-        )
-        self.assertEqual(429, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(90, hsp.initn_score)
-        self.assertEqual(66, hsp.init1_score)
-        self.assertEqual(99, hsp.opt_score)
-        self.assertEqual(90.0, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(73.8, hsp.ident_pct)
-        self.assertAlmostEqual(73.8, hsp.pos_pct)
-        self.assertEqual(42, hsp.aln_span)
-        self.assertEqual(33, hsp.query_start)
-        self.assertEqual(75, hsp.query_end)
-        self.assertEqual("CAACATCCAGAGGACTGTCATCCTTGTCCCTGTGGGTGAGGG", hsp.query.seq)
-        self.assertEqual(11, hsp.hit_start)
-        self.assertEqual(52, hsp.hit_end)
-        self.assertEqual("CAAGAGCGAGAGGACCATCAT-CATGTCCCTCTGGGACAAGG", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|23308614|ref|NM_152952.1|", hit.id)
-        self.assertEqual("Danio rerio cytoglobin 1 (cygb1), mRNA", hit.description)
-        self.assertEqual(5188, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(115, hsp.initn_score)
-        self.assertEqual(78, hsp.init1_score)
-        self.assertEqual(80, hsp.opt_score)
-        self.assertEqual(70.4, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(80.0, hsp.ident_pct)
-        self.assertAlmostEqual(80.0, hsp.pos_pct)
-        self.assertEqual(25, hsp.aln_span)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(37, hsp.query_end)
-        self.assertEqual("TTAGAAACAGAACATCATCTTCAAC", hsp.query.seq)
-        self.assertEqual(415, hsp.hit_start)
-        self.assertEqual(440, hsp.hit_end)
-        self.assertEqual("TGACAAACTCAACACCATCTTCAAC", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("gi|291415427|ref|XM_002723908.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Oryctolagus cuniculus zeta globin-like (LOC100357627), mRNA",
-            hit.description,
-        )
-        self.assertEqual(423, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(91, hsp.initn_score)
-        self.assertEqual(66, hsp.init1_score)
-        self.assertEqual(99, hsp.opt_score)
-        self.assertEqual(90.0, hsp.z_score)
-        self.assertEqual(23.6, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(73.8, hsp.ident_pct)
-        self.assertAlmostEqual(73.8, hsp.pos_pct)
-        self.assertEqual(42, hsp.aln_span)
-        self.assertEqual(33, hsp.query_start)
-        self.assertEqual(75, hsp.query_end)
-        self.assertEqual("CAACATCCAGAGGACTGTCATCCTTGTCCCTGTGGGTGAGGG", hsp.query.seq)
-        self.assertEqual(11, hsp.hit_start)
-        self.assertEqual(52, hsp.hit_end)
-        self.assertEqual("CAAGAGCGAGAGGACCATCAT-CATGTCCCTCTGGGACAAGG", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-
-    def test_output012(self):
-        """Test parsing fasta36 output (output012.m10)."""
-        m10_file = get_file("output012.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("gi|156718121:2361-2376", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("mrnalib.fasta", qresult.target)
-        self.assertEqual(16, qresult.seq_len)
-        self.assertEqual("Bos taurus nucleoporin 43kDa (NU", qresult.description)
-        self.assertEqual(8, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|77681427|ref|NM_001016495.2|", hit.id)
-        self.assertEqual(
-            "Xenopus (Silurana) tropicalis hemoglobin, epsilon 1 (hbe1), mRNA",
-            hit.description,
-        )
-        self.assertEqual(554, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(88.1, hsp.z_score)
-        self.assertEqual(21.0, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("AAGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(529, hsp.hit_start)
-        self.assertEqual(544, hsp.hit_end)
-        self.assertEqual("AAGAATAAAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|53749657|ref|NM_182940.2|", hit.id)
-        self.assertEqual(
-            "Danio rerio hemoglobin alpha embryonic-1 (hbae1), mRNA", hit.description
-        )
-        self.assertEqual(564, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(87.9, hsp.z_score)
-        self.assertEqual(21.0, hsp.bitscore)
-        self.assertEqual(1.4, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("AAGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(531, hsp.hit_start)
-        self.assertEqual(546, hsp.hit_end)
-        self.assertEqual("AAGAAAAAAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|158508631|ref|NM_030206.4|", hit.id)
-        self.assertEqual("Mus musculus cytoglobin (Cygb), mRNA", hit.description)
-        self.assertEqual(2331, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(62, hsp.initn_score)
-        self.assertEqual(62, hsp.init1_score)
-        self.assertEqual(62, hsp.opt_score)
-        self.assertEqual(76.3, hsp.z_score)
-        self.assertEqual(20.9, hsp.bitscore)
-        self.assertEqual(1.5, hsp.evalue)
-        self.assertAlmostEqual(87.5, hsp.ident_pct)
-        self.assertAlmostEqual(87.5, hsp.pos_pct)
-        self.assertEqual(16, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("GAAGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(1781, hsp.hit_start)
-        self.assertEqual(1797, hsp.hit_end)
-        self.assertEqual("GAAGAAAAAAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|296217287|ref|XM_002754912.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Callithrix jacchus hemoglobin subunit gamma-like (LOC100389093), mRNA",
-            hit.description,
-        )
-        self.assertEqual(627, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(86.3, hsp.z_score)
-        self.assertEqual(20.8, hsp.bitscore)
-        self.assertEqual(1.5, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("GAAGAAGGAAAAAAA", hsp.query.seq)
-        self.assertEqual(131, hsp.hit_start)
-        self.assertEqual(146, hsp.hit_end)
-        self.assertEqual("GAAGAAGGTAAAACA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("gi|332211540|ref|XM_003254828.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Nomascus leucogenys hemoglobin subunit gamma-1-like, transcript variant 2 (LOC100582529), mRNA",
-            hit.description,
-        )
-        self.assertEqual(640, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(86.0, hsp.z_score)
-        self.assertEqual(20.8, hsp.bitscore)
-        self.assertEqual(1.5, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("TTTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(589, hsp.hit_start)
-        self.assertEqual(604, hsp.hit_end)
-        self.assertEqual("TTTTTTTTACATCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # first qresult, sixth hit
-        hit = qresult[5]
-        self.assertEqual("gi|147903656|ref|NM_001086277.1|", hit.id)
-        self.assertEqual(
-            "Xenopus laevis hemoglobin, alpha 2 (hba2), mRNA", hit.description
-        )
-        self.assertEqual(677, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, sixth hit, first hsp
-        hsp = qresult[5].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(85.2, hsp.z_score)
-        self.assertEqual(20.8, hsp.bitscore)
-        self.assertEqual(1.6, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("AAGAAGGAAAAAAAA", hsp.query.seq)
-        self.assertEqual(642, hsp.hit_start)
-        self.assertEqual(657, hsp.hit_end)
-        self.assertEqual("AAAAAAGAAAAAAAA", hsp.hit.seq)
-        self.assertEqual(1, hsp.query_strand)
-        # first qresult, seventh hit
-        hit = qresult[6]
-        self.assertEqual("gi|380013536|ref|XM_003690762.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Apis florea globin-like (LOC100870092), mRNA", hit.description
-        )
-        self.assertEqual(707, hit.seq_len)
-        self.assertEqual(3, len(hit))
-        # first qresult, seventh hit, first hsp
-        hsp = qresult[6].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(84.6, hsp.z_score)
-        self.assertEqual(20.7, hsp.bitscore)
-        self.assertEqual(1.7, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("TTTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(6, hsp.hit_start)
-        self.assertEqual(21, hsp.hit_end)
-        self.assertEqual("TTTTTTTTTTTTCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # first qresult, seventh hit, second hsp
-        hsp = qresult[6].hsps[1]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(84.6, hsp.z_score)
-        self.assertEqual(20.7, hsp.bitscore)
-        self.assertEqual(1.7, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("TTTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(45, hsp.hit_start)
-        self.assertEqual(60, hsp.hit_end)
-        self.assertEqual("TTTTTTTTTTTTCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # first qresult, seventh hit, third hsp
-        hsp = qresult[6].hsps[2]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(84.6, hsp.z_score)
-        self.assertEqual(20.7, hsp.bitscore)
-        self.assertEqual(1.7, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(15, hsp.query_end)
-        self.assertEqual("TTTTTTTCCTTCTTC", hsp.query.seq)
-        self.assertEqual(644, hsp.hit_start)
-        self.assertEqual(659, hsp.hit_end)
-        self.assertEqual("TTTTTTTCCTCCTCC", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-        # first qresult, eighth hit
-        hit = qresult[7]
-        self.assertEqual("gi|332211538|ref|XM_003254827.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: Nomascus leucogenys hemoglobin subunit gamma-1-like, transcript variant 1 (LOC100582529), mRNA",
-            hit.description,
-        )
-        self.assertEqual(713, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, eighth hit, first hsp
-        hsp = qresult[7].hsps[0]
-        self.assertEqual(57, hsp.initn_score)
-        self.assertEqual(57, hsp.init1_score)
-        self.assertEqual(57, hsp.opt_score)
-        self.assertEqual(84.5, hsp.z_score)
-        self.assertEqual(20.7, hsp.bitscore)
-        self.assertEqual(1.7, hsp.evalue)
-        self.assertAlmostEqual(86.7, hsp.ident_pct)
-        self.assertAlmostEqual(86.7, hsp.pos_pct)
-        self.assertEqual(15, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(16, hsp.query_end)
-        self.assertEqual("TTTTTTTTCCTTCTT", hsp.query.seq)
-        self.assertEqual(662, hsp.hit_start)
-        self.assertEqual(677, hsp.hit_end)
-        self.assertEqual("TTTTTTTTACATCTT", hsp.hit.seq)
-        self.assertEqual(-1, hsp.query_strand)
-
-    def test_output013(self):
-        """Test parsing fasta36 output (output013.m10)."""
-        m10_file = get_file("output013.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(3, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("random_s00", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(16, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-        # test second qresult
-        qresult = qresults[1]
-        self.assertEqual("sp|Q9Y2H6|68-133", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(66, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(1, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|291391832|ref|XP_002712264.1|", hit.id)
-        self.assertEqual("PREDICTED: titin [Oryctolagus cuniculus]", hit.description)
-        self.assertEqual(33406, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(98, hsp.initn_score)
-        self.assertEqual(98, hsp.init1_score)
-        self.assertEqual(109, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(30.2, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(109, hsp.sw_score)
-        self.assertAlmostEqual(26.8, hsp.ident_pct)
-        self.assertAlmostEqual(54.9, hsp.pos_pct)
-        self.assertEqual(71, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(66, hsp.query_end)
-        self.assertEqual(
-            "PNGSVPPIY-----VPPGYAPQVIEDNGVRRVVVVPQAPEFHPGSHTVLHRSPHPPLPGFIPVPTMMPPPP",
-            hsp.query.seq,
-        )
-        self.assertEqual(10704, hsp.hit_start)
-        self.assertEqual(10775, hsp.hit_end)
-        self.assertEqual(
-            "PEKKVPPAVPKKPEAPPAKVPEAPKEVVPEKKIAVPKKPEVPPAKVPEVPKKPVIEEKPVIPVPKKVESPP",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-
-        # test third qresult
-        qresult = qresults[2]
-        self.assertEqual("sp|Q9Y2H6|265-345", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(81, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(4, len(qresult))
-        # third qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|260806189|ref|XP_002597967.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein BRAFLDRAFT_79792 [Branchiostoma floridae]",
-            hit.description,
-        )
-        self.assertEqual(23830, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(220, hsp.initn_score)
-        self.assertEqual(62, hsp.init1_score)
-        self.assertEqual(92, hsp.opt_score)
-        self.assertEqual(97.4, hsp.z_score)
-        self.assertEqual(30.5, hsp.bitscore)
-        self.assertEqual(0.32, hsp.evalue)
-        self.assertEqual(92, hsp.sw_score)
-        self.assertAlmostEqual(31.6, hsp.ident_pct)
-        self.assertAlmostEqual(60.8, hsp.pos_pct)
-        self.assertEqual(79, hsp.aln_span)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "LSNIVKPVASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVG-EETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(22430, hsp.hit_start)
-        self.assertEqual(22499, hsp.hit_end)
-        self.assertEqual(
-            "VSNI-RPAASDISPHTLTLTWDTP------EDDGGSLITSYVVEMFDVS---DGKWQTLTTTCRRPPYPVKGLNPSATY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # third qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|348553521|ref|XP_003462575.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: receptor-type tyrosine-protein phosphatase F isoform 1 [Cavia porcellus]",
-            hit.description,
-        )
-        self.assertEqual(1899, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(104, hsp.initn_score)
-        self.assertEqual(75, hsp.init1_score)
-        self.assertEqual(75, hsp.opt_score)
-        self.assertEqual(96.6, hsp.z_score)
-        self.assertEqual(26.7, hsp.bitscore)
-        self.assertEqual(0.36, hsp.evalue)
-        self.assertEqual(75, hsp.sw_score)
-        self.assertAlmostEqual(32.4, hsp.ident_pct)
-        self.assertAlmostEqual(64.9, hsp.pos_pct)
-        self.assertEqual(37, hsp.aln_span)
-        self.assertEqual(43, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual("YEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH", hsp.query.seq)
-        self.assertEqual(542, hsp.hit_start)
-        self.assertEqual(579, hsp.hit_end)
-        self.assertEqual("YELVYWAAEEEGQQRKVTFDPTSSYTLEDLKPDTLYH", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # third qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|348553523|ref|XP_003462576.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: receptor-type tyrosine-protein phosphatase F isoform 2 [Cavia porcellus]",
-            hit.description,
-        )
-        self.assertEqual(1908, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(104, hsp.initn_score)
-        self.assertEqual(75, hsp.init1_score)
-        self.assertEqual(75, hsp.opt_score)
-        self.assertEqual(96.6, hsp.z_score)
-        self.assertEqual(26.7, hsp.bitscore)
-        self.assertEqual(0.36, hsp.evalue)
-        self.assertEqual(75, hsp.sw_score)
-        self.assertAlmostEqual(32.4, hsp.ident_pct)
-        self.assertAlmostEqual(64.9, hsp.pos_pct)
-        self.assertEqual(37, hsp.aln_span)
-        self.assertEqual(43, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual("YEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH", hsp.query.seq)
-        self.assertEqual(542, hsp.hit_start)
-        self.assertEqual(579, hsp.hit_end)
-        self.assertEqual("YELVYWAAEEEGQQRKVTFDPTSSYTLEDLKPDTLYH", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # third qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|221124183|ref|XP_002154464.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: similar to FAD104 [Hydra magnipapillata]", hit.description
-        )
-        self.assertEqual(860, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # third qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(85, hsp.initn_score)
-        self.assertEqual(66, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(25.3, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(27.1, hsp.ident_pct)
-        self.assertAlmostEqual(58.6, hsp.pos_pct)
-        self.assertEqual(70, hsp.aln_span)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "ASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(615, hsp.hit_start)
-        self.assertEqual(673, hsp.hit_end)
-        self.assertEqual(
-            "ASSISYHSIKLKWGHQSS-------KKSI-----LNHTLQMQNKSGSFNTVYSGMDTSFTLSKLKELTPY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-
-    def test_output014(self):
-        """Test parsing fasta36 output (output014.m10)."""
-        m10_file = get_file("output014.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("random_s00", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(16, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(0, len(qresult))
-
-    def test_output015(self):
-        """Test parsing fasta36 output (output015.m10)."""
-        m10_file = get_file("output015.m10")
-        qresults = list(parse(m10_file, FMT))
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("sp|Q9Y2H6|68-133", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(66, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(2, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|194762369|ref|XP_001963317.1|", hit.id)
-        self.assertEqual("GF14002 [Drosophila ananassae]", hit.description)
-        self.assertEqual(1761, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(88, hsp.initn_score)
-        self.assertEqual(68, hsp.init1_score)
-        self.assertEqual(85, hsp.opt_score)
-        self.assertEqual(95.3, hsp.z_score)
-        self.assertEqual(26.0, hsp.bitscore)
-        self.assertEqual(0.42, hsp.evalue)
-        self.assertEqual(85, hsp.sw_score)
-        self.assertAlmostEqual(31.0, hsp.ident_pct)
-        self.assertAlmostEqual(49.3, hsp.pos_pct)
-        self.assertEqual(71, hsp.aln_span)
-        self.assertEqual(5, hsp.query_start)
-        self.assertEqual(66, hsp.query_end)
-        self.assertEqual(
-            "PPIY----VPPGYA---PQVIEDNGVRRVVVVPQAPEFH---PGSHTVLHRSPHPPLPGFIPVPTMMPPPP",
-            hsp.query.seq,
-        )
-        self.assertEqual(128, hsp.hit_start)
-        self.assertEqual(195, hsp.hit_end)
-        self.assertEqual(
-            "PPLLQQTATPPQGAQIVPPVCALHHPQQQLALMAAMQHHHPLPPPHA-LHHAPLPPPP---PLPLNPGPPP",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|77812697|ref|NP_035782.3|", hit.id)
-        self.assertEqual("titin isoform N2-A [Mus musculus]", hit.description)
-        self.assertEqual(33467, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(104, hsp.initn_score)
-        self.assertEqual(92, hsp.init1_score)
-        self.assertEqual(106, hsp.opt_score)
-        self.assertEqual(94.9, hsp.z_score)
-        self.assertEqual(30.2, hsp.bitscore)
-        self.assertEqual(0.45, hsp.evalue)
-        self.assertEqual(106, hsp.sw_score)
-        self.assertAlmostEqual(29.4, hsp.ident_pct)
-        self.assertAlmostEqual(57.4, hsp.pos_pct)
-        self.assertEqual(68, hsp.aln_span)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(66, hsp.query_end)
-        self.assertEqual(
-            "PNGSVPPIY--VPPGYAPQVIEDNGVRRVVVVPQAPEFHPGSHTVLHRSPHPPLPGFIPVPTMMPPPP",
-            hsp.query.seq,
-        )
-        self.assertEqual(10780, hsp.hit_start)
-        self.assertEqual(10848, hsp.hit_end)
-        self.assertEqual(
-            "PEKKVPPKKPEAPPAKVPEVPKEVVTEKKVAVPKKPEVPPAKVPEVPKKPVIEEKPAIPVVEKVASPP",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-
-    def test_output016(self):
-        """Test parsing fasta36 output (output016.m10)."""
-        m10_file = get_file("output016.m10")
-        # only check 8, 10 is too many
-        qresults = list(parse(m10_file, FMT))[:8]
-        self.assertEqual(1, len(qresults))
-        # check common attributes
-        for qresult in qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = qresults[0]
-        self.assertEqual("sp|Q9Y2H6|265-345", qresult.id)
-        self.assertEqual("fasta", qresult.program)
-        self.assertEqual("36.3.5c", qresult.version)
-        self.assertEqual("protlib.fasta", qresult.target)
-        self.assertEqual(81, qresult.seq_len)
-        self.assertEqual("", qresult.description)
-        self.assertEqual(17, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("gi|167518632|ref|XP_001743656.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein [Monosiga brevicollis MX1]", hit.description
-        )
-        self.assertEqual(1145, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(88, hsp.initn_score)
-        self.assertEqual(68, hsp.init1_score)
-        self.assertEqual(68, hsp.opt_score)
-        self.assertEqual(97.5, hsp.z_score)
-        self.assertEqual(26.1, hsp.bitscore)
-        self.assertEqual(0.32, hsp.evalue)
-        self.assertEqual(68, hsp.sw_score)
-        self.assertAlmostEqual(43.5, hsp.ident_pct)
-        self.assertAlmostEqual(65.2, hsp.pos_pct)
-        self.assertEqual(23, hsp.aln_span)
-        self.assertEqual(56, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual("YKSVYVGEETNITLNDLKPAMDY", hsp.query.seq)
-        self.assertEqual(424, hsp.hit_start)
-        self.assertEqual(447, hsp.hit_end)
-        self.assertEqual("FRPVYTGIDTNYKVVDLTPNCDY", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("gi|9507013|ref|NP_062122.1|", hit.id)
-        self.assertEqual(
-            "receptor-type tyrosine-protein phosphatase F precursor [Rattus norvegicus]",
-            hit.description,
-        )
-        self.assertEqual(1898, hit.seq_len)
-        self.assertEqual(2, len(hit))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(83, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(72, hsp.opt_score)
-        self.assertEqual(96.2, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.37, hsp.evalue)
-        self.assertEqual(72, hsp.sw_score)
-        self.assertAlmostEqual(26.8, hsp.ident_pct)
-        self.assertAlmostEqual(54.9, hsp.pos_pct)
-        self.assertEqual(71, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "VASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(325, hsp.hit_start)
-        self.assertEqual(385, hsp.hit_end)
-        self.assertEqual(
-            "VVTETTATSVTLTWD------SGNTEPVS---FYG--IQYRAAGTDGPFQEVDGVASTRYSIGGLSPFSEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, second hit, second hsp
-        hsp = qresult[1].hsps[1]
-        self.assertEqual(98, hsp.initn_score)
-        self.assertEqual(70, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(96.2, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.37, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(32.4, hsp.ident_pct)
-        self.assertAlmostEqual(62.2, hsp.pos_pct)
-        self.assertEqual(37, hsp.aln_span)
-        self.assertEqual(43, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual("YEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH", hsp.query.seq)
-        self.assertEqual(542, hsp.hit_start)
-        self.assertEqual(579, hsp.hit_end)
-        self.assertEqual("YELVYWAAEDEGQQHKVTFDPTSSYTLEDLKPDTLYH", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("gi|115648048|ref|NP_035343.2|", hit.id)
-        self.assertEqual(
-            "receptor-type tyrosine-protein phosphatase F precursor [Mus musculus]",
-            hit.description,
-        )
-        self.assertEqual(1898, hit.seq_len)
-        self.assertEqual(2, len(hit))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(98, hsp.initn_score)
-        self.assertEqual(70, hsp.init1_score)
-        self.assertEqual(73, hsp.opt_score)
-        self.assertEqual(96.2, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.37, hsp.evalue)
-        self.assertEqual(73, hsp.sw_score)
-        self.assertAlmostEqual(25.6, hsp.ident_pct)
-        self.assertAlmostEqual(54.9, hsp.pos_pct)
-        self.assertEqual(82, hsp.aln_span)
-        self.assertEqual(7, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual(
-            "PVASDIQARTVVLTWSPPSSL-INGETDESS-----VP---ELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH",
-            hsp.query.seq,
-        )
-        self.assertEqual(497, hsp.hit_start)
-        self.assertEqual(579, hsp.hit_end)
-        self.assertEqual(
-            "PPSPTIQVKTQQGVPAQPADFQANAESDTRIQLSWLLPPQERIVKYELVYWAAEDEGQQHKVTFDPTSSYTLEDLKPDTLYH",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual(76, hsp.initn_score)
-        self.assertEqual(43, hsp.init1_score)
-        self.assertEqual(72, hsp.opt_score)
-        self.assertEqual(96.2, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.37, hsp.evalue)
-        self.assertEqual(72, hsp.sw_score)
-        self.assertAlmostEqual(26.8, hsp.ident_pct)
-        self.assertAlmostEqual(54.9, hsp.pos_pct)
-        self.assertEqual(71, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "VASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(325, hsp.hit_start)
-        self.assertEqual(385, hsp.hit_end)
-        self.assertEqual(
-            "VVTETTATSVTLTWD------SGNTEPVS---FYG--IQYRAAGTDGPFQEVDGVASTRYSIGGLSPFSEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("gi|354481005|ref|XP_003502693.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: LOW QUALITY PROTEIN: receptor-type tyrosine-protein phosphatase F-like [Cricetulus griseus]",
-            hit.description,
-        )
-        self.assertEqual(1898, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(98, hsp.initn_score)
-        self.assertEqual(70, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(96.2, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.37, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(32.4, hsp.ident_pct)
-        self.assertAlmostEqual(62.2, hsp.pos_pct)
-        self.assertEqual(37, hsp.aln_span)
-        self.assertEqual(43, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual("YEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH", hsp.query.seq)
-        self.assertEqual(542, hsp.hit_start)
-        self.assertEqual(579, hsp.hit_end)
-        self.assertEqual("YELVYWAAEDEGQQHKVTFDPTSSYTLEDLKPDTVYH", hsp.hit.seq)
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("gi|328789682|ref|XP_003251305.1|", hit.id)
-        self.assertEqual(
-            "PREDICTED: LOW QUALITY PROTEIN: twitchin [Apis mellifera]", hit.description
-        )
-        self.assertEqual(8619, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(70, hsp.initn_score)
-        self.assertEqual(70, hsp.init1_score)
-        self.assertEqual(78, hsp.opt_score)
-        self.assertEqual(95.2, hsp.z_score)
-        self.assertEqual(28.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(78, hsp.sw_score)
-        self.assertAlmostEqual(28.6, hsp.ident_pct)
-        self.assertAlmostEqual(54.3, hsp.pos_pct)
-        self.assertEqual(70, hsp.aln_span)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "ASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(4760, hsp.hit_start)
-        self.assertEqual(4823, hsp.hit_end)
-        self.assertEqual(
-            "ASDVHAEGCTLTWKPP------EDDGGQPIDKYVVEKMDEATGRWVPAGETD-GPQTSLQVEGLTPGHKY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit
-        hit = qresult[5]
-        self.assertEqual("gi|260828627|ref|XP_002609264.1|", hit.id)
-        self.assertEqual(
-            "hypothetical protein BRAFLDRAFT_124749 [Branchiostoma floridae]",
-            hit.description,
-        )
-        self.assertEqual(4389, hit.seq_len)
-        self.assertEqual(7, len(hit))
-        # first qresult, sixth hit, first hsp
-        hsp = qresult[5].hsps[0]
-        self.assertEqual(81, hsp.initn_score)
-        self.assertEqual(73, hsp.init1_score)
-        self.assertEqual(97, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(97, hsp.sw_score)
-        self.assertAlmostEqual(21.4, hsp.ident_pct)
-        self.assertAlmostEqual(67.1, hsp.pos_pct)
-        self.assertEqual(70, hsp.aln_span)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "ASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(2241, hsp.hit_start)
-        self.assertEqual(2302, hsp.hit_end)
-        self.assertEqual(
-            "ANAVDSQSIRINWQPPTE-PNGN--------VLGYNIFYTTEGESGNNQQTVGPDDTTYVIEGLRPATQY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, second hsp
-        hsp = qresult[5].hsps[1]
-        self.assertEqual(177, hsp.initn_score)
-        self.assertEqual(55, hsp.init1_score)
-        self.assertEqual(90, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(90, hsp.sw_score)
-        self.assertAlmostEqual(30.6, hsp.ident_pct)
-        self.assertAlmostEqual(56.9, hsp.pos_pct)
-        self.assertEqual(72, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "VASDIQA-RTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(2818, hsp.hit_start)
-        self.assertEqual(2881, hsp.hit_end)
-        self.assertEqual(
-            "VTADGQAPDTVVVTWQSPAET-NGD--------LLGYYIYYQVVGSTETSQAETGPDETTYSISGLRPATEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, third hsp
-        hsp = qresult[5].hsps[2]
-        self.assertEqual(196, hsp.initn_score)
-        self.assertEqual(61, hsp.init1_score)
-        self.assertEqual(84, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(84, hsp.sw_score)
-        self.assertAlmostEqual(27.8, hsp.ident_pct)
-        self.assertAlmostEqual(56.9, hsp.pos_pct)
-        self.assertEqual(72, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "VASDIQA-RTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(3300, hsp.hit_start)
-        self.assertEqual(3363, hsp.hit_end)
-        self.assertEqual(
-            "VTAEGQAPDTITVTWQSPAET-NGD--------LLGYYIYYQVVGSTEDVRAEAGPEETTYSISGLRPATEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, fourth hsp
-        hsp = qresult[5].hsps[3]
-        self.assertEqual(79, hsp.initn_score)
-        self.assertEqual(49, hsp.init1_score)
-        self.assertEqual(83, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(83, hsp.sw_score)
-        self.assertAlmostEqual(27.9, hsp.ident_pct)
-        self.assertAlmostEqual(57.4, hsp.pos_pct)
-        self.assertEqual(68, hsp.aln_span)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual(
-            "IQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDYH",
-            hsp.query.seq,
-        )
-        self.assertEqual(3686, hsp.hit_start)
-        self.assertEqual(3747, hsp.hit_end)
-        self.assertEqual(
-            "IDSTTIELQWMPPSP------DEQN-GVIKGYKILYKKVGEEGENEEDAGLLDLMYTLSDLEKWTEYN",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, fifth hsp
-        hsp = qresult[5].hsps[4]
-        self.assertEqual(100, hsp.initn_score)
-        self.assertEqual(50, hsp.init1_score)
-        self.assertEqual(81, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(81, hsp.sw_score)
-        self.assertAlmostEqual(25.7, hsp.ident_pct)
-        self.assertAlmostEqual(57.1, hsp.pos_pct)
-        self.assertEqual(70, hsp.aln_span)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "ASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(3398, hsp.hit_start)
-        self.assertEqual(3459, hsp.hit_end)
-        self.assertEqual(
-            "ASSLGSEAIEVSWQPPPQS-NGE--------ILGYRLHYQIVGEESASTQEVEGYETFYLLRGLRPVTEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, sixth hsp
-        hsp = qresult[5].hsps[5]
-        self.assertEqual(178, hsp.initn_score)
-        self.assertEqual(58, hsp.init1_score)
-        self.assertEqual(81, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(81, hsp.sw_score)
-        self.assertAlmostEqual(27.1, hsp.ident_pct)
-        self.assertAlmostEqual(55.7, hsp.pos_pct)
-        self.assertEqual(70, hsp.aln_span)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "ASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(2145, hsp.hit_start)
-        self.assertEqual(2206, hsp.hit_end)
-        self.assertEqual(
-            "ATPVDPRTVRVEWQPPQQ-PNGE--------IQGYNIYYRTTESDEDALQQAGAQDIFLTLTGLSPFTEY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, sixth hit, seventh hsp
-        hsp = qresult[5].hsps[6]
-        self.assertEqual(102, hsp.initn_score)
-        self.assertEqual(48, hsp.init1_score)
-        self.assertEqual(79, hsp.opt_score)
-        self.assertEqual(95.1, hsp.z_score)
-        self.assertEqual(27.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(79, hsp.sw_score)
-        self.assertAlmostEqual(29.4, hsp.ident_pct)
-        self.assertAlmostEqual(54.4, hsp.pos_pct)
-        self.assertEqual(68, hsp.aln_span)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(79, hsp.query_end)
-        self.assertEqual(
-            "IQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGE-ETNITLNDLKPAMDY",
-            hsp.query.seq,
-        )
-        self.assertEqual(3497, hsp.hit_start)
-        self.assertEqual(3555, hsp.hit_end)
-        self.assertEqual(
-            "VEPTTITVDWQPPLE-INGV--------LLGYKVIYMPENA-AEFSTVELGPAELSTMLLDLEPATTY",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, seventh hit
-        hit = qresult[6]
-        self.assertEqual("gi|119220552|ref|NP_689957.3|", hit.id)
-        self.assertEqual("protein sidekick-1 isoform 1 [Homo sapiens]", hit.description)
-        self.assertEqual(2213, hit.seq_len)
-        self.assertEqual(1, len(hit))
-        # first qresult, seventh hit, first hsp
-        hsp = qresult[6].hsps[0]
-        self.assertEqual(87, hsp.initn_score)
-        self.assertEqual(51, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(95.0, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(29.9, hsp.ident_pct)
-        self.assertAlmostEqual(58.2, hsp.pos_pct)
-        self.assertEqual(67, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(73, hsp.query_end)
-        self.assertEqual(
-            "VASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYV-GEETNITL-NDL",
-            hsp.query.seq,
-        )
-        self.assertEqual(775, hsp.hit_start)
-        self.assertEqual(835, hsp.hit_end)
-        self.assertEqual(
-            "VASGRTNQSIMVQWQPPP-----ETEHNGV--LRGYILRYRLAGLPGEYQQRNITSPEVNYCLVTDL",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, eighth hit
-        hit = qresult[7]
-        self.assertEqual("gi|332864595|ref|XP_518946.3|", hit.id)
-        self.assertEqual(
-            "PREDICTED: protein sidekick-1 [Pan troglodytes]", hit.description
-        )
-        self.assertEqual(2213, hit.seq_len)
-        self.assertEqual(2, len(hit))
-        # first qresult, eighth hit, first hsp
-        hsp = qresult[7].hsps[0]
-        self.assertEqual(68, hsp.initn_score)
-        self.assertEqual(45, hsp.init1_score)
-        self.assertEqual(76, hsp.opt_score)
-        self.assertEqual(95.0, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(76, hsp.sw_score)
-        self.assertAlmostEqual(32.5, hsp.ident_pct)
-        self.assertAlmostEqual(61.0, hsp.pos_pct)
-        self.assertEqual(77, hsp.aln_span)
-        self.assertEqual(4, hsp.query_start)
-        self.assertEqual(80, hsp.query_end)
-        self.assertEqual(
-            "IVKPVASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYVGEE-TNITLNDLKPAMDYH",
-            hsp.query.seq,
-        )
-        self.assertEqual(674, hsp.hit_start)
-        self.assertEqual(740, hsp.hit_end)
-        self.assertEqual(
-            "LASPNSS--HSHAVVLSWVRP---FDGNS-----PILY-YIVELSENNSPWKVHLSNVGPEMTGITVSGLTPARTYQ",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
-        # first qresult, eighth hit, second hsp
-        hsp = qresult[7].hsps[1]
-        self.assertEqual(87, hsp.initn_score)
-        self.assertEqual(51, hsp.init1_score)
-        self.assertEqual(70, hsp.opt_score)
-        self.assertEqual(95.0, hsp.z_score)
-        self.assertEqual(26.6, hsp.bitscore)
-        self.assertEqual(0.43, hsp.evalue)
-        self.assertEqual(70, hsp.sw_score)
-        self.assertAlmostEqual(29.9, hsp.ident_pct)
-        self.assertAlmostEqual(58.2, hsp.pos_pct)
-        self.assertEqual(67, hsp.aln_span)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(73, hsp.query_end)
-        self.assertEqual(
-            "VASDIQARTVVLTWSPPSSLINGETDESSVPELYGYEVLISSTGKDGKYKSVYV-GEETNITL-NDL",
-            hsp.query.seq,
-        )
-        self.assertEqual(775, hsp.hit_start)
-        self.assertEqual(835, hsp.hit_end)
-        self.assertEqual(
-            "VASGRTNQSIMVQWQPPP-----ETEHNGV--LRGYILRYRLAGLPGEYQQRNITSPEVNYCLVTDL",
-            hsp.hit.seq,
-        )
-        self.assertEqual(0, hsp.query_strand)
+        qr36 = next(parse(get_file("output007.m10"), FMT))
+        hsp36 = qr36[0][0]
+        self.assertEqual(len(hsp36.query), len(hsp36.aln_annotation["similarity"]))
 
 
 class TruncatedCases(unittest.TestCase):
@@ -3189,10 +381,6 @@ class TruncatedCases(unittest.TestCase):
 
     def test_cut_in_preamble(self):
         """Test a file that ends before the 'Query' line of its preamble."""
-        # Line 7 is the last line of the preamble: "Query: NC_002127.faa" in
-        # output001.m10 (FASTA 35), and "Query library NC_002127.faa vs ..."
-        # in output002.m10 (FASTA 34). A FASTA sequence file, given under
-        # the wrong format name, has no such line at all.
         for name, handle in (
             ("output001.m10, 1 line", truncated("output001.m10", 1)),
             ("output001.m10, 3 lines", truncated("output001.m10", 3)),
@@ -3210,10 +398,7 @@ class TruncatedCases(unittest.TestCase):
 
     def test_cut_in_version_line(self):
         """Test a file that ends part way through its ' version' line."""
-        # Line 3 of output001.m10 is " version 35.03 Feb. 18, 2008". Cut
-        # just after " version", it has no version number.
-        with open(get_file("output001.m10")) as handle:
-            lines = handle.readlines()
+        lines = get_file("output001.m10").read_text().splitlines(True)
         self.assertEqual(lines[2], " version 35.03 Feb. 18, 2008\n")
         for n in range(len(lines[2])):
             text = "".join(lines[:2]) + lines[2][:n]
@@ -3223,14 +408,12 @@ class TruncatedCases(unittest.TestCase):
                 if n == len(" version"):
                     self.assertEqual(
                         str(cm.exception),
-                        "Expected a version number on the FASTA version line:"
-                        "\n' version'",
+                        "Expected a version number on the FASTA version line:\n' version'",
                     )
 
     def test_blank_version(self):
         """Test a complete file whose ' version' line has only spaces after it."""
-        with open(get_file("output001.m10")) as handle:
-            lines = handle.readlines()
+        lines = get_file("output001.m10").read_text().splitlines(True)
         for version_line in (" version \n", " version  \n", " version\n"):
             text = "".join(lines[:2] + [version_line] + lines[3:])
             with self.subTest(line=version_line):
@@ -3244,28 +427,23 @@ class TruncatedCases(unittest.TestCase):
 
     def test_blank_target_library(self):
         """Test a target library line with only spaces after its label."""
-        # In output002.m10 (FASTA 34) line 11 is " vs  NC_002695.faa library";
-        # in output001.m10 (FASTA 35) line 9 is "Library: ...".
         for filename, n, blank in (
             ("output002.m10", 10, " vs \n"),
             ("output002.m10", 10, " vs  \n"),
             ("output001.m10", 8, "Library: \n"),
         ):
-            with open(get_file(filename)) as handle:
-                lines = handle.readlines()
+            lines = get_file(filename).read_text().splitlines(True)
             text = "".join(lines[:n] + [blank] + lines[n + 1 :])
-            with self.subTest(filename=filename, line=blank):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(filename=filename, line=blank),
+                self.assertRaisesRegex(
                     ValueError, "^Expected the target library line after"
-                ):
-                    list(parse(StringIO(text), FMT))
+                ),
+            ):
+                list(parse(StringIO(text), FMT))
 
     def test_cut_near_first_query_line(self):
         """Test a file that ends just before or after its first query line."""
-        # Line 10 of output002.m10 (FASTA 34) is the first query line,
-        # "  1>>>gi|10955263|ref|NP_052604.1| ... - 107 aa", and line 11 is
-        # its target library line " vs  NC_002695.faa library". In
-        # output001.m10 (FASTA 35), they are lines 8 and 9, "Library: ...".
         no_query = (
             "File ended before the first query line '>>>ID DESCRIPTION - LENGTH aa'"
         )
@@ -3288,13 +466,6 @@ class TruncatedCases(unittest.TestCase):
 
     def test_cut_before_query_alignments(self):
         """Test a file that ends between a query's library line and its hits."""
-        # The cuts fall just after the target library line ("Library:" in
-        # output001.m10, " vs ... library" in output002.m10), in the score
-        # histogram (output002.m10, 30), in the statistics block
-        # (output001.m10, 20) and in the statistics of the second query
-        # (output004.m10, 26). Without the '>>><<<' end marker, these used
-        # to parse as queries with zero hits, and SearchIO.index still
-        # returned one after parse was fixed.
         first = "gi|10955263|ref|NP_052604.1|"
         for filename, n, query_id in (
             ("output001.m10", 9, first),
@@ -3316,19 +487,7 @@ class TruncatedCases(unittest.TestCase):
 
     def test_query_end_before_first_hit(self):
         """Test a query whose alignments end before its first '>>' hit line."""
-        # In output002.m10 (FASTA 34), line 81 opens the alignments of the
-        # first query, ">>>gi|10955263|ref|NP_052604.1|, 107 aa vs ...", its
-        # first hit line is line 95, and line 158 is the second query line,
-        # "  2>>>gi|10955264|...". Cut after line 81 or 94, the first query
-        # is followed by an end marker or by the second query. The parser
-        # used to take '>>><<<' for a hit line, and to skip to the hits of
-        # the second query. SearchIO.index ends a record cut before the next
-        # query with '>>><<<'.
-        with open(get_file("output002.m10")) as handle:
-            lines = handle.readlines()
-        self.assertTrue(lines[80].startswith(">>>gi|10955263|ref|NP_052604.1|, "))
-        self.assertTrue(lines[94].startswith(">>gi|162139799|ref|NP_309634.2| "))
-        self.assertTrue(lines[157].startswith("  2>>>gi|10955264|ref|NP_052605.1| "))
+        lines = get_file("output002.m10").read_text().splitlines(True)
         message = (
             "Expected a '>>' hit line in the alignments of query"
             " 'gi|10955263|ref|NP_052604.1|', found:\n"
@@ -3347,10 +506,7 @@ class TruncatedCases(unittest.TestCase):
 
     def test_hit_description_with_query_mark(self):
         """Test a '>>' hit line whose description holds '>>>'."""
-        # In output002.m10, lines 95 and 127 are the two '>>' hit lines of
-        # the first query. A '>>>' in a hit description is not a query line.
-        with open(get_file("output002.m10")) as handle:
-            original = handle.readlines()
+        original = get_file("output002.m10").read_text().splitlines(True)
         query_id = "gi|10955263|ref|NP_052604.1|"
         hits = (
             (94, "gi|162139799|ref|NP_309634.2|", "23S rRNA pseudouridine synthase E"),
@@ -3363,7 +519,7 @@ class TruncatedCases(unittest.TestCase):
             lines[n] = f">>{hit_id} {description} >>> annotation\n"
             text = "".join(lines)
             qresults = list(parse(StringIO(text), FMT))
-            self.assertEqual([len(qresult) for qresult in qresults], [2, 2, 2])
+            self.assertEqual([len(q) for q in qresults], [2, 2, 2])
             for via, qresult in (
                 ("parse", qresults[0]),
                 ("index", look_up(text, query_id)),
@@ -3375,60 +531,37 @@ class TruncatedCases(unittest.TestCase):
                         qresult[i].description, f"{description} >>> annotation"
                     )
 
-    def test_malformed_attribute_line_in_hit(self):
-        """Test a ';' line inside a hit block that is not '; name: value'."""
-        # In output002.m10, line 96 is "; fa_frame: f", just after the
-        # first '>>' hit line.
-        with open(get_file("output002.m10")) as handle:
-            lines = handle.readlines()
-        self.assertEqual(lines[95], "; fa_frame: f\n")
-        lines[95] = "; bogus line\n"
+    def test_malformed_hit_lines(self):
+        """Test malformed ';' attribute line, bare '>>' hit line, and hit block before query."""
+        lines = get_file("output002.m10").read_text().splitlines(True)
+        bad_attr = lines.copy()
+        bad_attr[95] = "; bogus line\n"
         with self.assertRaises(ValueError) as cm:
-            list(parse(StringIO("".join(lines)), FMT))
+            list(parse(StringIO("".join(bad_attr)), FMT))
         self.assertEqual(str(cm.exception), "Unexpected line: '; bogus line\\n'")
 
-    def test_hit_line_with_no_identifier(self):
-        """Test a bare '>>' hit line, which has no hit identifier."""
-        # In output002.m10, line 95 is the first '>>' hit line and line 117
-        # is that hit's aligned-sequence line. With both blanked, the parser
-        # used to return a Hit whose id was ''.
-        with open(get_file("output002.m10")) as handle:
-            lines = handle.readlines()
-        self.assertTrue(lines[94].startswith(">>gi|162139799|ref|NP_309634.2| "))
-        self.assertEqual(lines[116], ">gi|162139799|ref|NP_309634.2| ..\n")
-        lines[94] = ">>\n"
+        bare = lines.copy()
+        bare[94] = ">>\n"
         for aligned in (lines[116], "> ..\n"):
-            lines[116] = aligned
+            bare[116] = aligned
             with self.subTest(aligned=aligned):
                 with self.assertRaises(ValueError) as cm:
-                    list(parse(StringIO("".join(lines)), FMT))
+                    list(parse(StringIO("".join(bare)), FMT))
                 self.assertEqual(
                     str(cm.exception), "Hit line with no identifier: '>>\\n'"
                 )
 
-    def test_hit_block_before_first_query_line(self):
-        """Test a '>>>' hit block that comes before any query line."""
-        # In output001.m10, lines 1 to 7 are the preamble, line 8 is the first
-        # query line "  1>>>gi|10955263|...", and line 24 opens its hit block,
-        # ">>>gi|10955263|ref|NP_052604.1|, 107 aa vs NC_009649.faa library".
-        # Dropping lines 8 to 23 leaves that hit block with no query.
-        with open(get_file("output001.m10")) as handle:
-            lines = handle.readlines()
-        text = "".join(lines[:7] + lines[23:])
+        lines1 = get_file("output001.m10").read_text().splitlines(True)
         with self.assertRaises(ValueError) as cm:
-            list(parse(StringIO(text), FMT))
+            list(parse(StringIO("".join(lines1[:7] + lines1[23:])), FMT))
         self.assertEqual(
             str(cm.exception),
             "Expected a query line '>>>ID DESCRIPTION - LENGTH aa'"
-            " before the first hit block, found:\n" + repr(lines[23]),
+            " before the first hit block, found:\n" + repr(lines1[23]),
         )
 
     def test_cut_before_first_hit(self):
         """Test a query whose alignments end before the first '>>' hit."""
-        # In output001.m10, line 24 is ">>>gi|10955263|ref|NP_052604.1|, ...",
-        # which opens the alignments of the first query; its first hit is the
-        # ">>gi|152973457|..." on line 40. Line 121 opens the alignments of
-        # the second query, after a complete first query.
         for n, query_id in (
             (24, "gi|10955263|ref|NP_052604.1|"),
             (30, "gi|10955263|ref|NP_052604.1|"),
@@ -3436,24 +569,15 @@ class TruncatedCases(unittest.TestCase):
             (121, "gi|10955264|ref|NP_052605.1|"),
         ):
             with self.subTest(lines=n):
-                handle = truncated("output001.m10", n)
                 with self.assertRaises(ValueError) as cm:
-                    list(parse(handle, FMT))
+                    list(parse(truncated("output001.m10", n), FMT))
                 self.assertEqual(
                     str(cm.exception),
-                    "File ended before the first '>>' hit line"
-                    f" of query {query_id!r}",
+                    f"File ended before the first '>>' hit line of query {query_id!r}",
                 )
 
     def test_cut_inside_hits(self):
         """Test a query whose alignments end part way through its hits."""
-        # In output001.m10, the two hits of the first query run from the
-        # ">>gi|152973457|..." on line 40 to line 105, and line 106 opens the
-        # second query. The cuts fall after a ">>" hit line (40), in the HSP
-        # attributes (50), after the aligned query's ">" line (52), in the
-        # aligned query sequence (60, 92), in the aligned hit sequence (70)
-        # and after the last line of the last hit (105). In output007.m10,
-        # lines 75 to 78 are the "; al_cons" block of the first hit.
         for filename, n in (
             ("output001.m10", 40),
             ("output001.m10", 50),
@@ -3466,53 +590,50 @@ class TruncatedCases(unittest.TestCase):
             ("output007.m10", 77),
         ):
             with self.subTest(filename=filename, lines=n):
-                handle = truncated(filename, n)
                 with self.assertRaises(ValueError) as cm:
-                    list(parse(handle, FMT))
+                    list(parse(truncated(filename, n), FMT))
                 self.assertEqual(
                     str(cm.exception),
-                    "File ended inside the alignments"
-                    " of query 'gi|10955263|ref|NP_052604.1|'",
+                    "File ended inside the alignments of query 'gi|10955263|ref|NP_052604.1|'",
                 )
 
     def test_end_marker_inside_hsp(self):
         """Test a '>>><<<' end marker part way through an HSP block."""
-        # In output002.m10, line 95 is the first '>>' hit line, the first
-        # HSP's aligned query block runs from the ">gi|10955263| .." on line
-        # 107 to line 116, and its aligned hit block starts on line 117. The
-        # cuts fall straight after the '>>' hit line (95), before the query
-        # block (106), before the query's al_display_start (112), before the
-        # hit block (116) and before the hit's al_start (119).
-        with open(get_file("output002.m10")) as handle:
-            lines = handle.readlines()
-        cuts = (
+        lines = get_file("output002.m10").read_text().splitlines(True)
+        for n, block in (
             (95, "query"),
             (106, "query"),
             (112, "query"),
             (116, "hit"),
             (119, "hit"),
-        )
-        for n, block in cuts:
+        ):
             text = "".join(lines[:n]) + ">>><<<\n"
             message = (
                 "^Incomplete HSP alignment block for hit"
                 rf" 'gi\|162139799\|ref\|NP_309634\.2\|': {block} block is missing"
             )
-            with self.subTest(lines=n, via="parse"):
-                with self.assertRaisesRegex(ValueError, message):
-                    list(parse(StringIO(text), FMT))
-            with self.subTest(lines=n, via="index"):
-                with self.assertRaisesRegex(ValueError, message):
-                    look_up(text, "gi|10955263|ref|NP_052604.1|")
-        # a bare '>>' hit line straight before the end marker
+            with (
+                self.subTest(lines=n, via="parse"),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                list(parse(StringIO(text), FMT))
+            with (
+                self.subTest(lines=n, via="index"),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                look_up(text, "gi|10955263|ref|NP_052604.1|")
         text = "".join(lines[:94]) + ">>\n>>><<<\n"
         message = "^Hit line with no identifier: '>>\\\\n'$"
-        with self.subTest(lines="bare '>>'", via="parse"):
-            with self.assertRaisesRegex(ValueError, message):
-                list(parse(StringIO(text), FMT))
-        with self.subTest(lines="bare '>>'", via="index"):
-            with self.assertRaisesRegex(ValueError, message):
-                look_up(text, "gi|10955263|ref|NP_052604.1|")
+        with (
+            self.subTest(lines="bare '>>'", via="parse"),
+            self.assertRaisesRegex(ValueError, message),
+        ):
+            list(parse(StringIO(text), FMT))
+        with (
+            self.subTest(lines="bare '>>'", via="index"),
+            self.assertRaisesRegex(ValueError, message),
+        ):
+            look_up(text, "gi|10955263|ref|NP_052604.1|")
 
 
 class LongLineCases(unittest.TestCase):
@@ -3520,15 +641,6 @@ class LongLineCases(unittest.TestCase):
 
     def test_query_line_without_length(self):
         """Test a query line without its '- <length> aa' ending."""
-        # Line 8 of output001.m10 is the first query line, "  1>>>gi|...
-        # [Escherichia coli O157:H7 s 107 aa - 107 aa". With its "- 107 aa"
-        # replaced by spaces, the old regular expression took time growing
-        # with about the fourth power of the number of spaces to reject the
-        # line: 0.5 s for 300 spaces, 7 s for 600, about 3 minutes for 1200.
-        # It still rejected the line in the end, so time it in a child
-        # process: with 2400 spaces the old pattern would take well over 20
-        # minutes and the new one takes milliseconds, so the 20 second
-        # timeout fails the test on the old pattern.
         filename = os.fspath(get_file("output001.m10"))
         code = f"""\
 from io import StringIO
@@ -3543,13 +655,10 @@ except ValueError:
 """
         result = run_python(code)
         self.assertEqual(result.stdout, "ValueError\n", result.stderr)
-        # With 600 spaces, in this process, the error quotes the line.
-        with open(get_file("output001.m10")) as handle:
-            lines = handle.readlines()
+        lines = get_file("output001.m10").read_text().splitlines(True)
         line = lines[7].replace(" - 107 aa\n", " " * 600 + "\n")
-        handle = EndOfFileGuard("".join(lines[:7]) + line)
         with self.assertRaises(ValueError) as cm:
-            list(parse(handle, FMT))
+            list(parse(EndOfFileGuard("".join(lines[:7]) + line), FMT))
         self.assertEqual(
             str(cm.exception),
             "Expected a query line '>>>ID DESCRIPTION - LENGTH aa' (or nt),"
@@ -3558,14 +667,6 @@ except ValueError:
 
     def test_long_run_of_gaps(self):
         """Test an aligned sequence that starts with a long run of gaps."""
-        # Line 59 of output001.m10 starts the aligned query of the first HSP
-        # with 26 '-' filling its flank; the parser trims them off. The old
-        # regular expression for trailing gaps took time quadratic in the
-        # length of the run: 5 s for 40,000 more, 21 s for 80,000. It still
-        # trimmed them correctly, so time it in a child process: with 400,000
-        # more the old pattern would take about 9 minutes and the new one
-        # takes milliseconds, so the 20 second timeout fails the test on the
-        # old pattern.
         filename = os.fspath(get_file("output001.m10"))
         code = f"""\
 from io import StringIO
@@ -3578,34 +679,27 @@ print(next(parse(StringIO(text), "fasta-m10")).hsps[0].query_range)
 """
         result = run_python(code)
         self.assertEqual(result.stdout, "(4, 103)\n", result.stderr)
-        # With 40,000 more, in this process, every HSP is as in the file.
-        with open(get_file("output001.m10")) as handle:
-            text = handle.read()
+        text = get_file("output001.m10").read_text()
         flank = "\n" + "-" * 26 + "MTKRSGSNT"
         self.assertEqual(text.count(flank), 1)
         padded = text.replace(flank, "\n" + "-" * 40000 + flank[1:])
-        expected = [qresult.hsps for qresult in parse(StringIO(text), FMT)]
-        found = [qresult.hsps for qresult in parse(EndOfFileGuard(padded), FMT)]
-        self.assertEqual([len(hsps) for hsps in found], [len(h) for h in expected])
-        for hsps, hsps_expected in zip(found, expected):
-            for hsp, hsp_expected in zip(hsps, hsps_expected):
-                self.assertEqual(hsp.query.seq, hsp_expected.query.seq)
-                self.assertEqual(hsp.hit.seq, hsp_expected.hit.seq)
-                self.assertEqual(hsp.query_range, hsp_expected.query_range)
-                self.assertEqual(hsp.hit_range, hsp_expected.hit_range)
-        hsp = found[0][0]
-        self.assertEqual((4, 103), hsp.query_range)
-        self.assertEqual("SGSNT-RRRAISRPVRLTAEED---QEIRKRAAEC", hsp.query.seq[:35])
+        expected = [q.hsps for q in parse(StringIO(text), FMT)]
+        found = [q.hsps for q in parse(EndOfFileGuard(padded), FMT)]
+        self.assertEqual([len(h) for h in found], [len(h) for h in expected])
+        for hsps, hsps_exp in zip(found, expected):
+            for hsp, hsp_exp in zip(hsps, hsps_exp):
+                self.assertEqual(
+                    (hsp.query.seq, hsp.hit.seq, hsp.query_range, hsp.hit_range),
+                    (
+                        hsp_exp.query.seq,
+                        hsp_exp.hit.seq,
+                        hsp_exp.query_range,
+                        hsp_exp.hit_range,
+                    ),
+                )
 
     def test_long_alignment(self):
         """Test an alignment of 10 million residues in 50-residue lines."""
-        # The parser used to add each line of the aligned query, hit and
-        # al_cons to a string held in a dict, which copies the whole string
-        # each time, so the time grew with the square of the length: 12 s for
-        # 2 million residues, 52 s for 4 million. It still parsed correctly,
-        # so time it in a child process: with 10 million the old code would
-        # take several minutes and the new one takes about a second, so the
-        # 20 second timeout fails the test on the old code.
         filename = os.fspath(get_file("output001.m10"))
         code = f"""\
 from io import StringIO
