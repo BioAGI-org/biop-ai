@@ -378,6 +378,259 @@ def _read_v3_shape(record, section):
     return record.intensities.shape
 
 
+_GRID_CORNER_KEYS = ("GridCornerUL", "GridCornerUR", "GridCornerLR", "GridCornerLL")
+
+_DAT_FIXED_FIELDS = (
+    ("CLS=", "CLS", 9),
+    ("RWS=", "RWS", 9),
+    ("XIN=", "XIN", 7),
+    ("YIN=", "YIN", 7),
+    ("VE=", "VE", 6),
+)
+
+_DAT_OPTIONAL_SUBFIELDS = (
+    (7, "filter-wavelength", int),
+    (8, "arc-radius", float),
+    (9, "laser-spotsize", float),
+    (10, "pixel-size", float),
+    (11, "image-orientation", int),
+)
+
+
+def _parse_v3_bool(value):
+    if value == "TRUE":
+        return True
+    if value == "FALSE":
+        return False
+    raise ParserError("Unexpected boolean value")
+
+
+_ALG_PARAM_CONVERTERS = {
+    **dict.fromkeys(
+        (
+            "Percentile",
+            "CellMargin",
+            "FullFeatureWidth",
+            "FullFeatureHeight",
+            "PoolWidthExtenstion",
+            "PoolHeightExtension",
+            "NumPixelsToUse",
+            "ExtendPoolWidth",
+            "ExtendPoolHeight",
+            "OutlierRatioLowPercentile",
+            "OutlierRatioHighPercentile",
+            "HalfCellRowsDivisor",
+            "HalfCellRowsRemainder",
+            "HighCutoff",
+            "LowCutoff",
+            "featureRows",
+            "featureColumns",
+        ),
+        int,
+    ),
+    **dict.fromkeys(
+        (
+            "OutlierHigh",
+            "OutlierLow",
+            "StdMult",
+            "PercentileSpread",
+            "PairCutoff",
+            "featureWidth",
+            "featureHeight",
+        ),
+        float,
+    ),
+    **dict.fromkeys(
+        (
+            "FixedCellSize",
+            "IgnoreOutliersInShiftRows",
+            "FeatureExtraction",
+            "UseSubgrids",
+            "RandomizePixels",
+            "ImageCalibration",
+            "IgnoreShiftRowOutliers",
+        ),
+        _parse_v3_bool,
+    ),
+    **dict.fromkeys(
+        ("AlgVersion", "ErrorBasis", "CellIntensityCalculationType"),
+        str,
+    ),
+}
+
+_V3_CELL_SECTIONS = {
+    "INTENSITY": ("NumberCells", ["X", "Y", "MEAN", "STDV", "NPIXELS"]),
+    "MASKS": ("nmask", ["X", "Y"]),
+    "OUTLIERS": ("noutliers", ["X", "Y"]),
+    "MODIFIED": ("nmodified", ["X", "Y", "ORIGMEAN"]),
+}
+
+
+def _parse_v3_dat_header(value):
+    # not sure if all parameters here are interpreted correctly
+    dat_header = {}
+    colon = value.find(":")
+    if colon >= 0:
+        min_max_pixel_intensity, filename = value[:colon].split()
+        dat_header["filename"] = filename
+        if not (
+            min_max_pixel_intensity.startswith("[")
+            and min_max_pixel_intensity.endswith("]")
+        ):
+            raise ParserError(
+                "Expected [min..max] pixel intensity in DatHeader, "
+                f"found {min_max_pixel_intensity!r}"
+            )
+        min_pi, max_pi = min_max_pixel_intensity[1:-1].split("..")
+        dat_header["min-pixel_intensity"] = int(min_pi)
+        dat_header["max-pixel_intensity"] = int(max_pi)
+
+        value = value[colon + 1 :]
+        index = 0
+        for prefix, key, width in _DAT_FIXED_FIELDS:
+            field = value[index : index + width]
+            if not field.startswith(prefix) or field[width - 1] != " ":
+                raise ParserError(
+                    f"Field does not start with {prefix!r} or have a blank space "
+                    f"at position {width - 1}"
+                )
+            dat_header[key] = int(field[len(prefix) : width - 1])
+            index += width
+
+        field = value[index : index + 7]
+        if field[6] != " ":
+            raise ParserError("Field value for position 6 isn't a blank space")
+        temperature = field[:6].strip()
+        dat_header["temperature"] = int(temperature) if temperature else None
+        index += 7
+
+        field = value[index : index + 4]
+        if not field.endswith(" "):
+            raise ParserError("Field doesn't end with a blank space")
+        dat_header["laser-power"] = float(field)
+        index += 4
+
+        field = value[index : index + 18]
+        if field[8] != " ":
+            raise ParserError("Field value for position 8 isn't a blank space")
+        if field[17] != " ":
+            raise ParserError("Field value for position 17 isn't a blank space")
+        dat_header["scan-date"] = field[:8]
+        dat_header["scan-time"] = field[9:17]
+        value = value[index + 18 :]
+
+    subfields = value.split("\x14")
+    if len(subfields) != 12:
+        raise ParserError(f"Expected 12 subfields in DatHeader, found {len(subfields)}")
+    subfield = subfields[0]
+    try:
+        scanner_id, scanner_type = subfield.split()
+    except ValueError:
+        scanner_id = subfield.strip()
+    else:
+        dat_header["scanner-type"] = scanner_type
+    dat_header["scanner-id"] = scanner_id
+    dat_header["array-type"] = subfields[2].strip()
+    for idx, key, convert in _DAT_OPTIONAL_SUBFIELDS:
+        field = subfields[idx].strip()
+        if field:
+            dat_header[key] = convert(field)
+    return dat_header
+
+
+def _parse_v3_algorithm_parameters(value):
+    values = {}
+    for parameter in value.split(";"):
+        key, param_value = parameter.split(":", 1)
+        converter = _ALG_PARAM_CONVERTERS.get(key)
+        if converter is None:
+            raise ParserError("Unexpected tag in AlgorithmParameters")
+        values[key] = converter(param_value)
+    return values
+
+
+def _parse_v3_header_line(record, line):
+    key, value = line.split("=", 1)
+    if key == "Cols":
+        record.ncols = int(value)
+    elif key == "Rows":
+        record.nrows = int(value)
+    elif key in _GRID_CORNER_KEYS:
+        x, y = value.split()
+        setattr(record, key, (int(x), int(y)))
+    elif key == "DatHeader":
+        record.DatHeader = _parse_v3_dat_header(value)
+    elif key == "Algorithm":
+        record.Algorithm = value
+    elif key == "AlgorithmParameters":
+        record.AlgorithmParameters = _parse_v3_algorithm_parameters(value)
+
+
+def _start_v3_section(record, line):
+    if line.startswith("[HEADER]"):
+        if record.intensities is not None:
+            # Rows and Cols must not change once checked against the cells
+            raise ParserError("CEL version 3 file has a HEADER section after INTENSITY")
+        return "HEADER", None
+    if line.startswith("[INTENSITY]"):
+        if record.nrows is None or record.ncols is None:
+            raise ParserError(
+                "CEL version 3 file gives no Rows or Cols before INTENSITY"
+            )
+        # No file holds more than sys.maxsize cells, and the limit keeps
+        # the flat index of each cell within a 64-bit integer.
+        if not (
+            record.nrows >= 0
+            and record.ncols >= 0
+            and record.nrows * record.ncols <= sys.maxsize
+        ):
+            raise ParserError(
+                f"CEL version 3 file has an invalid size of {record.nrows} "
+                f"rows and {record.ncols} columns"
+            )
+        # The flat index, intensity, stdev and pixel count of each line,
+        # until the section ends; see _read_v3_cells.
+        return "INTENSITY", (array("q"), array("d"), array("d"), array("q"))
+    if line.startswith("[MASKS]"):
+        record.mask = np.zeros(_read_v3_shape(record, "MASKS"), bool)
+        return "MASKS", None
+    if line.startswith("[OUTLIERS]"):
+        record.outliers = np.zeros(_read_v3_shape(record, "OUTLIERS"), bool)
+        return "OUTLIERS", None
+    if line.startswith("[MODIFIED]"):
+        record.modified = np.zeros(_read_v3_shape(record, "MODIFIED"))
+        return "MODIFIED", None
+    raise ParserError("Unknown section found in version 3 CEL file")
+
+
+def _parse_v3_cell_section_line(record, section, line, cells):
+    count_attr, expected_header = _V3_CELL_SECTIONS[section]
+    if line.startswith("NumberCells="):
+        _, value = line.split("=", 1)
+        setattr(record, count_attr, int(value))
+        return
+    if line.startswith("CellHeader="):
+        _, value = line.split("=", 1)
+        if value.split() != expected_header:
+            raise ParserError(
+                f"Unexpected CellHeader in {section} section in CEL version 3 file"
+            )
+        return
+    words = line.split()
+    x, y = _read_v3_cell(record, words)
+    if section == "INTENSITY":
+        cells[0].append(x * record.ncols + y)
+        cells[1].append(float(words[2]))
+        cells[2].append(float(words[3]))
+        cells[3].append(int(words[4]))
+    elif section == "MASKS":
+        record.mask[x, y] = True
+    elif section == "OUTLIERS":
+        record.outliers[x, y] = True
+    elif section == "MODIFIED":
+        record.modified[x, y] = float(words[2])
+
+
 def _read_v3(handle):
     # Needs error handling.
     # Needs to know the chip design.
@@ -391,330 +644,26 @@ def _read_v3(handle):
         line = line.rstrip("\r\n")
         if not line:
             continue
-        if section == "INTENSITY" and line.startswith("["):
-            _read_v3_cells(record, cells)
-        # Set current section
-        if line.startswith("[HEADER]"):
-            if record.intensities is not None:
-                # Rows and Cols must not change once checked against the cells
-                raise ParserError(
-                    "CEL version 3 file has a HEADER section after INTENSITY"
-                )
-            section = "HEADER"
-        elif line.startswith("[INTENSITY]"):
-            section = "INTENSITY"
-            if record.nrows is None or record.ncols is None:
-                raise ParserError(
-                    "CEL version 3 file gives no Rows or Cols before INTENSITY"
-                )
-            # No file holds more than sys.maxsize cells, and the limit keeps
-            # the flat index of each cell within a 64-bit integer.
-            if not (
-                record.nrows >= 0
-                and record.ncols >= 0
-                and record.nrows * record.ncols <= sys.maxsize
-            ):
-                raise ParserError(
-                    f"CEL version 3 file has an invalid size of {record.nrows} "
-                    f"rows and {record.ncols} columns"
-                )
-            # The flat index, intensity, stdev and pixel count of each line,
-            # until the section ends; see _read_v3_cells.
-            cells = (array("q"), array("d"), array("d"), array("q"))
-        elif line.startswith("[MASKS]"):
-            section = "MASKS"
-            record.mask = np.zeros(_read_v3_shape(record, section), bool)
-        elif line.startswith("[OUTLIERS]"):
-            section = "OUTLIERS"
-            record.outliers = np.zeros(_read_v3_shape(record, section), bool)
-        elif line.startswith("[MODIFIED]"):
-            section = "MODIFIED"
-            record.modified = np.zeros(_read_v3_shape(record, section))
-        elif line.startswith("["):
-            raise ParserError("Unknown section found in version 3 CEL file")
-        else:  # read the data in a section
-            try:
-                if section == "HEADER":
-                    # Set record.ncols and record.nrows, remaining data goes into
-                    # record.header dict
-                    key, value = line.split("=", 1)
-                    if key == "Cols":
-                        record.ncols = int(value)
-                    elif key == "Rows":
-                        record.nrows = int(value)
-                    elif key == "GridCornerUL":
-                        x, y = value.split()
-                        record.GridCornerUL = (int(x), int(y))
-                    elif key == "GridCornerUR":
-                        x, y = value.split()
-                        record.GridCornerUR = (int(x), int(y))
-                    elif key == "GridCornerLR":
-                        x, y = value.split()
-                        record.GridCornerLR = (int(x), int(y))
-                    elif key == "GridCornerLL":
-                        x, y = value.split()
-                        record.GridCornerLL = (int(x), int(y))
-                    elif key == "DatHeader":
-                        # not sure if all parameters here are interpreted correctly
-                        record.DatHeader = {}
-                        i = value.find(":")
-                        if i >= 0:
-                            min_max_pixel_intensity, filename = value[:i].split()
-                            record.DatHeader["filename"] = filename
-                            if not (
-                                min_max_pixel_intensity.startswith("[")
-                                and min_max_pixel_intensity.endswith("]")
-                            ):
-                                raise ParserError(
-                                    "Expected [min..max] pixel intensity in DatHeader, "
-                                    f"found {min_max_pixel_intensity!r}"
-                                )
-                            (
-                                min_pixel_intensity,
-                                max_pixel_intensity,
-                            ) = min_max_pixel_intensity[1:-1].split("..")
-                            record.DatHeader["min-pixel_intensity"] = int(
-                                min_pixel_intensity
-                            )
-                            record.DatHeader["max-pixel_intensity"] = int(
-                                max_pixel_intensity
-                            )
-                            value = value[i + 1 :]
-                            index = 0
-                            field = value[index : index + 9]
-                            if field[:4] != "CLS=" or field[8] != " ":
-                                raise ParserError(
-                                    "Field does not start with 'CLS=' or have a blank space at position 8"
-                                )
-                            record.DatHeader["CLS"] = int(field[4:8])
-                            index += 9
-                            field = value[index : index + 9]
-                            if field[:4] != "RWS=" or field[8] != " ":
-                                raise ParserError(
-                                    "Field does not start with 'RWS=' or have a blank space at position 8"
-                                )
-                            record.DatHeader["RWS"] = int(field[4:8])
-                            index += 9
-                            field = value[index : index + 7]
-                            if field[:4] != "XIN=" or field[6] != " ":
-                                raise ParserError(
-                                    "Field does not start with 'XIN=' or have a blank space at position 6"
-                                )
-                            record.DatHeader["XIN"] = int(field[4:6])
-                            index += 7
-                            field = value[index : index + 7]
-                            if field[:4] != "YIN=" or field[6] != " ":
-                                raise ParserError(
-                                    "Field does not start with 'YIN=' or have a blank space at poition 6"
-                                )
-                            record.DatHeader["YIN"] = int(field[4:6])
-                            index += 7
-                            field = value[index : index + 6]
-                            if field[:3] != "VE=" or field[5] != " ":
-                                raise ParserError(
-                                    "Field does not start with 'VE=' or have a blank space at position 5"
-                                )
-                            record.DatHeader["VE"] = int(field[3:5])
-                            index += 6
-                            field = value[index : index + 7]
-                            if field[6] != " ":
-                                raise ParserError(
-                                    "Field value for position 6 isn't a blank space"
-                                )
-                            temperature = field[:6].strip()
-                            if temperature:
-                                record.DatHeader["temperature"] = int(temperature)
-                            else:
-                                record.DatHeader["temperature"] = None
-                            index += 7
-                            field = value[index : index + 4]
-                            if not field.endswith(" "):
-                                raise ParserError(
-                                    "Field doesn't end with a blank space"
-                                )
-                            record.DatHeader["laser-power"] = float(field)
-                            index += 4
-                            field = value[index : index + 18]
-                            if field[8] != " ":
-                                raise ParserError(
-                                    "Field value for position 8 isn't a blank space"
-                                )
-                            record.DatHeader["scan-date"] = field[:8]
-                            if field[17] != " ":
-                                raise ParserError(
-                                    "Field value for position 17 isn't a blank space"
-                                )
-                            record.DatHeader["scan-date"] = field[:8]
-                            record.DatHeader["scan-time"] = field[9:17]
-                            index += 18
-                            value = value[index:]
-                        subfields = value.split("\x14")
-                        if len(subfields) != 12:
-                            raise ParserError(
-                                "Expected 12 subfields in DatHeader, "
-                                f"found {len(subfields)}"
-                            )
-                        subfield = subfields[0]
-                        try:
-                            scanner_id, scanner_type = subfield.split()
-                        except ValueError:
-                            scanner_id = subfield.strip()
-                        else:
-                            record.DatHeader["scanner-type"] = scanner_type
-                        record.DatHeader["scanner-id"] = scanner_id
-                        record.DatHeader["array-type"] = subfields[2].strip()
-                        field = subfields[7].strip()
-                        if field:
-                            record.DatHeader["filter-wavelength"] = int(field)
-                        field = subfields[8].strip()
-                        if field:
-                            record.DatHeader["arc-radius"] = float(field)
-                        field = subfields[9].strip()
-                        if field:
-                            record.DatHeader["laser-spotsize"] = float(field)
-                        field = subfields[10].strip()
-                        if field:
-                            record.DatHeader["pixel-size"] = float(field)
-                        field = subfields[11].strip()
-                        if field:
-                            record.DatHeader["image-orientation"] = int(field)
-                    elif key == "Algorithm":
-                        record.Algorithm = value
-                    elif key == "AlgorithmParameters":
-                        parameters = value.split(";")
-                        values = {}
-                        for parameter in parameters:
-                            key, value = parameter.split(":", 1)
-                            if key in (
-                                "Percentile",
-                                "CellMargin",
-                                "FullFeatureWidth",
-                                "FullFeatureHeight",
-                                "PoolWidthExtenstion",
-                                "PoolHeightExtension",
-                                "NumPixelsToUse",
-                                "ExtendPoolWidth",
-                                "ExtendPoolHeight",
-                                "OutlierRatioLowPercentile",
-                                "OutlierRatioHighPercentile",
-                                "HalfCellRowsDivisor",
-                                "HalfCellRowsRemainder",
-                                "HighCutoff",
-                                "LowCutoff",
-                                "featureRows",
-                                "featureColumns",
-                            ):
-                                values[key] = int(value)
-                            elif key in (
-                                "OutlierHigh",
-                                "OutlierLow",
-                                "StdMult",
-                                "PercentileSpread",
-                                "PairCutoff",
-                                "featureWidth",
-                                "featureHeight",
-                            ):
-                                values[key] = float(value)
-                            elif key in (
-                                "FixedCellSize",
-                                "IgnoreOutliersInShiftRows",
-                                "FeatureExtraction",
-                                "UseSubgrids",
-                                "RandomizePixels",
-                                "ImageCalibration",
-                                "IgnoreShiftRowOutliers",
-                            ):
-                                if value == "TRUE":
-                                    value = True
-                                elif value == "FALSE":
-                                    value = False
-                                else:
-                                    raise ParserError("Unexpected boolean value")
-                                values[key] = value
-                            elif key in (
-                                "AlgVersion",
-                                "ErrorBasis",
-                                "CellIntensityCalculationType",
-                            ):
-                                values[key] = value
-                            else:
-                                raise ParserError(
-                                    "Unexpected tag in AlgorithmParameters"
-                                )
-                        record.AlgorithmParameters = values
-                elif section == "INTENSITY":
-                    if line.startswith("NumberCells="):
-                        key, value = line.split("=", 1)
-                        record.NumberCells = int(value)
-                    elif line.startswith("CellHeader="):
-                        key, value = line.split("=", 1)
-                        if value.split() != ["X", "Y", "MEAN", "STDV", "NPIXELS"]:
-                            raise ParserError(
-                                "Unexpected CellHeader in INTENSITY "
-                                "section CEL version 3 file"
-                            )
-                    else:
-                        words = line.split()
-                        x, y = _read_v3_cell(record, words)
-                        cells[0].append(x * record.ncols + y)
-                        cells[1].append(float(words[2]))
-                        cells[2].append(float(words[3]))
-                        cells[3].append(int(words[4]))
-                elif section == "MASKS":
-                    if line.startswith("NumberCells="):
-                        key, value = line.split("=", 1)
-                        record.nmask = int(value)
-                    elif line.startswith("CellHeader="):
-                        key, value = line.split("=", 1)
-                        if value.split() != ["X", "Y"]:
-                            raise ParserError(
-                                "Unexpected CellHeader in MASKS "
-                                "section in CEL version 3 file"
-                            )
-                    else:
-                        words = line.split()
-                        x, y = _read_v3_cell(record, words)
-                        record.mask[x, y] = True
-                elif section == "OUTLIERS":
-                    if line.startswith("NumberCells="):
-                        key, value = line.split("=", 1)
-                        record.noutliers = int(value)
-                    elif line.startswith("CellHeader="):
-                        key, value = line.split("=", 1)
-                        if value.split() != ["X", "Y"]:
-                            raise ParserError(
-                                "Unexpected CellHeader in OUTLIERS "
-                                "section in CEL version 3 file"
-                            )
-                    else:
-                        words = line.split()
-                        x, y = _read_v3_cell(record, words)
-                        record.outliers[x, y] = True
-                elif section == "MODIFIED":
-                    if line.startswith("NumberCells="):
-                        key, value = line.split("=", 1)
-                        record.nmodified = int(value)
-                    elif line.startswith("CellHeader="):
-                        key, value = line.split("=", 1)
-                        if value.split() != ["X", "Y", "ORIGMEAN"]:
-                            raise ParserError(
-                                "Unexpected CellHeader in MODIFIED "
-                                "section in CEL version 3 file"
-                            )
-                    else:
-                        words = line.split()
-                        x, y = _read_v3_cell(record, words)
-                        record.modified[x, y] = float(words[2])
-            except ParserError:
-                raise
-            except (ValueError, IndexError) as e:
-                # A short line, a missing separator or a value that is not a
-                # number; ParserError is a ValueError, so callers catching
-                # ValueError still see it.
-                raise ParserError(
-                    f"CEL version 3 file has a malformed line in its {section} "
-                    f"section: {line!r}"
-                ) from e
+        if line.startswith("["):
+            if section == "INTENSITY":
+                _read_v3_cells(record, cells)
+            section, cells = _start_v3_section(record, line)
+            continue
+        try:
+            if section == "HEADER":
+                _parse_v3_header_line(record, line)
+            elif section in _V3_CELL_SECTIONS:
+                _parse_v3_cell_section_line(record, section, line, cells)
+        except ParserError:
+            raise
+        except (ValueError, IndexError) as e:
+            # A short line, a missing separator or a value that is not a
+            # number; ParserError is a ValueError, so callers catching
+            # ValueError still see it.
+            raise ParserError(
+                f"CEL version 3 file has a malformed line in its {section} "
+                f"section: {line!r}"
+            ) from e
     if section == "INTENSITY":
         _read_v3_cells(record, cells)
     if record.intensities is None:
