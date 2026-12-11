@@ -5,7 +5,10 @@
 
 """Testing code for Restriction enzyme classes of Biopython."""
 
+import pickle
+import re
 import unittest
+from unittest import mock
 
 from Bio import BiopythonWarning
 from Bio.Restriction import AanI
@@ -18,16 +21,20 @@ from Bio.Restriction import BsaI
 from Bio.Restriction import BsaXI
 from Bio.Restriction import BsmBI
 from Bio.Restriction import BspCNI
+from Bio.Restriction import BstXI
 from Bio.Restriction import CommOnly
 from Bio.Restriction import EarI
+from Bio.Restriction import EcoBLMcrX
 from Bio.Restriction import EcoRI
 from Bio.Restriction import EcoRV
 from Bio.Restriction import FormattedSeq
 from Bio.Restriction import KpnI
 from Bio.Restriction import McrI
 from Bio.Restriction import MluCI
+from Bio.Restriction import MspJI
 from Bio.Restriction import NdeI
 from Bio.Restriction import NonComm
+from Bio.Restriction import NotI
 from Bio.Restriction import Restriction
 from Bio.Restriction import RestrictionBatch
 from Bio.Restriction import SmaI
@@ -623,6 +630,339 @@ class TestPrintOutputs(unittest.TestCase):
             repr(batch),
             "RestrictionBatch(['Asp718I', 'EcoRI', 'KpnI', 'SmaI', 'SnaI'])",
         )
+
+
+class TestSearchEdgeCases(unittest.TestCase):
+    """Tests for batch deduplication, overlapping, ambiguous, and circular search."""
+
+    def test_isoschizomers_different_cut_sites(self):
+        """Test batch deduplication preserves distinct cut sites for neoschizomers."""
+        seq = Seq("AAAAGGTACCAAAA")
+        batch = RestrictionBatch([KpnI, Asp718I, Acc65I])
+        hits = batch.search(seq)
+        self.assertEqual(hits[KpnI], [10])
+        self.assertEqual(hits[Asp718I], [6])
+        self.assertEqual(hits[Acc65I], [6])
+        # Returned lists must be independent per enzyme.
+        hits[Asp718I].append(999)
+        self.assertEqual(hits[Acc65I], [6])
+
+    def test_overlapping_matches_in_batch(self):
+        """Test overlapping matches for palindromic and non-palindromic sites."""
+        seq = Seq("CATGCACGCATGCATGCACGC")
+        batch = RestrictionBatch([SphI])
+        self.assertEqual(batch.search(seq)[SphI], [13, 17])
+
+        # Non-palindromic EarI (CTCTTC): two sites on the top strand that
+        # share a base, then one on the bottom strand (GAAGAG).
+        seq_ear = Seq("AAAACTCTTCTCTTCAAAAGAAGAGAAAA")
+        self.assertEqual(EarI.search(seq_ear), [12, 16, 17])
+        self.assertEqual(RestrictionBatch([EarI]).search(seq_ear)[EarI], [12, 16, 17])
+        # Adjacent sites on opposite strands.
+        seq_ear = Seq("AAAACTCTTCGAAGAGAAAA")
+        self.assertEqual(RestrictionBatch([EarI]).search(seq_ear)[EarI], [7, 12])
+
+    def test_ambiguous_nonpalindromic_same_start(self):
+        """Test forward-branch priority when both strands match at the same index."""
+        # MspJI (CNNR): both C..[AG] and [CT]..G match "CAAG" at the same start.
+        seq_mspji = Seq("AAAAAAAAAA" + "CAAG" + "AAAAAAAAAAAAAAAAAAAA")
+        self.assertEqual(MspJI.search(seq_mspji), [24])
+        self.assertEqual(
+            RestrictionBatch([MspJI]).search(seq_mspji)[MspJI],
+            [24],
+        )
+        self.assertEqual(MspJI.search(seq_mspji, linear=False), [24])
+        self.assertEqual(
+            RestrictionBatch([MspJI]).search(seq_mspji, linear=False)[MspJI],
+            [24],
+        )
+
+        # EcoBLMcrX (RCSRC): both branches match "GCGGC" at the same start.
+        seq_ecobl = Seq("AAAAAAAAAA" + "GCGGC" + "AAAAAAAAAAAAAAAAAAAA")
+        self.assertEqual(EcoBLMcrX.search(seq_ecobl), [13])
+        self.assertEqual(
+            RestrictionBatch([EcoBLMcrX]).search(seq_ecobl)[EcoBLMcrX],
+            [13],
+        )
+
+    def test_circular_boundary_wrapping_mixed_sizes(self):
+        """Test circular search across the origin for enzymes of different site sizes."""
+        # EcoRI (size 6) wraps across the circular origin (ends with G,
+        # starts with AATTC). This sequence has no BstXI site.
+        seq = Seq("AATTCAAAAAGCGGCCGCAAAAAG")
+        batch = RestrictionBatch([EcoRI, NotI, BstXI])
+        hits = batch.search(seq, linear=False)
+        self.assertEqual(hits[EcoRI], [1])
+        self.assertEqual(hits[NotI], [13])
+        self.assertEqual(hits[BstXI], [])
+
+        # BstXI (CCANNNNNNTGG, size 12) split across the origin: CCATG at the
+        # end of the sequence, TTTTTGG at the start.
+        seq_bstxi = Seq("TTTTTGG" + "A" * 20 + "CCATG")
+        hits = RestrictionBatch([EcoRI, BstXI]).search(seq_bstxi, linear=False)
+        self.assertEqual(hits, {EcoRI: [], BstXI: [4]})
+        self.assertEqual(BstXI.search(seq_bstxi, linear=False), [4])
+        self.assertEqual(BstXI.search(seq_bstxi), [])
+
+        # Topology change on FormattedSeq must be respected.
+        fseq = FormattedSeq(seq, linear=False)
+        self.assertEqual(EcoRI.search(fseq), [1])
+        fseq.linearise()
+        self.assertEqual(EcoRI.search(fseq), [])
+        fseq.circularise()
+        self.assertEqual(EcoRI.search(fseq), [1])
+
+        # Short circular sequence shorter than the recognition site size.
+        short_seq = Seq("GAAT")
+        self.assertEqual(
+            RestrictionBatch([EcoRI, BstXI]).search(short_seq, linear=False),
+            {EcoRI: [], BstXI: []},
+        )
+
+
+def _custom_enzyme(name, template, **attrs):
+    """Return a new enzyme built like ``template``, with some attributes changed."""
+    dct = dict(Restriction.enzymedict[str(template)])
+    dct.update(attrs)
+    return type(template)(name, template.__bases__, dct)
+
+
+class TestSearchFallback(unittest.TestCase):
+    """Tests for enzymes the fast search path must leave to the original code."""
+
+    def test_unfamiliar_compsite(self):
+        """Test a compsite of another shape is searched by the original code."""
+        enzyme = _custom_enzyme(
+            "BarI",
+            EarI,
+            compsite="(?=(?P<BarI>GAATTC))|(?=(?P<BarI_as>GGATCC))|(?=(?P<BarI_x>CCCGGG))",
+        )
+        fseq = FormattedSeq(Seq("A"))
+        self.assertIsNone(Restriction._site_matcher(enzyme, fseq, False))
+        seq = Seq("AAGAATTCAAGGATCCAACCCGGGAA")
+        self.assertEqual(enzyme.search(seq), [7, 10, 15])
+        self.assertEqual(RestrictionBatch([enzyme]).search(seq)[enzyme], [7, 10, 15])
+
+    def test_leading_wildcard_matches_padding(self):
+        """Test a site starting with a wildcard gives the same results as before."""
+        # The leading "." can match the padding space of FormattedSeq, as it
+        # always has with re.finditer.
+        enzyme = _custom_enzyme(
+            "FooI", EcoRI, compsite="(?=(?P<FooI>.GAATTC.))", size=8, fst5=2
+        )
+        fseq = FormattedSeq(Seq("A"))
+        self.assertIsNotNone(Restriction._site_matcher(enzyme, fseq, True))
+        self.assertEqual(enzyme.search(Seq("GAATTCAAAA")), [2])
+        self.assertEqual(enzyme.search(Seq("GAATTCAAAAA"), linear=False), [2, 2])
+        self.assertEqual(
+            RestrictionBatch([enzyme]).search(Seq("GAATTCAAAAA"), linear=False),
+            {enzyme: [2, 2]},
+        )
+
+    def test_reassigned_compsite(self):
+        """Test a compsite reassigned after a search is used by the next one."""
+        enzyme = _custom_enzyme("EcoRIcopy", EcoRI)
+        seq = Seq("GAATTCGGATCC")
+        self.assertEqual(enzyme.search(seq), [2])
+        enzyme.compsite = re.compile("(?=(?P<EcoRIcopy>GGATCC))")
+        self.assertEqual(enzyme.search(seq), [8])
+        self.assertEqual(RestrictionBatch([enzyme]).search(seq), {enzyme: [8]})
+
+    def test_overridden_search_methods(self):
+        """Test batch and single search honour overridden search methods."""
+        seq = Seq("AGGATCCA")
+        custom = _custom_enzyme(
+            "MyEco", EcoRI, _search=classmethod(lambda cls: ["custom"])
+        )
+        self.assertEqual(custom.search(seq), ["custom"])
+        self.assertEqual(RestrictionBatch([custom]).search(seq), {custom: ["custom"]})
+
+        class MyBamHI(BamHI):
+            @classmethod
+            def search(cls, dna, linear=True):
+                return ["override-search"]
+
+        self.assertEqual(
+            RestrictionBatch([MyBamHI]).search(seq), {MyBamHI: ["override-search"]}
+        )
+
+        # A _modify moving the cut past the end of a linear sequence.
+        def far_modify(cls, location):
+            yield location + 100
+
+        moved = _custom_enzyme("MyBam", BamHI, _modify=classmethod(far_modify))
+        self.assertEqual(moved.search(seq), [])
+        self.assertEqual(RestrictionBatch([moved]).search(seq), {moved: []})
+
+    def test_site_matching_empty_string(self):
+        """Test a site that can match the empty string ends, as before."""
+        for site in ("(?=(?P<ZyI>N?))", "(?=(?P<ZyI>A*))"):
+            enzyme = _custom_enzyme("ZyI", EcoRI, compsite=site)
+            fseq = FormattedSeq(Seq("A"))
+            self.assertIsNone(Restriction._site_matcher(enzyme, fseq, True))
+            self.assertEqual(enzyme.search(Seq("AC")), [])
+            self.assertEqual(enzyme.search(Seq("AC"), linear=False), [1, 2, 1, 2, 3, 4])
+            self.assertEqual(RestrictionBatch([enzyme]).search(Seq("AC")), {enzyme: []})
+
+    def test_formattedseq_subclass_overriding_finditer(self):
+        """Test a FormattedSeq subclass with its own finditer is still used."""
+
+        class ShiftedFormattedSeq(FormattedSeq):
+            def finditer(self, pattern, size):
+                return [(s + 1, g) for s, g in super().finditer(pattern, size)]
+
+        seq = Seq("GAATTCCTCTTCAAAAAA")
+        self.assertEqual(EcoRI.search(ShiftedFormattedSeq(seq)), [3])
+        self.assertEqual(EarI.search(ShiftedFormattedSeq(seq)), [15])
+        self.assertEqual(
+            RestrictionBatch([EcoRI, EarI]).search(ShiftedFormattedSeq(seq)),
+            {EcoRI: [3], EarI: [15]},
+        )
+
+    def test_literal_strands_of_unequal_length(self):
+        """Test only the forward strand counts where both match at one start."""
+        enzyme = _custom_enzyme(
+            "ZaI", EarI, compsite="(?=(?P<ZaI>GA))|(?=(?P<ZaI_as>GAT))", size=2
+        )
+        self.assertEqual(enzyme.search(Seq("AAGATAA")), [])
+        self.assertEqual(enzyme.on_minus, [])
+        self.assertEqual(enzyme.search(Seq("AAGATAAGATAA"), linear=False), [10, 3])
+        self.assertEqual(enzyme.on_minus, [])
+        self.assertEqual(
+            RestrictionBatch([enzyme]).search(Seq("AAGATAAGATAA"), linear=False),
+            {enzyme: [10, 3]},
+        )
+
+    def test_negative_size_circular(self):
+        """Test a negative size wraps a circular sequence as before."""
+        enzyme = _custom_enzyme("ZbI", EcoRI, size=-3)
+        seq = Seq("TTCAAAAAAGAA")
+        self.assertIsNone(Restriction._site_matcher(enzyme, FormattedSeq(seq), True))
+        self.assertEqual(enzyme.search(seq, linear=False), [11])
+        self.assertEqual(
+            RestrictionBatch([enzyme]).search(seq, linear=False), {enzyme: [11]}
+        )
+
+
+class SlottedFormattedSeq(FormattedSeq):
+    """FormattedSeq subclass with a slot, at module level so it can be pickled."""
+
+    __slots__ = ("extra",)
+
+
+class TestSearchOwnMethods(unittest.TestCase):
+    """Tests that the fast search path changes no result of the original."""
+
+    seq = Seq("AAAGAATTCAAACCCGGGAAAGGATCCAAA")
+
+    def test_enzyme_own_methods_are_used(self):
+        """Test single and batch search use the enzyme's own methods."""
+
+        class BorrowedModify(EcoRI):
+            _modify = SmaI._modify
+
+        class BorrowedSearch(EcoRI):
+            search = BamHI.search
+
+        class UnhashableModify:
+            __hash__ = None
+
+            def __call__(self, location):
+                yield location + 1
+
+        class CallableModify(EcoRI):
+            _modify = UnhashableModify()
+
+        for enzyme, expected in (
+            (BorrowedModify, [7]),
+            (BorrowedSearch, [23]),
+            (CallableModify, [5]),
+        ):
+            self.assertEqual(enzyme.search(self.seq), expected)
+            batch = RestrictionBatch([enzyme])
+            self.assertEqual(batch.search(self.seq), {enzyme: expected})
+
+    def test_compsite_with_trailing_newline(self):
+        """Test a compsite ending in a newline is not taken for a stock one."""
+        enzyme = _custom_enzyme("NlI", EcoRI, compsite="(?=(?P<NlI>GAATTC))\n")
+        self.assertIsNone(
+            Restriction._site_matcher(enzyme, FormattedSeq(self.seq), True)
+        )
+        self.assertEqual(enzyme.search(self.seq), [])
+
+    def test_finditer_set_on_instance(self):
+        """Test a finditer set on a FormattedSeq instance is used."""
+        fseq = FormattedSeq(self.seq)
+        fseq.finditer = lambda pattern, size: [(3, lambda name: True)]
+        self.assertEqual(EcoRI.search(fseq), [4])
+
+    def test_pickle_keeps_subclass_slots(self):
+        """Test pickling a searched FormattedSeq subclass keeps its slots."""
+        fseq = SlottedFormattedSeq(self.seq, linear=False)
+        fseq.extra = 42
+        RestrictionBatch([EcoRI, BamHI]).search(fseq)
+        self.assertEqual(sorted(vars(fseq)), ["data", "klass", "linear", "lower"])
+        self.assertEqual(pickle.loads(pickle.dumps(fseq)).extra, 42)
+
+    def test_reverse_modify_sees_earlier_results(self):
+        """Test _rev_modify runs in match order, seeing the results so far."""
+        seen = []
+
+        def rev_modify(cls, location):
+            seen.append(list(cls.results))
+            yield from EarI._rev_modify.__func__(cls, location)
+
+        enzyme = _custom_enzyme("EarI", EarI, _rev_modify=classmethod(rev_modify))
+        seq = Seq("AAAACTCTTCAAAAAGAAGAGAAAAGAAGAGAA")
+        self.assertEqual(enzyme.search(seq), [12, 12, 22])
+        self.assertEqual(seen, [[12], [12]])
+        seen.clear()
+        self.assertEqual(RestrictionBatch([enzyme]).search(seq), {enzyme: [12, 12, 22]})
+        self.assertEqual(seen, [[12], [12]])
+
+    def test_batch_search_sets_no_attribute_on_sequence(self):
+        """Test batch search works on a read-only FormattedSeq and leaves no state."""
+
+        class ReadOnlyFormattedSeq(FormattedSeq):
+            def __setattr__(self, name, value):
+                if name not in ("data", "lower", "linear", "klass"):
+                    raise AttributeError(name)
+                super().__setattr__(name, value)
+
+        batch = RestrictionBatch([EcoRI, EarI])
+        hits = batch.search(ReadOnlyFormattedSeq(self.seq))
+        self.assertEqual(hits, {EcoRI: [5], EarI: []})
+
+        # A sequence pickled by an enzyme mid-search, then circularised.
+        pickled = []
+
+        def modify(cls, location):
+            pickled.append(pickle.dumps(cls.dna))
+            yield from EcoRI._modify.__func__(cls, location)
+
+        enzyme = _custom_enzyme("EcoRI", EcoRI, _modify=classmethod(modify))
+        seq = Seq("AATTCAAAAAAAAAAGAATTCAAAAG")
+        RestrictionBatch([enzyme, EcoRI]).search(FormattedSeq(seq))
+        restored = pickle.loads(pickled[0])
+        restored.circularise()
+        self.assertEqual(EcoRI.search(restored), [17, 1])
+
+    def test_matcher_cache_is_bounded(self):
+        """Test the compsite matcher cache has a size limit."""
+        self.assertIsNotNone(Restriction._build_site_matcher.cache_info().maxsize)
+
+    def test_patched_formattedseq_finditer_is_used(self):
+        """A finditer patched on the FormattedSeq class is still called."""
+        original = FormattedSeq.finditer
+        calls = []
+
+        def spy(self, pattern, size):
+            calls.append(size)
+            return original(self, pattern, size)
+
+        with mock.patch.object(FormattedSeq, "finditer", spy):
+            self.assertEqual(EcoRI.search(Seq("AAAGAATTCAAA")), [5])
+        self.assertEqual(calls, [EcoRI.size])
 
 
 if __name__ == "__main__":
