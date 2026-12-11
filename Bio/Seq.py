@@ -3243,7 +3243,7 @@ def _translate_str(
     fast_table = _get_fast_codon_table(codon_table)
     if fast_table is not None:
         lookup = fast_table.__getitem__
-        parts = []
+        parts: list[str] = []
         # With to_stop, translate in chunks that double in size, so that an
         # early stop codon costs no more than in the codon-by-codon loop.
         start, size = 0, 192 if to_stop else n3
