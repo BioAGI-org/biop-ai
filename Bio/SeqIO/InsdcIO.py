@@ -29,6 +29,7 @@ http://imgt.cines.fr/download/LIGM-DB/ftable_doc.html
 http://www.ebi.ac.uk/imgt/hla/docs/manual.html
 
 """
+
 import copy
 import warnings
 from datetime import date as datetime_date
@@ -434,6 +435,34 @@ class _InsdcWriter(SequenceWriter):
 
     modes = "t"
 
+    def _write_wrapped_qualifier(self, key, text):
+        """Wrap and write a long qualifier text across indented lines (PRIVATE)."""
+        indent_str = self.QUALIFIER_INDENT_STR
+        max_content = self.MAX_WIDTH - self.QUALIFIER_INDENT
+        no_space = key in _NO_SPACE_QUALIFIERS
+        write = self.handle.write
+        text_len = len(text)
+        pos = 0
+        while pos < text_len:
+            if text_len - pos <= max_content:
+                write(f"{indent_str}{text[pos:]}\n")
+                return
+            if no_space:
+                # Break after the last comma that fits, or at the width limit
+                comma = text.rfind(",", pos, pos + max_content)
+                cut = comma + 1 if comma != -1 else pos + max_content
+            else:
+                space = text.rfind(" ", pos + 2, pos + max_content + 1)
+                cut = space if space != -1 else pos + max_content
+            write(f"{indent_str}{text[pos:cut]}\n")
+            pos = cut
+            while pos < text_len and text[pos].isspace():
+                pos += 1
+        # When only whitespace is left after a break, EMBL and IMGT (indent
+        # "FT   ...") write one bare FT line; GenBank (spaces only) writes nothing.
+        if indent_str.lstrip():
+            write(f"{indent_str}\n")
+
     def _write_feature_qualifier(self, key, value=None, quote=None):
         if not _allowed_table_component_name_chars.issuperset(key):
             warnings.warn(
@@ -460,53 +489,13 @@ class _InsdcWriter(SequenceWriter):
                 '"', '""'
             )  # NCBI says escape " as "" in qualifier values
 
-        # Quick hack with no line wrapping, may be useful for testing:
-        # self.handle.write('%s/%s="%s"\n' % (self.QUALIFIER_INDENT_STR, key, value))
         if quote is None:
-            # Try to mimic unwritten rules about when quotes can be left out:
-            if isinstance(value, int) or key in self.FTQUAL_NO_QUOTE:
-                quote = False
-            else:
-                quote = True
-        indent_str = self.QUALIFIER_INDENT_STR
-        max_content = self.MAX_WIDTH - self.QUALIFIER_INDENT
-        if quote:
-            text = f'/{key}="{value}"'
+            quote = not (isinstance(value, int) or key in self.FTQUAL_NO_QUOTE)
+        text = f'/{key}="{value}"' if quote else f"/{key}={value}"
+        if len(text) <= self.MAX_WIDTH - self.QUALIFIER_INDENT:
+            self.handle.write(f"{self.QUALIFIER_INDENT_STR}{text}\n")
         else:
-            text = f"/{key}={value}"
-        text_len = len(text)
-        if text_len <= max_content:
-            self.handle.write(f"{indent_str}{text}\n")
-            return
-
-        no_space = key in _NO_SPACE_QUALIFIERS
-        write = self.handle.write
-        pos = 0
-        while pos < text_len:
-            if text_len - pos <= max_content:
-                write(f"{indent_str}{text[pos:]}\n")
-                break
-            # Insert line break...
-            if no_space:
-                # The parsers join these lines with no space, so break
-                # after the last comma that fits, as the NCBI does, or
-                # failing that at the width limit (a break at a space
-                # would lose the space):
-                comma = text.rfind(",", pos, pos + max_content)
-                cut = comma + 1 if comma != -1 else pos + max_content
-            else:
-                space = text.rfind(" ", pos + 2, pos + max_content + 1)
-                cut = space if space != -1 else pos + max_content
-            write(f"{indent_str}{text[pos:cut]}\n")
-            pos = cut
-            while pos < text_len and text[pos].isspace():
-                pos += 1
-        else:
-            # Kept from the old loop: when only whitespace is left after a
-            # break, EMBL and IMGT (indent "FT   ...") write one bare FT line;
-            # GenBank (indent of spaces only) writes nothing.
-            if indent_str.lstrip():
-                write(f"{indent_str}\n")
+            self._write_wrapped_qualifier(key, text)
 
     def _wrap_location(self, location):
         """Split a feature location into lines (break at commas) (PRIVATE)."""
@@ -873,48 +862,38 @@ class GenBankWriter(_InsdcWriter):
         else:
             return " " * max_topology_len
 
-    def _write_the_first_line(self, record):
-        """Write the LOCUS line (PRIVATE)."""
+    def _get_locus_name(self, record):
+        """Return validated LOCUS identifier for record (PRIVATE)."""
         locus = record.name
         if not locus or locus == "<unknown name>":
             locus = record.id
         if not locus or locus == "<unknown id>":
             locus = self._get_annotation_str(record, "accession", just_first=True)
-        if len(locus) > 16:
-            if len(locus) + 1 + len(str(len(record))) > 28:
-                # Locus name and record length to long to squeeze in.
-                # Per updated GenBank standard (Dec 15, 2018) 229.0
-                # the Locus identifier can be any length, and a space
-                # is added after the identifier to keep the identifier
-                # and length fields separated
-                warnings.warn(
-                    "Increasing length of locus line to allow "
-                    "long name. This will result in fields that "
-                    "are not in usual positions.",
-                    BiopythonWarning,
-                )
-
+        if len(locus) > 16 and len(locus) + 1 + len(str(len(record))) > 28:
+            # Per GenBank release 229.0, Locus identifier can be any length
+            # with a space separating identifier and length.
+            warnings.warn(
+                "Increasing length of locus line to allow "
+                "long name. This will result in fields that "
+                "are not in usual positions.",
+                BiopythonWarning,
+            )
         if len(locus.split()) > 1:
             raise ValueError(f"Invalid whitespace in {locus!r} for LOCUS line")
         if len(record) > 99999999999:
-            # As of the GenBank release notes 229.0, the locus line can be
-            # any length. However, long locus lines may not be compatible
-            # with all software.
             warnings.warn(
                 "The sequence length is very long. The LOCUS "
                 "line will be increased in length to compensate. "
                 "This may cause unexpected behavior.",
                 BiopythonWarning,
             )
+        return locus
 
-        # Get the molecule type
+    def _get_strand_mol_units(self, record):
+        """Return (strand, mol_type, units) for the GenBank LOCUS line (PRIVATE)."""
         mol_type = self._get_annotation_str(record, "molecule_type", None)
         if mol_type is None:
             raise ValueError("missing molecule_type in annotations")
-        # The parser keeps a strand prefix with the molecule type (e.g.
-        # "ss-DNA"), but the LOCUS line gives the strand columns 45-47 of
-        # its own, before the molecule type from column 48 (GenBank
-        # release notes section 3.4.4.2), so split them apart again.
         if mol_type[:3] in ("ss-", "ds-", "ms-") and mol_type[3:]:
             strand, mol_type = mol_type[:3], mol_type[3:]
         else:
@@ -925,7 +904,7 @@ class GenBankWriter(_InsdcWriter):
             if len(mol_type) > 7:
                 warnings.warn(f"Molecule type {mol_type!r} too long", BiopythonWarning)
                 mol_type = "DNA"
-        if mol_type in ["protein", "PROTEIN"]:
+        if mol_type in ("protein", "PROTEIN"):
             # No strand for a protein, so drop any prefix with the type
             mol_type = ""
             strand = "   "
@@ -938,28 +917,94 @@ class GenBankWriter(_InsdcWriter):
             units = "rc"
         else:
             units = "bp"
+        return strand, mol_type, units
 
+    @staticmethod
+    def _validate_locus_line(line, locus, rec_len, mol_type):
+        """Validate a formatted GenBank LOCUS line before writing (PRIVATE)."""
+        if len(line) > 80:
+            splitline = line.split()
+            if splitline[3] not in ("bp", "aa", "rc"):
+                raise ValueError(
+                    "LOCUS line does not contain size units at "
+                    "expected position:\n" + line
+                )
+            mol_upper = splitline[4].strip().upper()
+            if not (
+                splitline[3].strip() == "aa"
+                or "DNA" in mol_upper
+                or "RNA" in mol_upper
+                # Not splitline[4], which keeps any strand prefix (ss-NA)
+                or mol_type.upper() == "NA"
+            ):
+                raise ValueError(
+                    "LOCUS line does not contain valid "
+                    "sequence type (DNA, RNA, ...):\n" + line
+                )
+            return
+
+        if line[12:40].split() != [locus, str(rec_len)]:
+            raise ValueError(
+                f"LOCUS line does not contain the locus {locus!r} and length "
+                f"{rec_len} at the expected positions:\n{line}"
+            )
+        if line[40:44] not in (" bp ", " aa ", " rc "):
+            raise ValueError(
+                "LOCUS line does not contain size units at expected position:\n" + line
+            )
+        if line[44:47] not in ("   ", "ss-", "ds-", "ms-"):
+            raise ValueError(
+                "LOCUS line does not have valid strand "
+                "type (Single stranded, ...):\n" + line
+            )
+        mol_upper = line[47:54].strip().upper()
+        if not (
+            mol_upper == ""
+            or "DNA" in mol_upper
+            or "RNA" in mol_upper
+            or mol_upper == "NA"
+        ):
+            raise ValueError(
+                "LOCUS line does not contain valid "
+                "sequence type (DNA, RNA, ...):\n" + line
+            )
+        for pos in (54, 63, 67):
+            if line[pos : pos + 1] != " ":
+                raise ValueError(
+                    f"LOCUS line does not contain space at position {pos + 1}:\n" + line
+                )
+        if line[55:63].strip() not in ("", "linear", "circular"):
+            raise ValueError(
+                "LOCUS line does not contain valid "
+                "entry (linear, circular, ...):\n" + line
+            )
+        for pos in (70, 74):
+            if line[pos : pos + 1] != "-":
+                raise ValueError(
+                    f"LOCUS line does not contain - at position {pos + 1} in date:\n"
+                    + line
+                )
+
+    def _write_the_first_line(self, record):
+        """Write the LOCUS line (PRIVATE)."""
+        locus = self._get_locus_name(record)
+        strand, mol_type, units = self._get_strand_mol_units(record)
         topology = self._get_topology(record)
-
         division = self._get_data_division(record)
+        rec_len = len(record)
 
         # Accommodate longer header, with long accessions and lengths
-        if len(locus) > 16 and len(str(len(record))) > (11 - (len(locus) - 16)):
-            name_length = locus + " " + str(len(record))
-
-        # This is the older, standard 80 position header
+        if len(locus) > 16 and len(str(rec_len)) > (11 - (len(locus) - 16)):
+            name_length = f"{locus} {rec_len}"
         else:
-            name_length = str(len(record)).rjust(28)
+            name_length = str(rec_len).rjust(28)
             name_length = locus + name_length[len(locus) :]
-            assert len(name_length) == 28, name_length  # noqa: S101
             if " " not in name_length:
                 raise ValueError(
-                    f"Locus name {locus!r} and sequence length {len(record)} "
+                    f"Locus name {locus!r} and sequence length {rec_len} "
                     "do not fit in the LOCUS line"
                 )
 
-        assert len(units) == 2  # noqa: S101
-        assert len(division) == 3  # noqa: S101
         line = "LOCUS       %s %s %s%s %s %s %s\n" % (
             name_length,
             units,
@@ -969,95 +1014,8 @@ class GenBankWriter(_InsdcWriter):
             division,
             self._get_date(record),
         )
-        # Extra long header
-        if len(line) > 80:
-            splitline = line.split()
-            if splitline[3] not in ["bp", "aa", "rc"]:
-                raise ValueError(
-                    "LOCUS line does not contain size units at "
-                    "expected position:\n" + line
-                )
-
-            if not (
-                splitline[3].strip() == "aa"
-                or "DNA" in splitline[4].strip().upper()
-                or "RNA" in splitline[4].strip().upper()
-                # Not splitline[4], which keeps any strand prefix (ss-NA)
-                or mol_type.upper() == "NA"
-            ):
-                raise ValueError(
-                    "LOCUS line does not contain valid "
-                    "sequence type (DNA, RNA, ...):\n" + line
-                )
-
-            self.handle.write(line)
-
-        # 80 position header
-        else:
-            # plus one for new line
-            assert len(line) == 79 + 1, repr(line)  # noqa: S101
-
-            # We're bending the rules to allow an identifier over 16 characters
-            # if we can steal spaces from the length field:
-            # assert line[12:28].rstrip() == locus, \
-            #     'LOCUS line does not contain the locus at the expected position:\n' + line
-            # assert line[28:29] == " "
-            # assert line[29:40].lstrip() == str(len(record)), \
-            #     'LOCUS line does not contain the length at the expected position:\n' + line
-            if line[12:40].split() != [locus, str(len(record))]:
-                raise ValueError(
-                    f"LOCUS line does not contain the locus {locus!r} and length "
-                    f"{len(record)} at the expected positions:\n{line}"
-                )
-
-            # Tests copied from Bio.GenBank.Scanner
-            if line[40:44] not in [" bp ", " aa ", " rc "]:
-                raise ValueError(
-                    "LOCUS line does not contain size units at "
-                    "expected position:\n" + line
-                )
-            if line[44:47] not in ["   ", "ss-", "ds-", "ms-"]:
-                raise ValueError(
-                    "LOCUS line does not have valid strand "
-                    "type (Single stranded, ...):\n" + line
-                )
-            if not (
-                line[47:54].strip() == ""
-                or "DNA" in line[47:54].strip().upper()
-                or "RNA" in line[47:54].strip().upper()
-                or line[47:54].strip().upper() == "NA"
-            ):
-                raise ValueError(
-                    "LOCUS line does not contain valid "
-                    "sequence type (DNA, RNA, ...):\n" + line
-                )
-            if line[54:55] != " ":
-                raise ValueError(
-                    "LOCUS line does not contain space at position 55:\n" + line
-                )
-            if line[55:63].strip() not in ["", "linear", "circular"]:
-                raise ValueError(
-                    "LOCUS line does not contain valid "
-                    "entry (linear, circular, ...):\n" + line
-                )
-            if line[63:64] != " ":
-                raise ValueError(
-                    "LOCUS line does not contain space at position 64:\n" + line
-                )
-            if line[67:68] != " ":
-                raise ValueError(
-                    "LOCUS line does not contain space at position 68:\n" + line
-                )
-            if line[70:71] != "-":
-                raise ValueError(
-                    "LOCUS line does not contain - at position 71 in date:\n" + line
-                )
-            if line[74:75] != "-":
-                raise ValueError(
-                    "LOCUS line does not contain - at position 75 in date:\n" + line
-                )
-
-            self.handle.write(line)
+        self._validate_locus_line(line, locus, rec_len, mol_type)
+        self.handle.write(line)
 
     def _write_references(self, record):
         number = 0
@@ -1259,15 +1217,11 @@ class GenBankWriter(_InsdcWriter):
                 )
             )
 
-    def write_record(self, record):
-        """Write a single record to the output file."""
-        handle = self.handle
-        self._write_the_first_line(record)
-
+    def _get_accession_and_version(self, record):
+        """Return (accession, acc_with_version) strings for record (PRIVATE)."""
         default = record.id
         if default.count(".") == 1 and default[default.index(".") + 1 :].isdigit():
-            # Good, looks like accession.version and not something
-            # else like identifier.start-end
+            # Looks like accession.version rather than identifier.start-end
             default = record.id.split(".", 1)[0]
         accession = self._get_annotation_str(
             record, "accession", default, just_first=True
@@ -1281,71 +1235,45 @@ class GenBankWriter(_InsdcWriter):
                 )
             except ValueError:
                 pass
+        return accession, acc_with_version
+
+    @staticmethod
+    def _format_semicolon_annotation(record, key):
+        """Join a list annotation with '; ' and ensure a trailing period (PRIVATE)."""
+        if key not in record.annotations:
+            return "."
+        text = "; ".join(record.annotations[key])
+        return text if text.endswith(".") else text + "."
+
+    def write_record(self, record):
+        """Write a single record to the output file."""
+        handle = self.handle
+        self._write_the_first_line(record)
+
+        accession, acc_with_version = self._get_accession_and_version(record)
         gi = self._get_annotation_str(record, "gi", just_first=True)
 
         descr = record.description
         if descr == "<unknown description>":
-            descr = ""  # Trailing dot will be added later
-
-        # The DEFINITION field must end with a period
-        # see ftp://ftp.ncbi.nih.gov/genbank/gbrel.txt [3.4.5]
-        # and discussion https://github.com/biopython/biopython/pull/616
-        # So let's add a period
-        descr += "."
-        self._write_multi_line("DEFINITION", descr)
+            descr = ""  # Trailing dot will be added below
+        # The DEFINITION field must end with a period (PR #616)
+        self._write_multi_line("DEFINITION", descr + ".")
 
         self._write_single_line("ACCESSION", accession)
-        if gi != ".":
-            self._write_single_line("VERSION", f"{acc_with_version}  GI:{gi}")
-        else:
-            self._write_single_line("VERSION", acc_with_version)
+        version_str = f"{acc_with_version}  GI:{gi}" if gi != "." else acc_with_version
+        self._write_single_line("VERSION", version_str)
 
-        # The NCBI initially expected two types of link,
-        # e.g. "Project:28471" and "Trace Assembly Archive:123456"
-        #
-        # This changed and at some point the formatting switched to
-        # include a space after the colon, e.g.
-        #
-        # LOCUS       NC_000011               1606 bp    DNA     linear   CON 06-JUN-2016
-        # DEFINITION  Homo sapiens chromosome 11, GRCh38.p7 Primary Assembly.
-        # ACCESSION   NC_000011 REGION: complement(5225466..5227071) GPC_000001303
-        # VERSION     NC_000011.10  GI:568815587
-        # DBLINK      BioProject: PRJNA168
-        #             Assembly: GCF_000001405.33
-        # ...
-        #
-        # Or,
-        #
-        # LOCUS       JU120277                1044 bp    mRNA    linear   TSA 27-NOV-2012
-        # DEFINITION  TSA: Tupaia chinensis tbc000002.Tuchadli mRNA sequence.
-        # ACCESSION   JU120277
-        # VERSION     JU120277.1  GI:379775257
-        # DBLINK      BioProject: PRJNA87013
-        #             Sequence Read Archive: SRR433859
-        # ...
-        dbxrefs_with_space = []
-        for x in record.dbxrefs:
-            if ": " not in x:
-                x = x.replace(":", ": ")
-            dbxrefs_with_space.append(x)
+        dbxrefs_with_space = [
+            x if ": " in x else x.replace(":", ": ") for x in record.dbxrefs
+        ]
         self._write_multi_entries("DBLINK", dbxrefs_with_space)
-        del dbxrefs_with_space
 
-        try:
-            # List of strings
-            # Keywords should be given separated with semi colons,
-            keywords = "; ".join(record.annotations["keywords"])
-            # with a trailing period:
-            if not keywords.endswith("."):
-                keywords += "."
-        except KeyError:
-            # If no keywords, there should be just a period:
-            keywords = "."
-        self._write_multi_line("KEYWORDS", keywords)
+        self._write_multi_line(
+            "KEYWORDS", self._format_semicolon_annotation(record, "keywords")
+        )
 
         if "segment" in record.annotations:
-            # Deal with SEGMENT line found only in segmented records,
-            # e.g. AH000819
+            # Deal with SEGMENT line found only in segmented records, e.g. AH000819
             segment = record.annotations["segment"]
             if isinstance(segment, list):
                 if len(segment) != 1:
@@ -1362,19 +1290,12 @@ class GenBankWriter(_InsdcWriter):
         if len(org) > self.MAX_WIDTH - self.HEADER_WIDTH:
             org = org[: self.MAX_WIDTH - self.HEADER_WIDTH - 4] + "..."
         self._write_single_line("  ORGANISM", org)
-        try:
-            # List of strings
-            # Taxonomy should be given separated with semi colons,
-            taxonomy = "; ".join(record.annotations["taxonomy"])
-            # with a trailing period:
-            if not taxonomy.endswith("."):
-                taxonomy += "."
-        except KeyError:
-            taxonomy = "."
-        self._write_multi_line("", taxonomy)
+        self._write_multi_line(
+            "", self._format_semicolon_annotation(record, "taxonomy")
+        )
 
         if "db_source" in record.annotations:
-            # Hack around the issue of BioSQL loading a list for the db_source
+            # Hack around BioSQL loading a list for db_source
             db_source = record.annotations["db_source"]
             if isinstance(db_source, list):
                 db_source = db_source[0]
