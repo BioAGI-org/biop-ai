@@ -125,43 +125,22 @@ class FeatureSet:
         The user is expected to make a responsible decision about which feature
         attributes to use with which passed values and comparator settings.
         """
-        # If no attribute or value specified, return all features
         if attribute is None or value is None:
             return list(self.features.values())
-        # If no comparator is specified, return all features where the attribute
-        # value matches that passed
-        if comparator is None:
-            return [
-                feature
-                for feature in self.features.values()
-                if getattr(feature, attribute) == value
-            ]
-        # If the comparator is 'not', return all features where the attribute
-        # value does not match that passed
-        elif comparator == "not":
-            return [
-                feature
-                for feature in self.features.values()
-                if getattr(feature, attribute) != value
-            ]
-        # If the comparator is 'startswith', return all features where the attribute
-        # value does not match that passed
-        elif comparator == "startswith":
-            return [
-                feature
-                for feature in self.features.values()
-                if getattr(feature, attribute).startswith(value)
-            ]
-        # If the comparator is 'like', use a regular expression search to identify
-        # features
-        elif comparator == "like":
-            return [
-                feature
-                for feature in self.features.values()
-                if re.search(value, getattr(feature, attribute))
-            ]
-        # As a final option, just return an empty list
-        return []
+        comparators = {
+            None: lambda attr, val: attr == val,
+            "not": lambda attr, val: attr != val,
+            "startswith": lambda attr, val: attr.startswith(val),
+            "like": lambda attr, val: re.search(val, attr),
+        }
+        predicate = comparators.get(comparator)
+        if predicate is None:
+            return []
+        return [
+            feature
+            for feature in self.features.values()
+            if predicate(getattr(feature, attribute), value)
+        ]
 
     def get_ids(self):
         """Return a list of all ids for the feature set."""
