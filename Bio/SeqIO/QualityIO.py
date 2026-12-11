@@ -612,33 +612,20 @@ def _encode_quality_str(
     qualities: Sequence[Any], source: _QualitySource, variant: _FastqQualityVariant
 ) -> str:
     """Encode a sequence of quality scores into a FASTQ ASCII string (PRIVATE)."""
-    # Fast path for exact byte arrays and plain lists or tuples of ints only;
-    # anything else (subclasses, numpy, floats) takes the original route below.
-    table = None
-    if type(qualities) is array.array:
+    # Fast path for exact byte arrays only (e.g. from compact=True parsing);
+    # anything else, subclasses included, takes the original route below.
+    if type(qualities) is array.array and qualities.typecode in ("b", "B"):
         if qualities.typecode == "b":
             table = source.signed_table
-        elif qualities.typecode == "B":
-            table = source.unsigned_table
-    elif type(qualities) is list or type(qualities) is tuple:
-        # Identity, not set membership: a metaclass may compare equal to int.
-        for q in qualities:
-            if type(q) is not int:
-                break
         else:
             table = source.unsigned_table
-    if table is not None:
-        try:
-            encoded = bytes(qualities).translate(table)
-        except ValueError:
-            pass  # An int outside 0-255
-        else:
-            if b"\x00" not in encoded:
-                return encoded.decode("ascii")
+        encoded = bytes(qualities).translate(table)
+        if b"\x00" not in encoded:
+            return encoded.decode("ascii")
 
     # Try and use the precomputed mapping:
     try:
-        return "".join(source.mapping[q] for q in qualities)
+        return "".join(map(source.mapping.__getitem__, qualities))
     except KeyError:
         # Could be a float, or a None in the list, or a high value.
         pass
@@ -662,8 +649,11 @@ def _get_fastq_quality_str(record: SeqRecord, variant: _FastqQualityVariant) -> 
     """Return a FASTQ encoded quality string for the given variant (PRIVATE)."""
     annotations = record.letter_annotations
     for source in (variant.primary, variant.fallback):
-        if source.key in annotations:
-            return _encode_quality_str(annotations[source.key], source, variant)
+        try:
+            qualities = annotations[source.key]
+        except KeyError:
+            continue
+        return _encode_quality_str(qualities, source, variant)
     raise ValueError(
         "No suitable quality scores found in "
         "letter_annotations of SeqRecord (id=%s)." % record.id
@@ -1728,7 +1718,20 @@ def _wrap_qual_lines(
     *,
     allow_exact_last: bool = False,
 ) -> list[str]:
-    """Wrap space-separated quality strings to fit within ``wrap`` characters (PRIVATE)."""
+    r"""Join quality strings with spaces and wrap them into lines (PRIVATE).
+
+    Every line ends with a newline. Lines break at spaces; a single token as
+    long as ``wrap`` or longer goes on a line of its own.
+
+    The ``allow_exact_last`` flag reproduces two quirks of the old "fast"
+    wrapping in ``QualPhredWriter.write_record`` (used when ``wrap > 5``):
+
+    - The final line may be exactly ``wrap`` characters long; every other
+      line stays shorter than ``wrap``. Without the flag (the old "safe"
+      wrapping, also used by ``to_string``), every line is shorter than
+      ``wrap``.
+    - Empty input gives one blank line, ``["\n"]``, rather than no lines.
+    """
     if not qualities_strs:
         return ["\n"] if allow_exact_last else []
     data = " ".join(qualities_strs)

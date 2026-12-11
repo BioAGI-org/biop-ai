@@ -1811,13 +1811,19 @@ class TestFastqQualityEncoding(unittest.TestCase):
                     SeqIO.write(records, StringIO(), fmt)
                 self.assertEqual(len(caught), 2)
 
-    def test_fast_path_only_for_exact_types(self):
-        # A list holding a numpy array is not a list of ints
+    def test_containers_encode_from_their_items(self):
+        # A numpy array inside a list is used as is, and cannot be hashed
         record = SeqRecord(
             Seq("A"), id="r", letter_annotations={"phred_quality": [np.array(20)]}
         )
         with self.assertRaisesRegex(TypeError, "unhashable"):
             record.format("fastq")
+
+        # bool is an int, so True and False encode as 1 and 0
+        record = SeqRecord(
+            Seq("AC"), id="r", letter_annotations={"phred_quality": [True, False]}
+        )
+        self.assertEqual(record.format("fastq").splitlines()[3], '"!')
 
         # An array subclass is encoded from what it iterates over
         class Scores(array.array):
@@ -1831,50 +1837,41 @@ class TestFastqQualityEncoding(unittest.TestCase):
         )
         self.assertEqual(record.format("fastq").splitlines()[3], "II")
 
-    def test_fast_path_checks_int_by_identity(self):
-        # int subclasses whose metaclass equals int, or cannot be hashed,
-        # are still looked up by value hash as before
-        class EqualsIntMeta(type):
-            def __eq__(cls, other):
-                return other is int or type.__eq__(cls, other)
-
-            def __hash__(cls):
-                return hash(int)
-
-        class LooksLike50(int, metaclass=EqualsIntMeta):
-            def __eq__(self, other):
-                return other == 50
-
-            def __hash__(self):
-                return hash(50)
-
-        class UnhashableMeta(type):
-            __hash__ = None
-
-        class Plain(int, metaclass=UnhashableMeta):
-            pass
-
-        for score, expected in ((LooksLike50(20), "S"), (Plain(20), "5")):
-            with self.subTest(type=type(score).__name__):
-                record = SeqRecord(
-                    Seq("A"), id="r", letter_annotations={"phred_quality": [score]}
-                )
-                self.assertEqual(record.format("fastq").splitlines()[3], expected)
-
     def test_unsigned_byte_array(self):
-        record = SeqRecord(
-            Seq("AC"),
-            id="r",
-            letter_annotations={"phred_quality": array.array("B", [20, 251])},
-        )
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            out = record.format("fastq").splitlines()[3]
-        self.assertEqual(out, "5~")
-        self.assertEqual(
-            [str(w.message) for w in caught],
-            ["Data loss - max PHRED quality 93 in Sanger FASTQ"],
-        )
+        # 251 in an unsigned array is a high score, so it must be truncated
+        # with a warning; read as a signed byte it would be -5, a valid score.
+        cases = [
+            (
+                "fastq",
+                "phred_quality",
+                "5~",
+                "Data loss - max PHRED quality 93 in Sanger FASTQ",
+            ),
+            (
+                "fastq",
+                "solexa_quality",
+                "5~",
+                "Data loss - max PHRED quality 93 in Sanger FASTQ",
+            ),
+            (
+                "fastq-solexa",
+                "solexa_quality",
+                "T~",
+                "Data loss - max Solexa quality 62 in Solexa FASTQ",
+            ),
+        ]
+        for fmt, key, expected, msg in cases:
+            with self.subTest(fmt=fmt, key=key):
+                record = SeqRecord(
+                    Seq("AC"),
+                    id="r",
+                    letter_annotations={key: array.array("B", [20, 251])},
+                )
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    out = record.format(fmt).splitlines()[3]
+                self.assertEqual(out, expected)
+                self.assertEqual([str(w.message) for w in caught], [msg])
 
 
 if __name__ == "__main__":
