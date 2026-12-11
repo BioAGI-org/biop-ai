@@ -40,13 +40,18 @@ from math import floor
 from math import pi
 from math import sin
 
+from reportlab.graphics.shapes import Drawing
+from reportlab.graphics.shapes import Group
 from reportlab.graphics.shapes import Polygon
+from reportlab.graphics.shapes import String
 from reportlab.lib import colors
 from reportlab.lib import pagesizes
 
 from Bio import BiopythonWarning
 
 from ._Colors import _warn_colour_alias
+from ._FeatureSet import FeatureSet
+from ._GraphSet import GraphSet
 
 ################################################################################
 # METHODS
@@ -105,6 +110,87 @@ def _stroke_and_fill_colors(color, border):
         strokecolor = None
 
     return strokecolor, color
+
+
+def _strand_bounds(bottom, center, top, strand):
+    """Return (low, high) vertical or radial bounds for a strand (PRIVATE)."""
+    if strand == 1:
+        return center, top
+    if strand == -1:
+        return bottom, center
+    return bottom, top
+
+
+def _format_tick_label(tickpos, scale_format):
+    """Format a scale tick position as a label string (PRIVATE)."""
+    if scale_format == "SInt":
+        if tickpos >= 1000000:
+            return f"{tickpos // 1000000} Mbp"
+        if tickpos >= 1000:
+            return f"{tickpos // 1000} Kbp"
+    return str(tickpos)
+
+
+def _make_label_group(
+    text, font_name, font_size, fill_color, transform, text_anchor=None
+):
+    """Create a positioned/rotated Group containing a single String label (PRIVATE)."""
+    label = String(
+        0,
+        0,
+        text,
+        fontName=font_name,
+        fontSize=font_size,
+        fillColor=fill_color,
+    )
+    if text_anchor is not None:
+        label.textAnchor = text_anchor
+    labelgroup = Group(label)
+    labelgroup.transform = transform
+    return labelgroup
+
+
+def _prepare_sigil_kwargs(feature, kwargs):
+    """Populate common sigil keyword arguments from a Feature (PRIVATE)."""
+    kwargs["head_length_ratio"] = feature.arrowhead_length
+    kwargs["shaft_height_ratio"] = feature.arrowshaft_height
+    # Support for clickable links... needs ReportLab 2.4 or later
+    # which added support for links in SVG output.
+    if hasattr(feature, "url"):
+        kwargs["hrefURL"] = feature.url
+        kwargs["hrefTitle"] = feature.name
+    return kwargs
+
+
+def _graph_axis_labels(graph_set, include_default_mid=False):
+    """Return (min, mid, max) semicolon-joined label strings for a GraphSet (PRIVATE)."""
+    min_labels, mid_labels, max_labels = [], [], []
+    for graph in graph_set.get_graphs():
+        quartiles = graph.quartiles()
+        minval, maxval = quartiles[0], quartiles[4]
+        if graph.center is None:
+            min_labels.append(f"{minval:.3f}")
+            max_labels.append(f"{maxval:.3f}")
+            if include_default_mid:
+                mid_labels.append(f"{(maxval + minval) / 2.0:.3f}")
+        else:
+            diff = max(graph.center - minval, maxval - graph.center)
+            min_labels.append(f"{graph.center - diff:.3f}")
+            max_labels.append(f"{graph.center + diff:.3f}")
+            mid_labels.append(f"{graph.center:.3f}")
+    return ";".join(min_labels), ";".join(mid_labels), ";".join(max_labels)
+
+
+def _graph_scale_params(graph, btm, top, default_zero_resolution=False):
+    """Return (midval, trackheight, resolution) for plotting a graph (PRIVATE)."""
+    quartiles = graph.quartiles()
+    minval, maxval = quartiles[0], quartiles[4]
+    trackheight = 0.5 * (top - btm)
+    midval = (maxval + minval) / 2.0 if graph.center is None else graph.center
+    resolution = max(midval - minval, maxval - midval)
+    if default_zero_resolution and resolution == 0:
+        resolution = trackheight
+    return midval, trackheight, resolution
 
 
 def draw_box(
@@ -621,3 +707,204 @@ class AbstractDrawer:
             )
             return range(0)
         return ticks
+
+    def _init_layout(self):
+        """Initialize layout measurements before drawing tracks (PRIVATE)."""
+        self.set_track_heights()
+
+    def draw(self):
+        """Draw a diagram of the data in the parent Diagram object."""
+        self.drawing = Drawing(self.pagesize[0], self.pagesize[1])
+
+        feature_elements = []
+        feature_labels = []
+        greytrack_bgs = []
+        greytrack_labels = []
+        scale_axes = []
+        scale_labels = []
+
+        self.drawn_tracks = self._parent.get_drawn_levels()
+        self._init_layout()
+
+        for track_level in self.drawn_tracks:
+            self.current_track_level = track_level
+            track = self._parent[track_level]
+            gbgs, glabels = self.draw_greytrack(track)
+            greytrack_bgs.append(gbgs)
+            greytrack_labels.append(glabels)
+            features, flabels = self.draw_track(track)
+            feature_elements.append(features)
+            feature_labels.append(flabels)
+            if track.scale:
+                axes, slabels = self.draw_scale(track)
+                scale_axes.append(axes)
+                scale_labels.append(slabels)
+
+        feature_cross_links = []
+        for cross_link_obj in self.cross_track_links:
+            cross_link_elements = self.draw_cross_link(cross_link_obj)
+            if cross_link_elements:
+                feature_cross_links.append(cross_link_elements)
+
+        # Groups listed in order of addition to page (from back to front)
+        element_groups = [
+            greytrack_bgs,
+            feature_cross_links,
+            feature_elements,
+            scale_axes,
+            scale_labels,
+            feature_labels,
+            greytrack_labels,
+        ]
+        for element_group in element_groups:
+            for element_list in element_group:
+                for element in element_list:
+                    self.drawing.add(element)
+
+        if self.tracklines:
+            self.draw_test_tracks()
+
+    def _compute_track_units(self):
+        """Return (trackunits, trackunit_sum) for all drawn track levels (PRIVATE)."""
+        bot_track = min(min(self.drawn_tracks), 1)
+        top_track = max(self.drawn_tracks)
+
+        trackunit_sum = 0
+        trackunits = {}
+        heightholder = 0
+        for track in range(bot_track, top_track + 1):
+            try:
+                trackheight = self._parent[track].height
+            except (KeyError, AttributeError):
+                trackheight = 1
+            trackunit_sum += trackheight
+            trackunits[track] = (heightholder, heightholder + trackheight)
+            heightholder += trackheight
+        return trackunits, trackunit_sum
+
+    def draw_track(self, track):
+        """Return a tuple (list of elements in the track, list of labels in the track)."""
+        track_elements = []
+        track_labels = []
+        set_methods = {FeatureSet: self.draw_feature_set, GraphSet: self.draw_graph_set}
+        for data_set in track.get_sets():
+            elements, labels = set_methods[data_set.__class__](data_set)
+            track_elements += elements
+            track_labels += labels
+        return track_elements, track_labels
+
+    def draw_feature_set(self, set):
+        """Return a tuple (list of feature elements, list of feature labels)."""
+        feature_elements = []
+        label_elements = []
+        for feature in set.get_features():
+            if self.is_in_bounds(feature.start) or self.is_in_bounds(feature.end):
+                features, labels = self.draw_feature(feature)
+                feature_elements += features
+                label_elements += labels
+        return feature_elements, label_elements
+
+    def draw_graph_set(self, set):
+        """Return tuple (list of graph elements, list of graph labels)."""
+        elements = []
+        style_methods = {
+            "line": self.draw_line_graph,
+            "heat": self.draw_heat_graph,
+            "bar": self.draw_bar_graph,
+        }
+        for graph in set.get_graphs():
+            elements += style_methods[graph.style](graph)
+        return elements, []
+
+    def _iter_feature_locations(self, feature):
+        """Yield clamped (locstart, locend) spans for a visible feature (PRIVATE)."""
+        if feature.hide:
+            return
+        start, end = self._current_track_start_end()
+        for locstart, locend in feature.locations:
+            if locend < start:
+                continue
+            locstart = max(locstart, start)
+            if end < locstart:
+                continue
+            yield locstart, min(locend, end)
+
+    def _draw_scale_ticks(self, track, ctr, trackheight, points_per_base):
+        """Draw large and small scale ticks and return (elements, labels) (PRIVATE)."""
+        tick_elements = []
+        tick_labels = []
+        tick_specs = (
+            (
+                "scale_largetick_interval",
+                track.scale_largeticks * trackheight,
+                track.scale_largetick_labels,
+            ),
+            (
+                "scale_smalltick_interval",
+                track.scale_smallticks * trackheight,
+                track.scale_smalltick_labels,
+            ),
+        )
+        for interval_name, ticklen, draw_label in tick_specs:
+            for tickpos in self._scale_tick_positions(interval_name, points_per_base):
+                tick, label = self.draw_tick(tickpos, ctr, ticklen, track, draw_label)
+                tick_elements.append(tick)
+                if label is not None:
+                    tick_labels.append(label)
+        return tick_elements, tick_labels
+
+    def _clamp_cross_link_end(self, start, end, trackobj):
+        """Clamp cross-link coordinates to a track's bounds, or return None (PRIVATE)."""
+        if trackobj.start is not None:
+            if end < trackobj.start:
+                return None
+            start = max(start, trackobj.start)
+        if trackobj.end is not None:
+            if trackobj.end < start:
+                return None
+            end = min(end, trackobj.end)
+        return start, end
+
+    def _resolve_cross_link(self, cross_link):
+        """Validate and clamp a CrossLink to diagram and track bounds (PRIVATE).
+
+        Returns (trackA, startA, endA, trackB, startB, endB), or None if out of bounds.
+        """
+        startA, endA = cross_link.startA, cross_link.endA
+        startB, endB = cross_link.startB, cross_link.endB
+
+        if not self.is_in_bounds(startA) and not self.is_in_bounds(endA):
+            return None
+        if not self.is_in_bounds(startB) and not self.is_in_bounds(endB):
+            return None
+
+        startA, endA = max(startA, self.start), min(endA, self.end)
+        startB, endB = max(startB, self.start), min(endB, self.end)
+
+        tracks = list(self._parent.tracks.values())
+        trackobjA = cross_link._trackA(tracks)
+        trackobjB = cross_link._trackB(tracks)
+        if trackobjA is None:
+            raise ValueError("Cross-link feature A is not in any track of this diagram")
+        if trackobjB is None:
+            raise ValueError("Cross-link feature B is not in any track of this diagram")
+        if trackobjA == trackobjB:
+            raise NotImplementedError
+
+        clampedA = self._clamp_cross_link_end(startA, endA, trackobjA)
+        clampedB = self._clamp_cross_link_end(startB, endB, trackobjB)
+        if clampedA is None or clampedB is None:
+            return None
+        startA, endA = clampedA
+        startB, endB = clampedB
+
+        for track_level in self._parent.get_drawn_levels():
+            track = self._parent[track_level]
+            if track == trackobjA:
+                trackA = track_level
+            if track == trackobjB:
+                trackB = track_level
+        if trackA == trackB:
+            raise NotImplementedError
+
+        return trackA, startA, endA, trackB, startB, endB
