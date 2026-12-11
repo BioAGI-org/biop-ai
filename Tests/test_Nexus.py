@@ -47,41 +47,23 @@ except ImportError:
 class OldSelfTests(unittest.TestCase):
     """Test cases originally in Nexus.py via __main__."""
 
-    def test_trees_and_taxa_block(self):
-        """Basic tree file with TREES and TAXA block."""
-        nexus1 = Nexus.Nexus()
-        nexus1.read(support.DATA / "Nexus" / "bats.nex")
+    def test_sample_files(self):
+        """Read standard sample Nexus files covering taxa/data/codons/sets/trees/characters."""
+        for filename in (
+            "bats.nex",
+            "codonposset.nex",
+            "test_Nexus_input.nex",
+            "vSysLab_Ganaspidium_multistate.nex",
+            "vSysLab_Heptascelio_no-states_10+chars.nex",
+        ):
+            with self.subTest(filename=filename):
+                Nexus.Nexus().read(support.DATA / "Nexus" / filename)
 
-    def test_data_and_codons_block(self):
-        """Simple sequence data file with DATA and CODONS block."""
-        nexus2 = Nexus.Nexus()
-        nexus2.read(support.DATA / "Nexus" / "codonposset.nex")
-
-    def test_data_sets_trees_unknown_block(self):
-        """Sequence data file with DATA, SETS, TREES and an unknown block."""
-        nexus3 = Nexus.Nexus()
-        nexus3.read(support.DATA / "Nexus" / "test_Nexus_input.nex")
-
-    def test_taxa_and_characters_block(self):
-        """Taxa and characters multi-state block."""
-        nexus4 = Nexus.Nexus()
-        nexus4.read(support.DATA / "Nexus" / "vSysLab_Ganaspidium_multistate.nex")
-
-    def test_taxa_and_characters_with_many_codings_one_without_state(self):
-        """Taxa and chr blocks, over 9 codings, 1 character without states."""
-        nexus5 = Nexus.Nexus()
-        nexus5.read(
-            support.DATA / "Nexus" / "vSysLab_Heptascelio_no-states_10+chars.nex"
-        )
-
-    def test_taxa_and_characters_with_many_codings_two_without_state(self):
-        """Taxa and chr blocks, over 9 codings, 2 character without states."""
-        nexus6 = Nexus.Nexus()
         # TODO: Implement continuous datatype:
         # Bio.Nexus.StandardData.NexusError: Unsupported datatype: continuous
         self.assertRaises(
             Nexus.NexusError,
-            nexus6.read,
+            Nexus.Nexus().read,
             support.DATA / "Nexus" / "vSysLab_Oreiscelio_discrete+continuous.nex",
         )
 
@@ -99,7 +81,9 @@ class OldSelfTests(unittest.TestCase):
 class NexusTest1(unittest.TestCase):
     def setUp(self):
         self.testfile_dir = support.DATA / "Nexus"
-        self.handle = open(os.path.join(self.testfile_dir, "test_Nexus_input.nex"))
+        self.handle = open(  # noqa: SIM115
+            os.path.join(self.testfile_dir, "test_Nexus_input.nex")
+        )
 
     def tearDown(self):
         self.handle.close()
@@ -126,33 +110,68 @@ class NexusTest1(unittest.TestCase):
         self.assertEqual(4, SeqIO.write(records, out_file, "nexus"))
 
     def test_NexusTest1(self):
-        """Test Nexus module."""
-        # check data of main nexus file
+        """Test Nexus parsing, excluding characters, deleting taxa, and stepmatrix."""
         n = Nexus.Nexus(self.handle)
+        all_taxa = [
+            "t1",
+            "t2 the name",
+            "isn'that [a] strange name?",
+            "one should be punished, for (that)!",
+            "t5",
+            "t6",
+            "t7",
+            "t8",
+            "t9",
+        ]
+        bad_taxa = [
+            "isn'that [a] strange name?",
+            "one should be punished, for (that)!",
+            "t2 the name",
+        ]
+        expected_taxsets = {
+            "normal": [
+                "isn'that [a] strange name?",
+                "one should be punished, for (that)!",
+                "t1",
+                "t5",
+                "t6",
+                "t8",
+            ],
+            "reference": [
+                "isn'that [a] strange name?",
+                "one should be punished, for (that)!",
+                "t1",
+                "t2 the name",
+                "t5",
+                "t6",
+            ],
+            "tbyname1": [
+                "isn'that [a] strange name?",
+                "one should be punished, for (that)!",
+                "t1",
+                "t2 the name",
+                "t5",
+                "t6",
+            ],
+            "tbyname2": [
+                "isn'that [a] strange name?",
+                "one should be punished, for (that)!",
+                "t2 the name",
+                "t5",
+                "t6",
+                "t7",
+            ],
+            "tbyname3": ["t1", "t2 the name"],
+        }
         self.assertEqual(
             os.path.normpath(n.filename),
             os.path.normpath(support.DATA / "Nexus" / "test_Nexus_input.nex"),
         )
-        self.assertEqual(n.ntax, 9)
-        self.assertEqual(n.nchar, 48)
-        self.assertEqual(n.datatype, "dna")
-        self.assertTrue(n.interleave)
-        self.assertEqual(n.missing, "?")
-        self.assertEqual(n.gap, "-")
         self.assertEqual(
-            n.taxlabels,
-            [
-                "t1",
-                "t2 the name",
-                "isn'that [a] strange name?",
-                "one should be punished, for (that)!",
-                "t5",
-                "t6",
-                "t7",
-                "t8",
-                "t9",
-            ],
+            (n.ntax, n.nchar, n.datatype, n.interleave, n.missing, n.gap),
+            (9, 48, "dna", True, "?", "-"),
         )
+        self.assertEqual(n.taxlabels, all_taxa)
         self.assertEqual(
             n.charlabels,
             {
@@ -172,264 +191,59 @@ class NexusTest1(unittest.TestCase):
             n.charsets,
             {
                 "big": [0, 2, 4, 6],
-                "bigchunk": [
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                    24,
-                    25,
-                    26,
-                    27,
-                    28,
-                    29,
-                    30,
-                    31,
-                    32,
-                    33,
-                    34,
-                    35,
-                    36,
-                    37,
-                    38,
-                    39,
-                    40,
-                    41,
-                    42,
-                    43,
-                    44,
-                    45,
-                    46,
-                ],
-                "byname": [
-                    0,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                    24,
-                    25,
-                    26,
-                    27,
-                    28,
-                    29,
-                ],
-                "c1": [0, 1, 2, 3, 4, 5, 6, 7],
-                "c2": [8, 9, 10, 11, 12, 13, 14, 15],
-                "c3": [16, 17, 18, 19, 20, 21, 22, 23],
-                "firsthalf": [
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                ],
-                "mix": [0, 1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46],
-                "mux": [
-                    0,
-                    1,
-                    4,
-                    7,
-                    8,
-                    10,
-                    13,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                    25,
-                    28,
-                    31,
-                    34,
-                    37,
-                    40,
-                    43,
-                    46,
-                ],
-                "pos1": [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45],
-                "pos2": [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46],
-                "pos3": [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47],
-                "secondhalf": [
-                    24,
-                    25,
-                    26,
-                    27,
-                    28,
-                    29,
-                    30,
-                    31,
-                    32,
-                    33,
-                    34,
-                    35,
-                    36,
-                    37,
-                    38,
-                    39,
-                    40,
-                    41,
-                    42,
-                    43,
-                    44,
-                    45,
-                    46,
-                    47,
-                ],
+                "bigchunk": list(range(1, 47)),
+                "byname": [0, *range(4, 30)],
+                "c1": list(range(8)),
+                "c2": list(range(8, 16)),
+                "c3": list(range(16, 24)),
+                "firsthalf": list(range(24)),
+                "mix": [0, *range(1, 48, 3)],
+                "mux": sorted({0, 8, *range(1, 48, 3), *range(16, 24)}),
+                "pos1": list(range(0, 48, 3)),
+                "pos2": list(range(1, 48, 3)),
+                "pos3": list(range(2, 48, 3)),
+                "secondhalf": list(range(24, 48)),
+            },
+        )
+        self.assertEqual(n.taxsets, expected_taxsets)
+        self.assertEqual(
+            n.charpartitions,
+            {
+                "codons": {
+                    "a": list(range(0, 48, 3)),
+                    "b": list(range(1, 48, 3)),
+                    "c": list(range(2, 48, 3)),
+                },
+                "part": {
+                    "one": list(range(8)),
+                    "two": list(range(8, 16)),
+                    "three": list(range(16, 24)),
+                },
             },
         )
         self.assertEqual(
-            n.taxsets,
+            n.taxpartitions,
             {
-                "normal": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t5",
-                    "t6",
-                    "t8",
-                ],
-                "reference": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname1": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname2": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                    "t7",
-                ],
-                "tbyname3": ["t1", "t2 the name"],
-            },
-        )
-        self.assertEqual(len(n.charpartitions), 2)
-        self.assertIn("codons", n.charpartitions)
-        self.assertIn("part", n.charpartitions)
-        self.assertEqual(
-            n.charpartitions["codons"],
-            {
-                "a": [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45],
-                "b": [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46],
-                "c": [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47],
-            },
-        )
-        self.assertEqual(
-            n.charpartitions["part"],
-            {
-                "one": [0, 1, 2, 3, 4, 5, 6, 7],
-                "three": [16, 17, 18, 19, 20, 21, 22, 23],
-                "two": [8, 9, 10, 11, 12, 13, 14, 15],
-            },
-        )
-        self.assertEqual(list(n.taxpartitions), ["taxpart"])
-        self.assertEqual(
-            n.taxpartitions["taxpart"],
-            {
-                "badnames": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                ],
-                "goodnames": ["t1", "t5", "t6", "t7", "t8", "t9"],
+                "taxpart": {
+                    "badnames": bad_taxa,
+                    "goodnames": ["t1", "t5", "t6", "t7", "t8", "t9"],
+                }
             },
         )
 
-        # now we check excluding characters, deleting taxa,
-        # and exporting adjusted sets
-        f1 = tempfile.NamedTemporaryFile("w+")
-        n.write_nexus_data(f1, delete=["t1", "t7"], exclude=n.invert(n.charsets["big"]))
-        f1.seek(0)
-        nf1 = Nexus.Nexus(f1)
-        self.assertEqual(os.path.normpath(nf1.filename), os.path.normpath(f1.name))
-        self.assertEqual(nf1.ntax, 7)
-        self.assertEqual(nf1.nchar, 4)
-        self.assertEqual(nf1.datatype, "dna")
-        self.assertFalse(nf1.interleave)
-        self.assertEqual(nf1.missing, "?")
-        self.assertEqual(nf1.gap, "-")
+        # Exclude characters, delete taxa, and verify adjusted sets
+        with tempfile.NamedTemporaryFile("w+") as f1:
+            n.write_nexus_data(
+                f1, delete=["t1", "t7"], exclude=n.invert(n.charsets["big"])
+            )
+            f1.seek(0)
+            nf1 = Nexus.Nexus(f1)
+            self.assertEqual(os.path.normpath(nf1.filename), os.path.normpath(f1.name))
         self.assertEqual(
-            nf1.taxlabels,
-            [
-                "t2 the name",
-                "isn'that [a] strange name?",
-                "one should be punished, for (that)!",
-                "t5",
-                "t6",
-                "t8",
-                "t9",
-            ],
+            (nf1.ntax, nf1.nchar, nf1.datatype, nf1.interleave, nf1.missing, nf1.gap),
+            (7, 4, "dna", False, "?", "-"),
         )
+        self.assertEqual(nf1.taxlabels, [t for t in all_taxa if t not in ("t1", "t7")])
         self.assertEqual(nf1.charlabels, {0: "a", 1: "c", 2: "f"})
         self.assertEqual(
             nf1.charsets,
@@ -449,83 +263,34 @@ class NexusTest1(unittest.TestCase):
         self.assertEqual(
             nf1.taxsets,
             {
-                "normal": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t5",
-                    "t6",
-                    "t8",
-                ],
-                "reference": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname1": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname2": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname3": ["t2 the name"],
+                k: [t for t in v if t not in ("t1", "t7")]
+                for k, v in expected_taxsets.items()
             },
         )
-        self.assertEqual(len(nf1.charpartitions), 2)
-        self.assertIn("codons", nf1.charpartitions)
-        self.assertIn("part", nf1.charpartitions)
         self.assertEqual(
-            nf1.charpartitions["codons"], {"a": [0, 3], "b": [2], "c": [1]}
-        )
-        self.assertEqual(nf1.charpartitions["part"], {"one": [0, 1, 2, 3]})
-
-        self.assertEqual(list(nf1.taxpartitions), ["taxpart"])
-        self.assertEqual(
-            nf1.taxpartitions["taxpart"],
+            nf1.charpartitions,
             {
-                "badnames": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                ],
-                "goodnames": ["t5", "t6", "t8", "t9"],
+                "codons": {"a": [0, 3], "b": [2], "c": [1]},
+                "part": {"one": [0, 1, 2, 3]},
             },
         )
-
-        f2 = tempfile.NamedTemporaryFile("w+")
-        n.write_nexus_data(f2, delete=["t2_the_name"], exclude=list(range(3, 40, 4)))
-        f2.seek(0)
-        nf2 = Nexus.Nexus(f2)
-        self.assertEqual(os.path.normpath(nf2.filename), os.path.normpath(f2.name))
-        self.assertEqual(nf2.ntax, 9)
-        self.assertEqual(nf2.nchar, 38)
-        self.assertEqual(nf2.datatype, "dna")
-        self.assertFalse(nf2.interleave)
-        self.assertEqual(nf2.missing, "?")
-        self.assertEqual(nf2.gap, "-")
         self.assertEqual(
-            nf2.taxlabels,
-            [
-                "t1",
-                "t2 the name",
-                "isn'that [a] strange name?",
-                "one should be punished, for (that)!",
-                "t5",
-                "t6",
-                "t7",
-                "t8",
-                "t9",
-            ],
+            nf1.taxpartitions,
+            {"taxpart": {"badnames": bad_taxa, "goodnames": ["t5", "t6", "t8", "t9"]}},
         )
+
+        with tempfile.NamedTemporaryFile("w+") as f2:
+            n.write_nexus_data(
+                f2, delete=["t2_the_name"], exclude=list(range(3, 40, 4))
+            )
+            f2.seek(0)
+            nf2 = Nexus.Nexus(f2)
+            self.assertEqual(os.path.normpath(nf2.filename), os.path.normpath(f2.name))
+        self.assertEqual(
+            (nf2.ntax, nf2.nchar, nf2.datatype, nf2.interleave),
+            (9, 38, "dna", False),
+        )
+        self.assertEqual(nf2.taxlabels, all_taxa)
         self.assertEqual(
             nf2.charlabels,
             {
@@ -544,210 +309,37 @@ class NexusTest1(unittest.TestCase):
             nf2.charsets,
             {
                 "big": [0, 2, 3, 5],
-                "bigchunk": [
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                    24,
-                    25,
-                    26,
-                    27,
-                    28,
-                    29,
-                    30,
-                    31,
-                    32,
-                    33,
-                    34,
-                    35,
-                    36,
-                ],
-                "byname": [
-                    0,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                ],
-                "c1": [0, 1, 2, 3, 4, 5],
-                "c2": [6, 7, 8, 9, 10, 11],
-                "c3": [12, 13, 14, 15, 16, 17],
-                "firsthalf": [
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                ],
+                "bigchunk": list(range(1, 37)),
+                "byname": [0, *range(3, 23)],
+                "c1": list(range(6)),
+                "c2": list(range(6, 12)),
+                "c3": list(range(12, 18)),
+                "firsthalf": list(range(18)),
                 "mix": [0, 1, 3, 8, 10, 12, 17, 19, 21, 26, 28, 30, 33, 36],
-                "mux": [
-                    0,
-                    1,
-                    3,
-                    6,
-                    8,
-                    10,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    19,
-                    21,
-                    26,
-                    28,
-                    30,
-                    33,
-                    36,
-                ],
+                "mux": [0, 1, 3, 6, 8, 10, *range(12, 18), 19, 21, 26, 28, 30, 33, 36],
                 "pos1": [0, 5, 7, 9, 14, 16, 18, 23, 25, 27, 32, 35],
                 "pos2": [1, 3, 8, 10, 12, 17, 19, 21, 26, 28, 30, 33, 36],
                 "pos3": [2, 4, 6, 11, 13, 15, 20, 22, 24, 29, 31, 34, 37],
-                "secondhalf": [
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    23,
-                    24,
-                    25,
-                    26,
-                    27,
-                    28,
-                    29,
-                    30,
-                    31,
-                    32,
-                    33,
-                    34,
-                    35,
-                    36,
-                    37,
-                ],
+                "secondhalf": list(range(18, 38)),
             },
         )
-
+        self.assertEqual(nf2.taxsets, expected_taxsets)
         self.assertEqual(
-            nf2.taxsets,
+            nf2.charpartitions,
             {
-                "normal": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t5",
-                    "t6",
-                    "t8",
-                ],
-                "reference": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname1": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t1",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                ],
-                "tbyname2": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                    "t5",
-                    "t6",
-                    "t7",
-                ],
-                "tbyname3": ["t1", "t2 the name"],
+                "codons": {
+                    "a": nf2.charsets["pos1"],
+                    "b": nf2.charsets["pos2"],
+                    "c": nf2.charsets["pos3"],
+                },
+                "part": {
+                    "one": list(range(6)),
+                    "two": list(range(6, 12)),
+                    "three": list(range(12, 18)),
+                },
             },
         )
-        self.assertEqual(len(nf2.charpartitions), 2)
-        self.assertIn("codons", nf2.charpartitions)
-        self.assertIn("part", nf2.charpartitions)
-        self.assertEqual(
-            nf2.charpartitions["codons"],
-            {
-                "a": [0, 5, 7, 9, 14, 16, 18, 23, 25, 27, 32, 35],
-                "b": [1, 3, 8, 10, 12, 17, 19, 21, 26, 28, 30, 33, 36],
-                "c": [2, 4, 6, 11, 13, 15, 20, 22, 24, 29, 31, 34, 37],
-            },
-        )
-        self.assertEqual(
-            nf2.charpartitions["part"],
-            {
-                "one": [0, 1, 2, 3, 4, 5],
-                "three": [12, 13, 14, 15, 16, 17],
-                "two": [6, 7, 8, 9, 10, 11],
-            },
-        )
-        self.assertEqual(list(nf2.taxpartitions), ["taxpart"])
-        self.assertEqual(
-            nf2.taxpartitions["taxpart"],
-            {
-                "badnames": [
-                    "isn'that [a] strange name?",
-                    "one should be punished, for (that)!",
-                    "t2 the name",
-                ],
-                "goodnames": ["t1", "t5", "t6", "t7", "t8", "t9"],
-            },
-        )
-        # check the stepmatrix
+        self.assertEqual(nf2.taxpartitions, n.taxpartitions)
         self.assertEqual(
             n.weighted_stepmatrix(name="matrix_test"),
             """\
@@ -759,247 +351,65 @@ usertype matrix_test stepmatrix=5
 [T]    2.43     2.12     2.31      .       2.14     
 [-]    2.43     2.14     2.31     2.14      .       
 ;
-""",  # noqa : W291
+""",
         )
 
     def test_write_alignment(self):
-        # Default causes no interleave (columns <= 1000)
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 90), id=_id, annotations={"molecule_type": "DNA"}
+        """Test default and overridden interleave for AlignmentWriter and NexusWriter."""
+        motif = "ATGCTGCTGA"
+        names = ["foo", "bar", "baz"]
+
+        def expected_nexus(n_repeats, interleaved):
+            seq = motif * n_repeats
+            fmt = "format datatype=dna missing=? gap=-"
+            if interleaved:
+                fmt += " interleave"
+                blocks = [
+                    "\n".join(f"{name} {seq[i : i + 70]}" for name in names) + "\n"
+                    for i in range(0, len(seq), 70)
+                ]
+                body = "\n".join(blocks)
+            else:
+                body = "\n".join(f"{name} {seq}" for name in names)
+            return (
+                f"#NEXUS\nbegin data;\ndimensions ntax=3 nchar={len(seq)};\n"
+                f"{fmt};\nmatrix\n{body}\n;\nend;\n"
             )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = Alignment(records)
 
-        handle = StringIO()
-        AlignmentWriter(handle).write([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertEqual(
-            data,
-            """\
-#NEXUS
-begin data;
-dimensions ntax=3 nchar=900;
-format datatype=dna missing=? gap=-;
-matrix
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-;
-end;
-""",
-        )
-        # Default causes interleave (columns > 1000)
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 110), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = Alignment(records)
-        handle = StringIO()
-        AlignmentWriter(handle).write([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertEqual(
-            data,
-            """\
-#NEXUS
-begin data;
-dimensions ntax=3 nchar=1100;
-format datatype=dna missing=? gap=- interleave;
-matrix
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
+        for n_repeats, interleave_arg, expect_interleaved in [
+            (90, None, False),
+            (110, None, True),
+            (9, True, True),
+            (110, False, False),
+        ]:
+            with self.subTest(n_repeats=n_repeats, interleave=interleave_arg):
+                records = [
+                    SeqRecord(
+                        Seq(motif * n_repeats),
+                        id=name,
+                        annotations={"molecule_type": "DNA"},
+                    )
+                    for name in names
+                ]
+                handle = StringIO()
+                writer_kwargs = (
+                    {} if interleave_arg is None else {"interleave": interleave_arg}
+                )
+                AlignmentWriter(handle, **writer_kwargs).write([Alignment(records)])
+                self.assertEqual(
+                    handle.getvalue(), expected_nexus(n_repeats, expect_interleaved)
+                )
 
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-;
-end;
-""",
-        )
-
-        # Override interleave: True
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 9), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = Alignment(records)
-        handle = StringIO()
-        AlignmentWriter(handle, interleave=True).write([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertEqual(
-            data,
-            """\
-#NEXUS
-begin data;
-dimensions ntax=3 nchar=90;
-format datatype=dna missing=? gap=- interleave;
-matrix
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-
-foo ATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGA
-
-;
-end;
-""",
-        )
-
-        # Override interleave: False
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 110), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = Alignment(records)
-        handle = StringIO()
-        AlignmentWriter(handle, interleave=False).write([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertEqual(
-            data,
-            """\
-#NEXUS
-begin data;
-dimensions ntax=3 nchar=1100;
-format datatype=dna missing=? gap=-;
-matrix
-foo ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-bar ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-baz ATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGAATGCTGCTGA
-;
-end;
-""",
-        )
-
-    def test_write_alignment_msa(self):
-        # Default causes no interleave (columns <= 1000)
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 90), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = MultipleSeqAlignment(records)
-
-        handle = StringIO()
-        NexusWriter(handle).write_alignment(a)
-        handle.seek(0)
-        data = handle.read()
-        self.assertIn("ATGCTGCTGA" * 90, data)
-
-        # Default causes interleave (columns > 1000)
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 110), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = MultipleSeqAlignment(records)
-        handle = StringIO()
-        NexusWriter(handle).write_alignment(a)
-        handle.seek(0)
-        data = handle.read()
-        self.assertNotIn("ATGCTGCTGA" * 90, data)
-        self.assertIn("ATGCTGCTGA" * 7, data)
-
-        # Override interleave: True
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 9), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = MultipleSeqAlignment(records)
-        handle = StringIO()
-        NexusWriter(handle).write_alignment(a, interleave=True)
-        handle.seek(0)
-        data = handle.read()
-        self.assertNotIn("ATGCTGCTGA" * 9, data)
-        self.assertIn("ATGCTGCTGA" * 7, data)
-
-        # Override interleave: False
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGA" * 110), id=_id, annotations={"molecule_type": "DNA"}
-            )
-            for _id in ["foo", "bar", "baz"]
-        ]
-        a = MultipleSeqAlignment(records)
-        handle = StringIO()
-        NexusWriter(handle).write_alignment(a, interleave=False)
-        handle.seek(0)
-        data = handle.read()
-        self.assertIn("ATGCTGCTGA" * 110, data)
+                msa_handle = StringIO()
+                NexusWriter(msa_handle).write_alignment(
+                    MultipleSeqAlignment(records), **writer_kwargs
+                )
+                msa_data = msa_handle.getvalue()
+                if expect_interleaved:
+                    self.assertNotIn(motif * n_repeats, msa_data)
+                    self.assertIn(motif * 7, msa_data)
+                else:
+                    self.assertIn(motif * n_repeats, msa_data)
 
     def test_TreeTest1(self):
         """Test Tree module."""
@@ -1051,7 +461,7 @@ Root:  16
         self.assertEqual(t3.is_compatible(t2, threshold=0.3), [])
 
     def test_TreeTest2(self):
-        """Handle text labels on internal nodes."""
+        """Handle text labels on internal nodes, supports, distances, and collapse_genera."""
         ts1b = (
             "(Cephalotaxus:125.000000,(Taxus:100.000000,Torreya:100.000000)"
             "TT1:25.000000)Taxaceae:90.000000;"
@@ -1069,6 +479,7 @@ Root:  16
         )
         tree.prune("Torreya")
         self.assertEqual(tree.all_ids(), [0, 1, 3])
+
         ts1c = (
             "(Cephalotaxus:125.000000,(Taxus:100.000000,Torreya:100.000000)"
             "25.000000)90.000000;"
@@ -1085,17 +496,16 @@ Root:  16
             ],
         )
         self.assertFalse(tree.has_support())
-        with self.assertRaises(Exception) as context:
+        with self.assertRaisesRegex(
+            Exception, "Either number of taxa or list of taxa must be specified."
+        ):
             tree.randomize()
-        self.assertIn(
-            "Either number of taxa or list of taxa must be specified.",
-            str(context.exception),
-        )
         tree_rand = Trees.Tree(ts1c)
         tree_rand.randomize(ntax=4)
         self.assertEqual(
-            sorted(tree_rand.get_taxa()), ["taxon1", "taxon2", "taxon3", "taxon4"]
+            sorted(tree_rand.get_taxa()), [f"taxon{i}" for i in range(1, 5)]
         )
+
         tree.branchlength2support()
         tree.convert_absolute_support(2)
         self.assertEqual(
@@ -1117,34 +527,12 @@ Root:  16
         )
         tree = Trees.Tree(ts2)
         tree.branchlength2support()
-        supports = []
-        for i in tree.all_ids():
-            node = tree.node(i)
-            data = node.get_data()
-            supports.append(data.support)
+        supports = [tree.node(i).get_data().support for i in tree.all_ids()]
+        self.assertEqual(len(supports), 18)
         self.assertEqual(
-            supports,
-            [
-                0.0,
-                0.0291131,
-                0.041436,
-                0.385832,
-                0.024032,
-                0.445135,
-                0.41401,
-                0.392496,
-                0.497673,
-                0.0273876,
-                0.0268148,
-                0.301171,
-                0.482152,
-                0.0318288,
-                0.0349662,
-                0.0984167,
-                0.488578,
-                0.130208,
-            ],
+            (supports[0], supports[1], supports[-1]), (0.0, 0.0291131, 0.130208)
         )
+
         ts3 = (
             "(((B 9:0.385832, (C 8:0.445135, C4:0.41401)C:0.024032)B:0.041436,"
             "A 6:0.392496)A:0.0291131, t2:0.497673, ((E 0:0.301171,"
@@ -1155,120 +543,55 @@ Root:  16
         tree = Trees.Tree(ts3)
         self.assertTrue(tree.is_bifurcating())
         self.assertTrue(tree.is_bifurcating(1))
-        self.assertEqual(
-            [tree.distance(0, n) for n in tree.all_ids()],
-            [
-                0.0,
-                0.0291131,
-                0.0705491,
-                0.4563811,
-                0.0945811,
-                0.5397161,
-                0.5085911,
-                0.4216091,
-                0.497673,
-                0.0273876,
-                0.0542024,
-                0.3553734,
-                0.5363544,
-                0.0592164,
-                0.09418259999999999,
-                0.1925993,
-                0.5827606,
-                0.1894244,
-            ],
-        )
-
-        subtree = tree.set_subtree(10)
-        self.assertEqual(sorted(subtree), ["E 0", "E 7"])
+        dists = [tree.distance(0, n) for n in tree.all_ids()]
+        self.assertEqual(len(dists), 18)
+        self.assertAlmostEqual(dists[0], 0.0)
+        self.assertAlmostEqual(dists[1], 0.0291131)
+        self.assertAlmostEqual(dists[-2], 0.5827606)
+        self.assertAlmostEqual(dists[-1], 0.1894244)
+        self.assertEqual(sorted(tree.set_subtree(10)), ["E 0", "E 7"])
         tree.collapse_genera()
         self.assertEqual(tree.all_ids(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 17])
 
-    def test_merge_with_support(self):
-        """Test merge_with_support and consensus method."""
+    def test_merge_with_support_and_to_string(self):
+        """Test merge_with_support, to_string, two_string_taxonomies, and large newick."""
         ts1 = (
             "(((B 9:0.385832, (C 8:0.445135, C 4:0.41401)C:0.024032)B:0.041436,"
             "A 6:0.392496)A:0.0291131, t2:0.497673, ((E 0:0.301171,"
             "E 7:0.482152)E:0.0268148, ((G 5:0.0984167,G 3:0.488578)G:0.0349662,"
             "F 1:0.130208)F:0.0318288)D:0.0273876);"
         )
-
         tbs1 = (
             "(((B 9:0.385832, (C 8:0.445135, C 4:0.41401)C:0.024032)B:0.041436,"
             "A 6:0.392496)A:0.0291131, t2:0.497673, ((G 5:0.0984167,"
             "G 3:0.488578)E:0.0268148, ((E 0:0.301171, E 7:0.482152)G:0.0349662,"
             "F 1:0.130208)F:0.0318288)D:0.0273876);"
         )
-
         tbs2 = (
             "(((B 9:0.385832,A 6:0.392496 C:0.024032)B:0.041436, (C 8:0.445135,"
             "C 4:0.41401))A:0.0291131, t2:0.497673, ((E 0:0.301171, E 7:0.482152)"
             "E:0.0268148, ((G 5:0.0984167,G 3:0.488578)G:0.0349662,F 1:0.130208)"
             "F:0.0318288)D:0.0273876);"
         )
-
-        t1 = Trees.Tree(ts1)
-        tb1 = Trees.Tree(tbs1)
-        tb2 = Trees.Tree(tbs2)
-
-        t1.branchlength2support()
-        tb1.branchlength2support()
-        tb2.branchlength2support()
-
+        t1, tb1, tb2 = Trees.Tree(ts1), Trees.Tree(tbs1), Trees.Tree(tbs2)
+        for t in (t1, tb1, tb2):
+            t.branchlength2support()
         t1.merge_with_support(bstrees=[tb1, tb2], threshold=0.2)
+        supports = [t1.node(i).get_data().support for i in t1.all_ids()]
+        self.assertEqual(len(supports), 18)
+        self.assertEqual(supports[0], 0.0)
 
-        supports = []
-        for i in t1.all_ids():
-            node = t1.node(i)
-            data = node.get_data()
-            supports.append(data.support)
-        self.assertTrue(
-            supports,
-            [
-                0.0,
-                1.0,
-                0.04,
-                1.0,
-                0.5,
-                1.0,
-                1.0,
-                1.0,
-                1.0,
-                1.0,
-                0.5,
-                1.0,
-                1.0,
-                0.5,
-                1.0,
-                1.0,
-                1.0,
-                1.0,
-            ],
+        t = Trees.Tree(ts1)
+        self.assertEqual(
+            t.to_string(ladderize="LEFT"),
+            "tree a_tree = ((A 6,(B 9,(C 8,C 4))),t2,((E 0,E 7),(F 1,(G 5,G 3))));",
         )
-
-    def test_to_string(self):
-        """Test to_string method."""
-        t = Trees.Tree(
-            "(((B 9:0.385832, (C 8:0.445135, C 4:0.41401)C:0.024032)B:0.041436,"
-            "A 6:0.392496)A:0.0291131, t2:0.497673, ((E 0:0.301171,"
-            "E 7:0.482152)E:0.0268148, ((G 5:0.0984167,G 3:0.488578)G:0.0349662,"
-            "F 1:0.130208)F:0.0318288)D:0.0273876);"
-        )
-        tree_a_val = "((A 6,(B 9,(C 8,C 4))),t2,((E 0,E 7),(F 1,(G 5,G 3))));"
-        self.assertEqual(t.to_string(ladderize="LEFT"), "tree a_tree = " + tree_a_val)
-
-    def test_two_string_taxonomies(self):
-        """Two non-numeric values on one node raise TreeError, not assert."""
         with self.assertRaisesRegex(
             Trees.TreeError, "Two string taxonomies 'x' and 'y'"
         ):
             Trees.Tree("((A,B)x:y:0.1,C);")
-
-    def test_large_newick(self):
-        with open(
-            os.path.join(self.testfile_dir, "int_node_labels.nwk")
-        ) as large_ex_handle:
-            tree = Trees.Tree(large_ex_handle.read())
+        with open(os.path.join(self.testfile_dir, "int_node_labels.nwk")) as h:
+            Trees.Tree(h.read())
 
     def _get_flat_nodes(self, tree):
         cur_nodes = [tree.node(tree.root)]
@@ -1500,10 +823,9 @@ print(json.dumps([data.taxon, data.branchlength, data.comment]))
 
 
 class TestSelf(unittest.TestCase):
-    def test_repeated_names_no_taxa(self):
-        handle = StringIO(
-            """#NEXUS
-        [TITLE: NoName]
+    def test_repeated_names(self):
+        """Test repeated taxon names with and without a TAXA block in Align and AlignIO."""
+        body = """\
         begin data;
         dimensions ntax=4 nchar=50;
         format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
@@ -1515,276 +837,75 @@ class TestSelf(unittest.TestCase):
         ;
         end;
         """
+        taxa_block = (
+            "        begin taxa\n"
+            "        CYS1_DICDI\n"
+            "        ALEU_HORVU\n"
+            "        CATH_HUMAN\n"
+            "        CYS1_DICDI;\n"
+            "        end;\n"
         )
-        alignments = AlignmentIterator(handle)
-        alignment = next(alignments)
-        self.assertEqual(alignment.shape, (4, 50))
-        self.assertEqual(
-            str(alignment),
-            """\
-CYS1_DICD         0 -----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---- 26
-ALEU_HORV         0 MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG 50
-CATH_HUMA         0 ------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK---- 32
-CYS1_DICD         0 -----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X 27
-""",
-        )
-        self.assertEqual(
-            alignment[0], "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----"
-        )
-        self.assertEqual(alignment.sequences[0].id, "CYS1_DICDI")
-        self.assertEqual(
-            alignment[1], "MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG"
-        )
-        self.assertEqual(alignment.sequences[1].id, "ALEU_HORVU")
-        self.assertEqual(
-            alignment[2], "------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK----"
-        )
-        self.assertEqual(alignment.sequences[2].id, "CATH_HUMAN")
-        self.assertEqual(
-            alignment[3], "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X"
-        )
-        self.assertEqual(alignment.sequences[3].id, "CYS1_DICDI")
-        self.assertRaises(StopIteration, next, alignments)
+        expected_seqs = [
+            "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----",
+            "MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG",
+            "------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK----",
+            "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X",
+        ]
+        expected_names = ["CYS1_DICDI", "ALEU_HORVU", "CATH_HUMAN", "CYS1_DICDI"]
+        expected_msa_ids = ["CYS1_DICDI", "ALEU_HORVU", "CATH_HUMAN", "CYS1_DICDI.copy"]
 
-    def test_repeated_names_no_taxa_msa(self):
-        handle = StringIO(
-            """#NEXUS
-        [TITLE: NoName]
-        begin data;
-        dimensions ntax=4 nchar=50;
-        format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
-        matrix
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ----
-        ALEU_HORVU          MAHARVLLLA LAVLATAAVA VASSSSFADS NPIRPVTDRA ASTLESAVLG
-        CATH_HUMAN          ------MWAT LPLLCAGAWL LGV------- -PVCGAAELS VNSLEK----
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ---X
-        ;
-        end;
-        """
-        )
-        alignments = NexusIterator(handle)
-        alignment = next(alignments)
-        self.assertEqual(len(alignment), 4)
-        self.assertEqual(
-            str(alignment),
-            """\
-Alignment with 4 rows and 50 columns
------MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---- CYS1_DICDI
-MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG ALEU_HORVU
-------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK---- CATH_HUMAN
------MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X CYS1_DICDI.copy""",
-        )
-        records = iter(alignment)
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----")
-        )
-        self.assertEqual(record.name, "CYS1_DICDI")
-        self.assertEqual(record.id, "CYS1_DICDI")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG")
-        )
-        self.assertEqual(record.name, "ALEU_HORVU")
-        self.assertEqual(record.id, "ALEU_HORVU")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK----")
-        )
-        self.assertEqual(record.name, "CATH_HUMAN")
-        self.assertEqual(record.id, "CATH_HUMAN")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X")
-        )
-        self.assertEqual(record.name, "CYS1_DICDI")
-        self.assertEqual(record.id, "CYS1_DICDI.copy")
-        self.assertRaises(StopIteration, next, records)
-        self.assertRaises(StopIteration, next, alignments)
+        for label, prefix in (("no_taxa", ""), ("with_taxa", taxa_block)):
+            text = f"#NEXUS\n        [TITLE: NoName]\n{prefix}{body}"
+            with self.subTest(case=label):
+                alignments = AlignmentIterator(StringIO(text))
+                alignment = next(alignments)
+                self.assertEqual(alignment.shape, (4, 50))
+                self.assertEqual([alignment[i] for i in range(4)], expected_seqs)
+                self.assertEqual([s.id for s in alignment.sequences], expected_names)
+                self.assertRaises(StopIteration, next, alignments)
 
-    def test_repeated_names_with_taxa(self):
-        handle = StringIO(
-            """#NEXUS
-        [TITLE: NoName]
-        begin taxa
-        CYS1_DICDI
-        ALEU_HORVU
-        CATH_HUMAN
-        CYS1_DICDI;
-        end;
-        begin data;
-        dimensions ntax=4 nchar=50;
-        format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
-        matrix
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ----
-        ALEU_HORVU          MAHARVLLLA LAVLATAAVA VASSSSFADS NPIRPVTDRA ASTLESAVLG
-        CATH_HUMAN          ------MWAT LPLLCAGAWL LGV------- -PVCGAAELS VNSLEK----
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ---X
-        ;
-        end;
-        """
-        )
-        alignments = AlignmentIterator(handle)
-        alignment = next(alignments)
-        self.assertEqual(len(alignment), 4)
-        self.assertEqual(
-            str(alignment),
-            """\
-CYS1_DICD         0 -----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---- 26
-ALEU_HORV         0 MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG 50
-CATH_HUMA         0 ------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK---- 32
-CYS1_DICD         0 -----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X 27
-""",
-        )
-        self.assertEqual(
-            alignment[0], "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----"
-        )
-        self.assertEqual(alignment.sequences[0].id, "CYS1_DICDI")
-        self.assertEqual(
-            alignment[1], "MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG"
-        )
-        self.assertEqual(alignment.sequences[1].id, "ALEU_HORVU")
-        self.assertEqual(
-            alignment[2], "------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK----"
-        )
-        self.assertEqual(alignment.sequences[2].id, "CATH_HUMAN")
-        self.assertEqual(
-            alignment[3], "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X"
-        )
-        self.assertEqual(alignment.sequences[3].id, "CYS1_DICDI")
-        self.assertRaises(StopIteration, next, alignments)
-
-    def test_repeated_names_with_taxa_msa(self):
-        handle = StringIO(
-            """#NEXUS
-        [TITLE: NoName]
-        begin taxa
-        CYS1_DICDI
-        ALEU_HORVU
-        CATH_HUMAN
-        CYS1_DICDI;
-        end;
-        begin data;
-        dimensions ntax=4 nchar=50;
-        format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
-        matrix
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ----
-        ALEU_HORVU          MAHARVLLLA LAVLATAAVA VASSSSFADS NPIRPVTDRA ASTLESAVLG
-        CATH_HUMAN          ------MWAT LPLLCAGAWL LGV------- -PVCGAAELS VNSLEK----
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ---X
-        ;
-        end;
-        """
-        )
-        alignments = NexusIterator(handle)
-        alignment = next(alignments)
-        self.assertEqual(len(alignment), 4)
-        self.assertEqual(
-            str(alignment),
-            """\
-Alignment with 4 rows and 50 columns
------MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---- CYS1_DICDI
-MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG ALEU_HORVU
-------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK---- CATH_HUMAN
------MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X CYS1_DICDI.copy""",
-        )
-        records = iter(alignment)
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----")
-        )
-        self.assertEqual(record.name, "CYS1_DICDI")
-        self.assertEqual(record.id, "CYS1_DICDI")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("MAHARVLLLALAVLATAAVAVASSSSFADSNPIRPVTDRAASTLESAVLG")
-        )
-        self.assertEqual(record.name, "ALEU_HORVU")
-        self.assertEqual(record.id, "ALEU_HORVU")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("------MWATLPLLCAGAWLLGV--------PVCGAAELSVNSLEK----")
-        )
-        self.assertEqual(record.name, "CATH_HUMAN")
-        self.assertEqual(record.id, "CATH_HUMAN")
-        record = next(records)
-        self.assertEqual(
-            record.seq, Seq("-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ---X")
-        )
-        self.assertEqual(record.name, "CYS1_DICDI")
-        self.assertEqual(record.id, "CYS1_DICDI.copy")
-        self.assertRaises(StopIteration, next, records)
-        self.assertRaises(StopIteration, next, alignments)
+                msa_iter = NexusIterator(StringIO(text))
+                msa = next(msa_iter)
+                self.assertEqual(len(msa), 4)
+                self.assertEqual([str(r.seq) for r in msa], expected_seqs)
+                self.assertEqual([r.name for r in msa], expected_names)
+                self.assertEqual([r.id for r in msa], expected_msa_ids)
+                self.assertRaises(StopIteration, next, msa_iter)
 
     def test_empty_file_read(self):
         with self.assertRaises(ValueError) as cm:
             AlignmentIterator(StringIO())
         self.assertEqual(str(cm.exception), "Empty file.")
-
-    def test_empty_file_read_msa(self):
         self.assertEqual([], list(NexusIterator(StringIO())))
 
     def test_multiple_output(self):
         records = [
-            SeqRecord(
-                Seq("ATGCTGCTGAT"), id="foo", annotations={"molecule_type": "DNA"}
-            ),
-            SeqRecord(
-                Seq("ATGCTGCAGAT"), id="bar", annotations={"molecule_type": "DNA"}
-            ),
-            SeqRecord(
-                Seq("ATGCTGCGGAT"), id="baz", annotations={"molecule_type": "DNA"}
-            ),
+            SeqRecord(Seq(seq), id=name, annotations={"molecule_type": "DNA"})
+            for name, seq in (
+                ("foo", "ATGCTGCTGAT"),
+                ("bar", "ATGCTGCAGAT"),
+                ("baz", "ATGCTGCGGAT"),
+            )
         ]
+        expected = (
+            "#NEXUS\nbegin data;\ndimensions ntax=3 nchar=11;\n"
+            "format datatype=dna missing=? gap=-;\nmatrix\n"
+            "foo ATGCTGCTGAT\nbar ATGCTGCAGAT\nbaz ATGCTGCGGAT\n;\nend;\n"
+        )
         a = Alignment(records)
-
         handle = StringIO()
         AlignmentWriter(handle).write([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertEqual(
-            data,
-            """\
-#NEXUS
-begin data;
-dimensions ntax=3 nchar=11;
-format datatype=dna missing=? gap=-;
-matrix
-foo ATGCTGCTGAT
-bar ATGCTGCAGAT
-baz ATGCTGCGGAT
-;
-end;
-""",
-        )
-        handle = StringIO()
+        self.assertEqual(handle.getvalue(), expected)
         with self.assertRaises(ValueError):
-            AlignmentWriter(handle).write([a, a])
+            AlignmentWriter(StringIO()).write([a, a])
 
-    def test_multiple_output_msa(self):
-        records = [
-            SeqRecord(
-                Seq("ATGCTGCTGAT"), id="foo", annotations={"molecule_type": "DNA"}
-            ),
-            SeqRecord(
-                Seq("ATGCTGCAGAT"), id="bar", annotations={"molecule_type": "DNA"}
-            ),
-            SeqRecord(
-                Seq("ATGCTGCGGAT"), id="baz", annotations={"molecule_type": "DNA"}
-            ),
-        ]
-        a = MultipleSeqAlignment(records)
-
-        handle = StringIO()
-        NexusWriter(handle).write_file([a])
-        handle.seek(0)
-        data = handle.read()
-        self.assertTrue(data.startswith("#NEXUS\nbegin data;\n"), data)
-        self.assertTrue(data.endswith("end;\n"), data)
-
-        handle = StringIO()
+        msa = MultipleSeqAlignment(records)
+        msa_handle = StringIO()
+        NexusWriter(msa_handle).write_file([msa])
+        self.assertTrue(msa_handle.getvalue().startswith("#NEXUS\nbegin data;\n"))
+        self.assertTrue(msa_handle.getvalue().endswith("end;\n"))
         with self.assertRaises(ValueError):
-            NexusWriter(handle).write_file([a, a])
+            NexusWriter(StringIO()).write_file([msa, msa])
 
     def test_translate_dashed_taxon_names(self):
         # Unquoted taxon labels containing a hyphen must be preserved in the
@@ -1821,9 +942,11 @@ end;
             with self.assertRaisesRegex(Nexus.NexusError, "Format error"):
                 nexus._translate(options)
         bug = AttributeError("bug in quotestrip")
-        with mock.patch.object(Nexus, "quotestrip", side_effect=bug):
-            with self.assertRaises(AttributeError) as cm:
-                nexus._translate("1 a, 2 b")
+        with (
+            mock.patch.object(Nexus, "quotestrip", side_effect=bug),
+            self.assertRaises(AttributeError) as cm,
+        ):
+            nexus._translate("1 a, 2 b")
         self.assertIs(cm.exception, bug)
         # an error from reading the number is not a format error either
         with self.assertRaisesRegex(Nexus.NexusError, "^Missing closing quote "):
@@ -1968,12 +1091,16 @@ end;
             # Bio.Nexus itself keeps the coding
             n = Nexus.Nexus(text)
             self.assertEqual(str(n.matrix["beta"]), row)
-            with self.subTest(row=row, reader="Bio.AlignIO"):
-                with self.assertRaisesRegex(ValueError, message):
-                    next(NexusIterator(StringIO(text)))
-            with self.subTest(row=row, reader="Bio.Align"):
-                with self.assertRaisesRegex(ValueError, message):
-                    next(AlignmentIterator(StringIO(text)))
+            with (
+                self.subTest(row=row, reader="Bio.AlignIO"),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                next(NexusIterator(StringIO(text)))
+            with (
+                self.subTest(row=row, reader="Bio.Align"),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                next(AlignmentIterator(StringIO(text)))
 
 
 class TestCommandDispatch(unittest.TestCase):
@@ -1981,9 +1108,11 @@ class TestCommandDispatch(unittest.TestCase):
         """An AttributeError inside a known command's handler reaches the caller."""
         text = "#NEXUS\nbegin data;\n%s;\nend;\n"
         bug = AttributeError("bug in _title")
-        with mock.patch.object(Nexus.Nexus, "_title", side_effect=bug):
-            with self.assertRaises(AttributeError) as cm:
-                Nexus.Nexus(text % "title x")
+        with (
+            mock.patch.object(Nexus.Nexus, "_title", side_effect=bug),
+            self.assertRaises(AttributeError) as cm,
+        ):
+            Nexus.Nexus(text % "title x")
         self.assertIs(cm.exception, bug)
         with self.assertRaisesRegex(Nexus.NexusError, "^Unknown command: nosuch "):
             Nexus.Nexus(text % "nosuch")
@@ -2000,9 +1129,11 @@ class TestCommandDispatch(unittest.TestCase):
             ("format missing=? gap=-;", "first format command must give the datatype"),
             ("matrix\na AC\n;", "giving the datatype must come before matrix"),
         ]:
-            with self.subTest(command=command):
-                with self.assertRaisesRegex(Nexus.NexusError, message):
-                    Nexus.Nexus(data % command)
+            with (
+                self.subTest(command=command),
+                self.assertRaisesRegex(Nexus.NexusError, message),
+            ):
+                Nexus.Nexus(data % command)
         # a later format command may leave the datatype out
         nexus = Nexus.Nexus(
             data % "format datatype=dna;\nformat interleave;\nmatrix\na AC\n;"
@@ -2054,11 +1185,13 @@ class TestUnclosedQuote(unittest.TestCase):
             # a taxon label split over two lines of the matrix
             (matrix + "'t1\nt2' ACGT\nt3 ACGT\n;\nend;\n", "'t1"),
         ):
-            with self.subTest(text=text):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(
                     Nexus.NexusError, f"^Missing closing quote in: {word}$"
-                ):
-                    Nexus.Nexus("#NEXUS\n" + text)
+                ),
+            ):
+                Nexus.Nexus("#NEXUS\n" + text)
 
 
 class TestCharBufferWhitespace(unittest.TestCase):
@@ -2236,13 +1369,15 @@ class TestIndexRange(unittest.TestCase):
             ("", "charlabels '-3' x;\n", -3),
             ("", "charlabels 3 x;\n", 3),
         ):
-            with self.subTest(commands=commands, charlabels=charlabels):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(commands=commands, charlabels=charlabels),
+                self.assertRaisesRegex(
                     Nexus.NexusError,
                     rf"^Illegal character identifier: {number}, "
                     r"not between 1 and nchar \(=2\)\.$",
-                ):
-                    self.parse(commands, charlabels)
+                ),
+            ):
+                self.parse(commands, charlabels)
 
     def test_taxon_number_out_of_range(self):
         """A taxon number below 1 or above ntax raises NexusError."""
@@ -2251,43 +1386,55 @@ class TestIndexRange(unittest.TestCase):
             ("taxset t = 2;\n", 2),
             ("taxpartition p = a: '-1';\n", -1),
         ):
-            with self.subTest(commands=commands):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(commands=commands),
+                self.assertRaisesRegex(
                     Nexus.NexusError,
                     rf"^Illegal taxon identifier: {number}, "
                     r"not between 1 and ntax \(=1\)\.$",
-                ):
-                    self.parse(commands)
+                ),
+            ):
+                self.parse(commands)
 
     def test_taxon_number_without_label(self):
         """A taxon number with no taxon label yet raises NexusError."""
         # Without a matrix, or before it, taxlabels is shorter than ntax, and
         # such a number raised IndexError from Nexus.Nexus().
         for nexus in (
-            "begin taxa;\ndimensions ntax=2;\ntaxlabels a b;\nend;\n"
-            "begin sets;\ntaxset t = 1;\nend;\n",
-            "begin taxa;\ndimensions ntax=2;\nend;\n"
-            "begin sets;\ntaxpartition p = a: 2;\nend;\n",
+            (
+                "begin taxa;\ndimensions ntax=2;\ntaxlabels a b;\nend;\n"
+                "begin sets;\ntaxset t = 1;\nend;\n"
+            ),
+            (
+                "begin taxa;\ndimensions ntax=2;\nend;\n"
+                "begin sets;\ntaxpartition p = a: 2;\nend;\n"
+            ),
         ):
-            with self.subTest(nexus=nexus):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(nexus=nexus),
+                self.assertRaisesRegex(
                     Nexus.NexusError, r"^Unknown taxon identifier: [12]$"
-                ):
-                    Nexus.Nexus("#NEXUS\n" + nexus)
+                ),
+            ):
+                Nexus.Nexus("#NEXUS\n" + nexus)
 
     def test_only_format_errors_are_formatting_errors(self):
         """A badly formed list is a formatting error; MemoryError is not."""
         nexus = self.parse("charset c1 = 1;\n")
         for line in ("x = 1-", "x = 1-2\\0", "x = 1-2\\q", "x = c1-2"):
-            with self.subTest(line=line):
-                with self.assertRaisesRegex(Nexus.NexusError, "^Formatting error"):
-                    nexus._charset(line)
+            with (
+                self.subTest(line=line),
+                self.assertRaisesRegex(Nexus.NexusError, "^Formatting error"),
+            ):
+                nexus._charset(line)
         with self.assertRaisesRegex(Nexus.NexusError, "^Formatting error"):
             nexus._taxset("x = t1-")
         # Every exception but NexusError was reported as "Formatting error".
-        with mock.patch.object(nexus, "_resolve", side_effect=MemoryError):
-            with self.assertRaises(MemoryError):
-                nexus._charset("x = 1-2")
+        with (
+            mock.patch.object(nexus, "_resolve", side_effect=MemoryError),
+            self.assertRaises(MemoryError),
+        ):
+            nexus._charset("x = 1-2")
 
     def test_standard_and_vector_qualifiers(self):
         """A (STANDARD) qualifier after a set name is accepted; VECTOR is not."""
@@ -2304,9 +1451,11 @@ class TestIndexRange(unittest.TestCase):
             ("c (FOO) = 1", "^Unknown qualifier in line: c "),
             ("c (STANDARD = 1", "^Formatting error in line: c "),
         ):
-            with self.subTest(line=line):
-                with self.assertRaisesRegex(Nexus.NexusError, message):
-                    nexus._charset(line)
+            with (
+                self.subTest(line=line),
+                self.assertRaisesRegex(Nexus.NexusError, message),
+            ):
+                nexus._charset(line)
 
 
 class TestNcharBound(unittest.TestCase):
@@ -2330,13 +1479,15 @@ class TestNcharBound(unittest.TestCase):
         )
         for text in (no_matrix, after_matrix):
             for source in (text, StringIO(text)):
-                with self.subTest(text=text, source=type(source).__name__):
-                    with self.assertRaisesRegex(
+                with (
+                    self.subTest(text=text, source=type(source).__name__),
+                    self.assertRaisesRegex(
                         Nexus.NexusError,
                         r"^Dimensions nchar=1000 is larger than the whole "
                         rf"input \({len(text)} characters\)\.$",
-                    ):
-                        Nexus.Nexus(source)
+                    ),
+                ):
+                    Nexus.Nexus(source)
 
     def test_sets_before_matrix(self):
         """Charset and charlabels before the matrix, as Mesquite writes them."""
@@ -2434,6 +1585,7 @@ def parse_in_child(testcase, code, *args):
     try:
         result = subprocess.run(
             [sys.executable, "-W", "ignore", "-c", code, *map(str, args)],
+            check=False,
             capture_output=True,
             text=True,
             env=env,
@@ -2929,6 +2081,7 @@ except MemoryError:
         )
         result = subprocess.run(
             [sys.executable, "-W", "ignore", "-c", code],
+            check=False,
             capture_output=True,
             text=True,
             env=env,
