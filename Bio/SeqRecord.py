@@ -115,17 +115,99 @@ class _RestrictedDict(dict[str, Sequence[Any]]):
             self[key] = value
 
 
+_MAX_FAST_COPY_DEPTH = 16
+
+
+class _FallbackDeepCopy(Exception):
+    """Sentinel raised when fast annotation copying must fall back to deepcopy."""
+
+
+def _is_plain_type(t: type) -> bool:
+    """Return True for the exact types the fast annotation copy handles (PRIVATE)."""
+    return (
+        t is str
+        or t is int
+        or t is float
+        or t is bool
+        or t is bytes
+        or t is type(None)
+        or t is list
+        or t is dict
+        or t is tuple
+    )
+
+
+def _fast_copy_annotation_value(value: Any, seen: set[int], depth: int) -> Any:
+    """Copy plain containers of immutable values like ``copy.deepcopy`` (PRIVATE).
+
+    Handles exact ``list``, ``dict`` and ``tuple`` instances holding exact
+    ``str``, ``int``, ``float``, ``bool``, ``bytes`` or ``None`` values. Types
+    are compared by identity only, never hashed, so a class with an unhashable
+    metaclass cannot break the check. Raises ``_FallbackDeepCopy`` for anything
+    else - other types, subclasses, a container met twice (shared or cyclic,
+    which ``copy.deepcopy`` keeps shared via its memo), or nesting deeper than
+    ``_MAX_FAST_COPY_DEPTH`` - so the caller can deep-copy the whole top-level
+    value instead. ``seen`` holds the ids of the containers already visited.
+    """
+    t = type(value)
+    if t is str:
+        return value
+    if t is not list and t is not dict and t is not tuple:
+        if t is int or t is float or t is bool or t is bytes or value is None:
+            return value
+        raise _FallbackDeepCopy
+    if depth >= _MAX_FAST_COPY_DEPTH or id(value) in seen:
+        raise _FallbackDeepCopy
+    seen.add(id(value))
+    depth += 1
+    if t is dict:
+        return {
+            _fast_copy_annotation_value(k, seen, depth): _fast_copy_annotation_value(
+                v, seen, depth
+            )
+            for k, v in value.items()
+        }
+    items = [_fast_copy_annotation_value(item, seen, depth) for item in value]
+    if t is list:
+        return items
+    # Like copy.deepcopy, return a tuple of unchanged items as itself.
+    if all(new is old for new, old in zip(items, value)):
+        return value
+    return tuple(items)
+
+
 def _copy_annotation_value(value: Any) -> Any:
     """Return an independent copy of one annotation value (PRIVATE).
 
     Deep-copied so that mutating the copy cannot reach the original, which is
-    the whole point of ``_copy_annotations``. A value that cannot be deep-copied
+    the whole point of ``_copy_annotations``. Plain immutable values and nested
+    ``list``/``dict``/``tuple`` containers of them are copied directly without
+    ``copy.deepcopy`` dispatch overhead; custom objects, subclasses, deeply
+    nested structures and containers that appear more than once (shared or
+    cyclic) fall back to ``copy.deepcopy``. A value that cannot be deep-copied
     - an open file handle, a lock, some user object that refuses ``pickle`` -
     is returned unchanged rather than raised over: sharing such a value is
     exactly what the shallow copy did before, so this narrows nothing, while
     the lists that actually cause trouble (``keywords`` and the like) copy
     cleanly.
     """
+    t = type(value)
+    if t is str:
+        return value
+    # A list or tuple whose first item is some other type, such as the
+    # Reference objects in "references", goes straight to deepcopy rather than
+    # paying for a fast-path attempt that is bound to fail.
+    if t is dict or (
+        # value[:1] rather than value[0]: another thread may empty the list
+        (t is list or t is tuple)
+        and (not (head := value[:1]) or _is_plain_type(type(head[0])))
+    ):
+        try:
+            return _fast_copy_annotation_value(value, set(), 0)
+        except _FallbackDeepCopy:
+            pass
+    elif t is int or t is float or t is bool or t is bytes or value is None:
+        return value
     try:
         return copy.deepcopy(value)
     except Exception:
@@ -602,7 +684,9 @@ class SeqRecord:
         >>> rec.seq[5]
         'K'
         """
-        if isinstance(index, numbers.Integral):
+        if type(index) is int or (
+            type(index) is not slice and isinstance(index, numbers.Integral)
+        ):
             # NOTE - The sequence level annotation like the id, name, etc
             # do not really apply to a single character.  However, should
             # we try and expose any per-letter-annotation here?  If so how?
@@ -615,27 +699,21 @@ class SeqRecord:
             if self.seq is None:
                 raise ValueError("Seq in SeqRecord is None, we cannot slice it")
             parent_length = len(self)
-            try:
-                from BioSQL.BioSeq import DBSeqRecord
-
-                biosql_available = True
-            except ImportError:
-                biosql_available = False
-
-            if biosql_available and isinstance(self, DBSeqRecord):
-                answer = SeqRecord._from_validated(
-                    self.seq[index],
-                    id=self.id,
-                    name=self.name,
-                    description=self.description,
-                )
-            else:
-                answer = self._from_validated(
-                    self.seq[index],
-                    id=self.id,
-                    name=self.name,
-                    description=self.description,
-                )
+            from_validated = self._from_validated
+            if type(self) is not SeqRecord:
+                try:
+                    from BioSQL.BioSeq import DBSeqRecord
+                except ImportError:
+                    pass
+                else:
+                    if isinstance(self, DBSeqRecord):
+                        from_validated = SeqRecord._from_validated
+            answer = from_validated(
+                self.seq[index],
+                id=self.id,
+                name=self.name,
+                description=self.description,
+            )
             # TODO - The description may no longer apply.
             # It would be safer to change it to something
             # generic like "edited" or the default value.
@@ -675,8 +753,16 @@ class SeqRecord:
 
             # Slice all the values to match the sliced sequence
             # (this should also work with strides, even negative strides):
-            for key, value in self.letter_annotations.items():
-                answer.letter_annotations[key] = value[index]
+            # A plain SeqRecord skips the property, which would create an empty
+            # dict on the parent; a subclass may override the property.
+            per_letter = (
+                self._per_letter_annotations
+                if type(self) is SeqRecord
+                else self.letter_annotations
+            )
+            if per_letter is not None:
+                for key, value in per_letter.items():
+                    answer.letter_annotations[key] = value[index]
 
             return answer
         raise ValueError("Invalid index")

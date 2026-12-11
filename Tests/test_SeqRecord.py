@@ -24,6 +24,7 @@ from Bio.SeqFeature import AfterPosition
 from Bio.SeqFeature import BeforePosition
 from Bio.SeqFeature import ExactPosition
 from Bio.SeqFeature import OneOfPosition
+from Bio.SeqFeature import Reference
 from Bio.SeqFeature import SeqFeature
 from Bio.SeqFeature import SimpleLocation
 from Bio.SeqFeature import UnknownPosition
@@ -811,6 +812,301 @@ class DerivedRecordIsolation(unittest.TestCase):
         right = SeqRecord(Seq("GT"), letter_annotations={"q": "xy"})
         with self.assertRaisesRegex(TypeError, "per-letter annotation 'q'"):
             left + right
+
+    def test_nested_containers_and_immutables_isolation(self):
+        """Nested dicts, lists, and tuples are deep-copied while immutables are preserved."""
+        raw_bytes = b"abc"
+        annotations = {
+            "str": "DNA",
+            "int": 42,
+            "float": 3.14,
+            "bytes": raw_bytes,
+            "bool": True,
+            "none": None,
+            "nested_dict": {"outer": {"inner": ["x", "y"]}},
+            "tuple_with_list": (["a"], ("b", [1, 2])),
+            "empty_tuple": (),
+        }
+        rec = SeqRecord(Seq("ACGT"), annotations=annotations)
+        derived = rec.lower()
+
+        # Immutables preserved
+        self.assertEqual(derived.annotations["str"], "DNA")
+        self.assertEqual(derived.annotations["int"], 42)
+        self.assertEqual(derived.annotations["float"], 3.14)
+        self.assertIs(derived.annotations["bytes"], raw_bytes)
+        self.assertIs(derived.annotations["bool"], True)
+        self.assertIsNone(derived.annotations["none"])
+        self.assertEqual(derived.annotations["empty_tuple"], ())
+
+        # Nested mutable containers isolated
+        derived.annotations["nested_dict"]["outer"]["inner"].append("EVIL")
+        derived.annotations["nested_dict"]["outer"]["new_key"] = "EVIL"
+        self.assertEqual(
+            rec.annotations["nested_dict"], {"outer": {"inner": ["x", "y"]}}
+        )
+
+        derived.annotations["tuple_with_list"][0].append("EVIL")
+        derived.annotations["tuple_with_list"][1][1].append(99)
+        self.assertEqual(rec.annotations["tuple_with_list"], (["a"], ("b", [1, 2])))
+
+    def test_custom_objects_and_references_isolation(self):
+        """Custom objects like Reference and SeqFeature are deep-copied."""
+        ref = Reference()
+        ref.authors = "Author A"
+        ref.title = "Title A"
+        feat = SeqFeature(SimpleLocation(0, 4), type="gene", qualifiers={"note": ["a"]})
+        rec = SeqRecord(
+            Seq("ACGT"),
+            annotations={
+                "references": [ref],
+                "top_ref": ref,
+                "feat": feat,
+            },
+        )
+        derived = rec.lower()
+
+        derived.annotations["references"][0].title = "MUTATED"
+        self.assertEqual(ref.title, "Title A")
+
+        derived.annotations["top_ref"].authors = "MUTATED"
+        self.assertEqual(ref.authors, "Author A")
+
+        derived.annotations["feat"].qualifiers["note"].append("MUTATED")
+        self.assertEqual(feat.qualifiers["note"], ["a"])
+
+    def test_cyclic_annotation_structures(self):
+        """Cyclic lists and dicts fall back cleanly to copy.deepcopy without RecursionError."""
+        cyclic_list: list = []
+        cyclic_list.append(cyclic_list)
+
+        cyclic_dict: dict = {}
+        cyclic_dict["self"] = cyclic_dict
+
+        mutual_list: list = []
+        mutual_dict: dict = {"list": mutual_list}
+        mutual_list.append(mutual_dict)
+
+        rec = SeqRecord(
+            Seq("ACGT"),
+            annotations={
+                "clist": cyclic_list,
+                "cdict": cyclic_dict,
+                "mutual": mutual_list,
+            },
+        )
+        derived = rec.upper()
+
+        copied_list = derived.annotations["clist"]
+        self.assertIsNot(copied_list, cyclic_list)
+        self.assertIs(copied_list[0], copied_list)
+
+        copied_dict = derived.annotations["cdict"]
+        self.assertIsNot(copied_dict, cyclic_dict)
+        self.assertIs(copied_dict["self"], copied_dict)
+
+        copied_mutual = derived.annotations["mutual"]
+        self.assertIsNot(copied_mutual, mutual_list)
+        self.assertIsNot(copied_mutual[0], mutual_dict)
+        self.assertIs(copied_mutual[0]["list"], copied_mutual)
+
+    def test_deeply_nested_annotations_beyond_fast_depth(self):
+        """Containers nested deeper than the fast-copy depth limit still deep-copy."""
+        inner = ["leaf"]
+        nested: object = inner
+        for _ in range(25):
+            nested = [nested]
+
+        rec = SeqRecord(Seq("ACGT"), annotations={"deep": nested})
+        derived = rec.lower()
+
+        cur = derived.annotations["deep"]
+        for _ in range(25):
+            cur = cur[0]
+        cur.append("EVIL")
+        self.assertEqual(inner, ["leaf"])
+
+    def test_subclasses_of_builtins_in_annotations(self):
+        """Subclasses of str/list/dict are not misclassified by the fast path."""
+
+        class TaggedStr(str):
+            def __new__(cls, value, meta=None):
+                obj = super().__new__(cls, value)
+                obj.meta = [] if meta is None else meta
+                return obj
+
+        class TaggedList(list):
+            def __init__(self, items=(), tag=None):
+                super().__init__(items)
+                self.tag = [] if tag is None else tag
+
+        class TaggedDict(dict):
+            def __init__(self, data=(), tag=None):
+                super().__init__(data)
+                self.tag = [] if tag is None else tag
+
+        tstr = TaggedStr("hello", ["orig"])
+        tlist = TaggedList(["a"], ["orig"])
+        tdict = TaggedDict({"k": "v"}, ["orig"])
+
+        rec = SeqRecord(
+            Seq("ACGT"),
+            annotations={"tstr": tstr, "tlist": tlist, "tdict": tdict},
+        )
+        derived = rec.lower()
+
+        self.assertIsInstance(derived.annotations["tstr"], TaggedStr)
+        derived.annotations["tstr"].meta.append("EVIL")
+        self.assertEqual(tstr.meta, ["orig"])
+
+        self.assertIsInstance(derived.annotations["tlist"], TaggedList)
+        derived.annotations["tlist"].append("EVIL")
+        derived.annotations["tlist"].tag.append("EVIL")
+        self.assertEqual(list(tlist), ["a"])
+        self.assertEqual(tlist.tag, ["orig"])
+
+        self.assertIsInstance(derived.annotations["tdict"], TaggedDict)
+        derived.annotations["tdict"]["k2"] = "EVIL"
+        derived.annotations["tdict"].tag.append("EVIL")
+        self.assertEqual(dict(tdict), {"k": "v"})
+        self.assertEqual(tdict.tag, ["orig"])
+
+    def test_uncopyable_value_nested_in_container(self):
+        """An uncopyable object inside a list falls back without raising."""
+        with open(__file__) as handle:
+            nested = [handle]
+            rec = SeqRecord(Seq("ACGT"), annotations={"handles": nested})
+            derived = rec.upper()
+            self.assertIs(derived.annotations["handles"], nested)
+
+    def test_slice_plain_and_subclass_seqrecord(self):
+        """Slicing a plain SeqRecord or a custom subclass preserves type and data."""
+
+        class CustomSeqRecord(SeqRecord):
+            pass
+
+        rec = SeqRecord(
+            Seq("ACGTACGT"),
+            id="plain",
+            annotations={"molecule_type": "DNA"},
+        )
+        sliced = rec[2:6]
+        self.assertIs(type(sliced), SeqRecord)
+        self.assertEqual(str(sliced.seq), "GTAC")
+        self.assertEqual(sliced.annotations, {"molecule_type": "DNA"})
+        self.assertEqual(rec[0], "A")
+
+        sub = CustomSeqRecord(
+            Seq("ACGTACGT"),
+            id="sub",
+            letter_annotations={"phred_quality": [1, 2, 3, 4, 5, 6, 7, 8]},
+        )
+        sub_sliced = sub[1:5]
+        self.assertIs(type(sub_sliced), CustomSeqRecord)
+        self.assertEqual(str(sub_sliced.seq), "CGTA")
+        self.assertEqual(sub_sliced.letter_annotations["phred_quality"], [2, 3, 4, 5])
+
+    def test_shared_containers_stay_shared(self):
+        """A list or dict used twice in one value is copied once, as deepcopy does."""
+        inner = [1]
+        inner_dict = {"k": [1]}
+        rec = SeqRecord(
+            Seq("ACGT"),
+            annotations={
+                "list": [inner, inner],
+                "dict": {"x": inner_dict, "y": inner_dict},
+                "tuple": ([inner], inner),
+            },
+        )
+        derived = rec.lower()
+
+        copied = derived.annotations["list"]
+        self.assertIsNot(copied[0], inner)
+        self.assertIs(copied[0], copied[1])
+        copied[0].append(2)
+        self.assertEqual(copied, [[1, 2], [1, 2]])
+        self.assertEqual(inner, [1])
+
+        copied = derived.annotations["dict"]
+        self.assertIsNot(copied["x"], inner_dict)
+        self.assertIs(copied["x"], copied["y"])
+
+        copied = derived.annotations["tuple"]
+        self.assertIsNot(copied[1], inner)
+        self.assertIs(copied[0][0], copied[1])
+
+    def test_tuple_of_immutables_is_not_rebuilt(self):
+        """As with deepcopy, a tuple of immutable values is returned as itself."""
+        value = ("a", ("b", 1), None)
+        rec = SeqRecord(Seq("ACGT"), annotations={"t": value, "in_list": [value]})
+        derived = rec.lower()
+        self.assertIs(derived.annotations["t"], value)
+        self.assertIs(derived.annotations["in_list"][0], value)
+
+    def test_slice_uses_overridden_letter_annotations_property(self):
+        """Slicing a subclass reads its letter_annotations property."""
+
+        class LazyRecord(SeqRecord):
+            source = False
+
+            @property
+            def letter_annotations(self):
+                if self._per_letter_annotations is None and self.source:
+                    self._per_letter_annotations = {"q": [7] * len(self)}
+                return SeqRecord.letter_annotations.fget(self)
+
+            @letter_annotations.setter
+            def letter_annotations(self, value):
+                SeqRecord.letter_annotations.fset(self, value)
+
+        rec = LazyRecord(Seq("ACGT"))
+        rec.source = True
+        rec._per_letter_annotations = None
+        self.assertEqual(dict(rec[1:3].letter_annotations), {"q": [7, 7]})
+
+    def test_slice_uses_falsey_letter_annotations_from_subclass(self):
+        """A subclass mapping that is falsey but has items is still sliced."""
+
+        class FalseyView:
+            def __init__(self, data):
+                self.data = data
+
+            def __bool__(self):
+                return False
+
+            def items(self):
+                return self.data.items()
+
+            def __setitem__(self, key, value):
+                self.data[key] = value
+
+        class ViewRecord(SeqRecord):
+            @property
+            def letter_annotations(self):
+                return FalseyView(SeqRecord.letter_annotations.fget(self))
+
+            @letter_annotations.setter
+            def letter_annotations(self, value):
+                SeqRecord.letter_annotations.fset(self, value)
+
+        rec = ViewRecord(Seq("ACGT"), letter_annotations={"q": [1, 2, 3, 4]})
+        self.assertEqual(rec[1:3].letter_annotations.data, {"q": [2, 3]})
+
+    def test_annotation_with_unhashable_metaclass(self):
+        """A value whose class cannot be hashed does not break copying."""
+
+        class Meta(type):
+            __hash__ = None  # type: ignore[assignment]
+
+        class Odd(metaclass=Meta):
+            pass
+
+        odd = Odd()
+        rec = SeqRecord(Seq("ACGT"), annotations={"odd": odd, "odds": [1, odd]})
+        derived = rec.lower()
+        self.assertIs(type(derived.annotations["odd"]), Odd)
+        # A plain first item sends the list down the recursive fast path
+        self.assertIs(type(derived.annotations["odds"][1]), Odd)
 
 
 if __name__ == "__main__":
