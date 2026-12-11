@@ -63,10 +63,53 @@ import numpy as np
 
 from Bio.Align import Alignment
 from Bio.Align import interfaces
+from Bio.Align.bed import _parse_bed_coordinates
+from Bio.Align.bed import _set_bed_attributes
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 Field = namedtuple("Field", ("as_type", "name", "comment"))
+
+_AUTOSQL_FIELD_CONVERTERS = {
+    "int": int,
+    "uint": int,
+    "short": int,
+    "ushort": int,
+    "byte": bytes,
+    "ubyte": bytes,
+    "float": float,
+    "char": str,
+    "string": str,
+    "lstring": str,
+}
+
+_RTreeNonLeaf = namedtuple(
+    "_RTreeNonLeaf",
+    [
+        "parent",
+        "index",
+        "children",
+        "startChromIx",
+        "startBase",
+        "endChromIx",
+        "endBase",
+        "dataOffset",
+    ],
+)
+
+_RTreeLeaf = namedtuple(
+    "_RTreeLeaf",
+    [
+        "parent",
+        "index",
+        "startChromIx",
+        "startBase",
+        "endChromIx",
+        "endBase",
+        "dataOffset",
+        "dataSize",
+    ],
+)
 
 # The largest data block, once decompressed, that the reader accepts. The file
 # header gives the size of its largest block (uncompressBufSize), but a
@@ -132,28 +175,14 @@ class AutoSQLTable(list):
                     f"with ';'"
                 )
             field_type, field_name = definition[:-1].rsplit(None, 1)
-            if field_type.endswith("]"):
-                i = field_type.index("[")
-                data_type = field_type[:i]
-            else:
-                data_type = field_type
-            if data_type not in (
-                "int",
-                "uint",
-                "short",
-                "ushort",
-                "byte",
-                "ubyte",
-                "float",
-                "char",
-                "string",
-                "lstring",
-            ):
+            data_type = (
+                field_type.split("[", 1)[0] if field_type.endswith("]") else field_type
+            )
+            if data_type not in _AUTOSQL_FIELD_CONVERTERS:
                 raise ValueError(
                     f"Unknown AutoSQL data type {data_type!r} for field {field_name}"
                 )
-            field = Field(field_type, field_name, field_comment)
-            fields.append(field)
+            fields.append(Field(field_type, field_name, field_comment))
             text = text[j + 1 :].strip()
         return AutoSQLTable(name, comment, fields)
 
@@ -243,6 +272,40 @@ AutoSQLTable.default = AutoSQLTable(
         ),
     ],
 )
+
+
+def _validate_thick_range(name, chromStart, chromEnd, thickStart, thickEnd):
+    if thickEnd < thickStart:
+        raise ValueError(f"thickStart ({thickStart}) after thickEnd ({thickEnd})")
+    if thickStart != 0 and not (chromStart <= thickStart <= chromEnd):
+        raise ValueError(
+            f"thickStart out of range for {name}:{chromStart}-{chromEnd}, "
+            f"thick:{thickStart}-{thickEnd}"
+        )
+    if thickEnd != 0 and not (chromStart <= thickEnd <= chromEnd):
+        raise ValueError(
+            f"thickEnd out of range for {name}:{chromStart}-{chromEnd}, "
+            f"thick:{thickStart}-{thickEnd}"
+        )
+
+
+def _validate_item_rgb(itemRgb):
+    colors = itemRgb.rstrip(",").split(",")
+    if len(colors) == 3 and all(0 <= int(color) < 256 for color in colors):
+        return
+    if 0 <= int(itemRgb) < (2 << 32):
+        return
+    raise ValueError(
+        f"Expecting color to consist of r,g,b values from 0 to 255. Got '{itemRgb}'"
+    )
+
+
+def _format_extra_field(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    return ",".join(map(str, value))
 
 
 class AlignmentWriter(interfaces.AlignmentWriter):
@@ -381,7 +444,11 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         stream.write(bytes(zoomList))
         stream.seek(header.totalSummaryOffset)
         stream.write(bytes(totalSum))
-        assert header.extraIndicesOffset == stream.tell()  # noqa: S101
+        if header.extraIndicesOffset != stream.tell():
+            raise RuntimeError(
+                f"Internal error: extraIndicesOffset mismatch "
+                f"({header.extraIndicesOffset} vs {stream.tell()})"
+            )
         extra_indices.tofile(stream)
         stream.seek(0, io.SEEK_END)
         data = header.signature.to_bytes(4, sys.byteorder)
@@ -396,7 +463,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         chromUsageList = []
         keySize = 0
         chromSize = -1
-        minDiff = sys.maxsize
+        target_sizes = {target.id: len(target) for target in targets}
         for alignment in alignments:
             chrom = alignment.sequences[0].id
             # Note that for MAF files, this may be a multiple alignment, so
@@ -419,29 +486,20 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 if name:
                     chromUsageList.append((name, chromId, chromSize))
                     chromId += 1
-                for target in targets:
-                    if target.id == chrom:
-                        break
-                else:
+                if chrom not in target_sizes:
                     raise ValueError(
                         f"failed to find target '{chrom}' in target list at alignment [{bedCount}]"
                     )
                 name = chrom
                 keySize = max(keySize, len(chrom))
-                chromSize = len(target)
+                chromSize = target_sizes[chrom]
                 lastStart = -1
             if end > chromSize:
                 raise ValueError(
                     f"end coordinate {end} bigger than {chrom} size of {chromSize} at alignment [{bedCount}]'"
                 )
-            if lastStart >= 0:
-                diff = start - lastStart
-                if diff < minDiff:
-                    if diff < 0:
-                        raise ValueError(
-                            f"alignments are not sorted at alignment [{bedCount}]"
-                        )
-                    minDiff = diff
+            if lastStart >= 0 and start < lastStart:
+                raise ValueError(f"alignments are not sorted at alignment [{bedCount}]")
             lastStart = start
         if name:
             chromUsageList.append((name, chromId, chromSize))
@@ -479,10 +537,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 initialReduction = reductions[0]
             initialReduction["size"].tofile(output)
             size = itemsPerSlot * _RegionSummary.size
-            if doCompress:
-                buffer = _ZippedBufferedStream(output, size)
-            else:
-                buffer = _BufferedStream(output, size)
+            buffer = _BufferedStream(output, size, compress=doCompress)
             regions = []
             rezoomedList = []
             trees = _RangeTree.generate(chromUsageList, alignments)
@@ -512,34 +567,20 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             _RTreeFormatter().write(
                 regions, blockSize, itemsPerSlot, indexOffset, output
             )
-            if doCompress:
-                buffer = _ZippedBufferedStream(output, size)
-            else:
-                buffer = _BufferedStream(output, _RegionSummary.size)
+            buffer = _BufferedStream(
+                output, size if doCompress else _RegionSummary.size, compress=doCompress
+            )
             zoomList.reduce(
                 rezoomedList, initialReduction, buffer, blockSize, itemsPerSlot
             )
         return zoomList, totalSum
 
-    def _extract_fields(self, alignment):
-        bedN = self.bedN
+    def _extract_bed_rest(self, alignment, chromStart, chromEnd, bedN):
         row = []
-        chrom = alignment.target.id
-        if len(chrom) >= 255:
-            raise ValueError(
-                f"alignment target name '{chrom}' is too long (must not exceed 254 characters)"
-            )
-        if len(chrom) < 1:
-            raise ValueError("alignment target name cannot be blank or empty")
-        chromStart = alignment.coordinates[0, 0]
-        chromEnd = alignment.coordinates[0, -1]
-        if chromEnd < chromStart:
-            raise ValueError(f"chromStart after chromEnd ({chromEnd} > {chromStart})")
+        name = None
         if bedN > 3:
-            name = alignment.query.id
-            if name == "":
-                name = "."
-            elif len(name) > 255:
+            name = alignment.query.id or "."
+            if len(name) > 255:
                 raise ValueError(
                     f"alignment query name '{name}' is too long (must not exceed 255 characters"
                 )
@@ -548,23 +589,19 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             try:
                 score = alignment.score
             except AttributeError:
-                score = "."
+                row.append(".")
             else:
-                if score < 0 or score > 1000:
+                if not (0 <= score <= 1000):
                     raise ValueError(f"score ({score}) must be between 0 and 1000")
-                score = str(score)
-            row.append(score)
+                row.append(str(score))
         if bedN > 5:
-            if alignment.coordinates[1, 0] <= alignment.coordinates[1, -1]:
-                strand = "+"
-            else:
-                strand = "-"
-            row.append(strand)
+            row.append(
+                "+"
+                if alignment.coordinates[1, 0] <= alignment.coordinates[1, -1]
+                else "-"
+            )
         if bedN > 6:
-            try:
-                thickStart = alignment.thickStart
-            except AttributeError:
-                thickStart = chromStart
+            thickStart = getattr(alignment, "thickStart", chromStart)
             row.append(str(thickStart))
         if bedN > 7:
             try:
@@ -572,20 +609,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             except AttributeError:
                 thickEnd = chromEnd
             else:
-                if thickEnd < thickStart:
-                    raise ValueError(
-                        f"thickStart ({thickStart}) after thickEnd ({thickEnd})"
-                    )
-                if thickStart != 0 and (
-                    thickStart < chromStart or thickStart > chromEnd
-                ):
-                    raise ValueError(
-                        f"thickStart out of range for {name}:{chromStart}-{chromEnd}, thick:{thickStart}-{thickEnd}"
-                    )
-                if thickEnd != 0 and (thickEnd < chromStart or thickEnd > chromEnd):
-                    raise ValueError(
-                        f"thickEnd out of range for {name}:{chromStart}-{chromEnd}, thick:{thickStart}-{thickEnd}"
-                    )
+                _validate_thick_range(name, chromStart, chromEnd, thickStart, thickEnd)
             row.append(str(thickEnd))
         if bedN > 8:
             try:
@@ -593,51 +617,57 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             except AttributeError:
                 itemRgb = "."
             else:
-                colors = itemRgb.rstrip(",").split(",")
-                if len(colors) == 3 and all(0 <= int(color) < 256 for color in colors):
-                    pass
-                elif 0 <= int(itemRgb) < (2 << 32):
-                    pass
-                else:
-                    raise ValueError(
-                        f"Expecting color to consist of r,g,b values from 0 to 255. Got '{itemRgb}'"
-                    )
+                _validate_item_rgb(itemRgb)
             row.append(itemRgb)
+        return row
+
+    def _extract_block_and_exp_fields(self, alignment, chromStart, bedN):
+        row = []
         if bedN > 9:
             steps = np.diff(alignment.coordinates)
             aligned = sum(steps != 0, 0) == 2
             blockSizes = steps.max(0)[aligned]
-            blockCount = len(blockSizes)
-            row.append(str(blockCount))
-        if bedN > 10:
-            row.append(",".join(str(blockSize) for blockSize in blockSizes) + ",")
-        if bedN > 11:
-            chromStarts = alignment.coordinates[0, :-1][aligned] - chromStart
-            row.append(",".join(str(chromStart) for chromStart in chromStarts) + ",")
+            row.append(str(len(blockSizes)))
+            if bedN > 10:
+                row.append(",".join(map(str, blockSizes)) + ",")
+            if bedN > 11:
+                chromStarts = alignment.coordinates[0, :-1][aligned] - chromStart
+                row.append(",".join(map(str, chromStarts)) + ",")
         if bedN > 12:
             if bedN != 15:
                 raise ValueError(f"Unexpected value {bedN} for bedN in _extract_fields")
             expIds = alignment.annotations["expIds"]
             expScores = alignment.annotations["expScores"]
-            expCount = len(expIds)
-            if expCount != len(expScores):
+            if len(expIds) != len(expScores):
                 raise ValueError(
-                    f"Expected as many expScores as expIds ({expCount}) in the "
+                    f"Expected as many expScores as expIds ({len(expIds)}) in the "
                     f"alignment annotations, found {len(expScores)}"
                 )
-            row.append(str(expCount))
-            row.append(",".join(expIds))
-            row.append(",".join(str(expScore) for expScore in expScores))
-        for field in self.declaration[bedN:]:
-            value = alignment.annotations[field.name]
-            if isinstance(value, str):
-                row.append(value)
-            elif isinstance(value, (int, float)):
-                row.append(str(value))
-            else:
-                row.append(",".join(map(str, value)))
-        rest = "\t".join(row).encode()
-        return chrom, chromStart, chromEnd, rest
+            row.extend(
+                [str(len(expIds)), ",".join(expIds), ",".join(map(str, expScores))]
+            )
+        return row
+
+    def _extract_fields(self, alignment):
+        bedN = self.bedN
+        chrom = alignment.target.id
+        if len(chrom) >= 255:
+            raise ValueError(
+                f"alignment target name '{chrom}' is too long (must not exceed 254 characters)"
+            )
+        if not chrom:
+            raise ValueError("alignment target name cannot be blank or empty")
+        chromStart = alignment.coordinates[0, 0]
+        chromEnd = alignment.coordinates[0, -1]
+        if chromEnd < chromStart:
+            raise ValueError(f"chromStart after chromEnd ({chromEnd} > {chromStart})")
+        row = self._extract_bed_rest(alignment, chromStart, chromEnd, bedN)
+        row.extend(self._extract_block_and_exp_fields(alignment, chromStart, bedN))
+        row.extend(
+            _format_extra_field(alignment.annotations[field.name])
+            for field in self.declaration[bedN:]
+        )
+        return chrom, chromStart, chromEnd, "\t".join(row).encode()
 
     def write_alignments(self, alignments, output, reductions, extra_indices):
         """Write alignments to the output file, and return the number of alignments.
@@ -651,64 +681,41 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         sectionStartIx = 0
         sectionEndIx = 0
         currentChrom = None
-
         regions = []
-        if self.compress is True:
-            buffer = _ZippedStream()
-        else:
-            buffer = BytesIO()
+        buffer = _ZippedStream() if self.compress is True else BytesIO()
         maxBlockSize = 0
-
         # Supplemental Table 12: Binary BED-data format
-        # chromId     4 bytes, unsigned
-        # chromStart  4 bytes, unsigned
-        # chromEnd    4 bytes, unsigned
-        # rest        zero-terminated string in tab-separated format
+        # chromId (4B u32), chromStart (4B u32), chromEnd (4B u32), rest (NUL-terminated)
         formatter = struct.Struct("=III")
-
-        done = False
         region = None
-        alignments = iter(alignments)
-        while True:
-            try:
-                alignment = next(alignments)
-            except StopIteration:
-                if region is None:
-                    # No alignments, so no data blocks to write.
-                    break
-                itemIx = itemsPerSlot
-                done = True
-            else:
-                chrom, start, end, rest = self._extract_fields(alignment)
-                if chrom != currentChrom:
-                    if currentChrom is not None:
-                        itemIx = itemsPerSlot
-                    currentChrom = chrom
-                    chromId += 1
-                    reductions["end"] = 0
-            if itemIx == itemsPerSlot:
-                blockStartOffset = output.tell()
-                size = buffer.tell()
-                maxBlockSize = max(maxBlockSize, size)
-                data = buffer.getvalue()
-                output.write(data)
-                buffer.seek(0)
-                buffer.truncate(0)
-                if extra_indices:
-                    blockEndOffset = output.tell()
-                    blockSize = blockEndOffset - blockStartOffset
-                    for extra_index in extra_indices:
-                        extra_index.addOffsetSize(
-                            blockStartOffset,
-                            blockSize,
-                            sectionStartIx,
-                            sectionEndIx,
-                        )
-                    sectionStartIx = sectionEndIx
-                region.offset = blockStartOffset
-                if done is True:
-                    break
-                itemIx = 0
+
+        def flush_block():
+            nonlocal maxBlockSize, sectionStartIx, itemIx
+            blockStartOffset = output.tell()
+            maxBlockSize = max(maxBlockSize, buffer.tell())
+            output.write(buffer.getvalue())
+            buffer.seek(0)
+            buffer.truncate(0)
+            if extra_indices:
+                blockSize = output.tell() - blockStartOffset
+                for extra_index in extra_indices:
+                    extra_index.addOffsetSize(
+                        blockStartOffset, blockSize, sectionStartIx, sectionEndIx
+                    )
+                sectionStartIx = sectionEndIx
+            region.offset = blockStartOffset
+            itemIx = 0
+
+        for alignment in alignments:
+            chrom, start, end, rest = self._extract_fields(alignment)
+            if chrom != currentChrom:
+                if currentChrom is not None:
+                    flush_block()
+                currentChrom = chrom
+                chromId += 1
+                reductions["end"] = 0
+            elif itemIx == itemsPerSlot:
+                flush_block()
             if itemIx == 0:
                 region = _Region(chromId, start, end)
                 regions.append(region)
@@ -726,9 +733,36 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 for extra_index in extra_indices:
                     extra_index.addKeysFromRow(alignment, sectionEndIx)
                 sectionEndIx += 1
-            data = formatter.pack(chromId, start, end)
-            buffer.write(data + rest + b"\0")
+            buffer.write(formatter.pack(chromId, start, end) + rest + b"\0")
+        if region is not None:
+            flush_block()
         return maxBlockSize, regions
+
+
+def _iter_tree_leaves(root, overlaps=None):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        children = getattr(node, "children", None)
+        if children is None:
+            yield node
+        elif overlaps is None:
+            stack.extend(reversed(children))
+        else:
+            stack.extend(child for child in reversed(children) if overlaps(child))
+
+
+def _node_overlaps(node, chromIx, padded_start, padded_end):
+    return (node.endChromIx, node.endBase) >= (chromIx, padded_start) and (
+        chromIx,
+        padded_end,
+    ) >= (node.startChromIx, node.startBase)
+
+
+def _item_overlaps(item_start, item_end, start, end):
+    return (item_start < end and start < item_end) or (
+        item_start == item_end and (item_start == end or item_end == start)
+    )
 
 
 class AlignmentIterator(interfaces.AlignmentIterator):
@@ -775,17 +809,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             indexOffset = zoomLevel.indexOffset
             seek(indexOffset, formatter.size, "zoom level index")
             data = stream.read(formatter.size)
-            (
-                signature,
-                blockSize,
-                nItems,
-                startChromId,
-                startBase,
-                endChromId,
-                endBase,
-                endFileOffset,
-                self.itemsPerSlot,
-            ) = formatter.unpack(data)
+            signature, *_, self.itemsPerSlot = formatter.unpack(data)
             if signature != _RTreeFormatter.signature:
                 raise ValueError(
                     f"Expected R tree signature 0x{_RTreeFormatter.signature:08X} "
@@ -832,50 +856,26 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         return declaration
 
     def _analyze_fields(self, fields, fieldCount, definedFieldCount):
-        names = (
-            "chrom",
-            "chromStart",
-            "chromEnd",
-            "name",
-            "score",
-            "strand",
-            "thickStart",
-            "thickEnd",
-            "reserved",
-            "blockCount",
-            "blockSizes",
-            "chromStarts",
-        )
         for i in range(self.bedN):
+            expected = AutoSQLTable.default[i].name
             name = fields[i].name
-            if name != names[i]:
-                raise ValueError(f"Expected field name '{names[i]}'; found '{name}'")
+            if name != expected:
+                raise ValueError(f"Expected field name '{expected}'; found '{name}'")
         self._custom_fields = []
         for i in range(definedFieldCount, fieldCount):
             field_name = fields[i].name
             field_type = fields[i].as_type
-            if "[" in field_type and "]" in field_type:
-                make_array = True
-                field_type, _ = field_type.split("[")
-                field_type = field_type.strip()
-            else:
-                make_array = False
-            if field_type in ("int", "uint", "short", "ushort"):
-                converter = int
-            elif field_type in ("byte", "ubyte"):
-                converter = bytes
-            elif field_type == "float":
-                converter = float
-            elif field_type in ("float", "char", "string", "lstring"):
-                converter = str
-            else:
+            make_array = "[" in field_type and "]" in field_type
+            if make_array:
+                field_type = field_type.split("[", 1)[0].strip()
+            converter = _AUTOSQL_FIELD_CONVERTERS.get(field_type)
+            if converter is None:
                 raise ValueError("Unknown field type %s" % field_type)
             if make_array:
                 item_converter = converter
 
                 def converter(data, item_converter=item_converter):
-                    values = data.rstrip(",").split(",")
-                    return [item_converter(value) for value in values]
+                    return [item_converter(v) for v in data.rstrip(",").split(",")]
 
             self._custom_fields.append([field_name, converter])
 
@@ -884,48 +884,28 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         # if the file is compressed.
         return b"".join(self._read_block_pieces(stream, node))
 
-    def _read_block_pieces(self, stream, node, piece_size=sys.maxsize):
-        # Yield the data block of a leaf of the R tree index, decompressed
-        # if the file is compressed, in pieces of at most piece_size bytes,
-        # reading at most piece_size bytes of the file at a time. A caller
-        # that needs only the start of the block can stop early. By default
-        # the block is yielded in one piece. The writer sets
-        # uncompressBufSize in the file header to the size of the largest
-        # block once decompressed, so decompress no more than that: without
-        # a limit, a block of a few kilobytes could expand to gigabytes.
-        offset = node.dataOffset
-        size = node.dataSize
-        # The offset and size come from the index; a block past the end of
-        # the file is malformed, and reading a huge size raises MemoryError.
-        file_size = self._file_size
-        if offset + size > file_size:
+    def _read_raw_chunk(self, stream, offset, size, remaining, piece_size):
+        length = min(remaining, piece_size)
+        data = stream.read(length)
+        remaining -= len(data)
+        if len(data) != length:
             raise ValueError(
-                f"The data block at offset {offset}, of {size} bytes, extends "
-                f"past the end of the file ({file_size} bytes)"
+                f"The data block at offset {offset} is incomplete: read "
+                f"{size - remaining} of {size} bytes"
             )
-        stream.seek(offset)
+        return data, remaining
+
+    def _decompress_block_pieces(self, stream, offset, size, piece_size):
+        uncompressBufSize = min(self._uncompressBufSize, _MAX_UNCOMPRESS_BUF_SIZE)
+        decompressor = zlib.decompressobj()
         remaining = size
-        if self._compressed:
-            uncompressBufSize = min(self._uncompressBufSize, _MAX_UNCOMPRESS_BUF_SIZE)
-            decompressor = zlib.decompressobj()
-            total = 0  # bytes decompressed so far
+        total = 0  # bytes decompressed so far
         data = b""
         while True:
             if not data and remaining:
-                length = min(remaining, piece_size)
-                data = stream.read(length)
-                remaining -= len(data)
-                if len(data) != length:
-                    raise ValueError(
-                        f"The data block at offset {offset} is incomplete: read "
-                        f"{size - remaining} of {size} bytes"
-                    )
-            if not self._compressed:
-                if not data:
-                    return
-                yield data
-                data = b""
-                continue
+                data, remaining = self._read_raw_chunk(
+                    stream, offset, size, remaining, piece_size
+                )
             # Decompress at most one byte more than uncompressBufSize, to
             # find out if the block is larger.
             max_length = min(piece_size, uncompressBufSize + 1 - total)
@@ -940,7 +920,6 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             total += len(piece)
             if total > uncompressBufSize:
                 if uncompressBufSize < self._uncompressBufSize:
-                    # Say so when Biopython's limit, not the file, applies.
                     raise ValueError(
                         f"The data block at offset {offset} decompresses to "
                         f"more than {uncompressBufSize} bytes, the largest "
@@ -953,8 +932,6 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 )
             if piece:
                 yield piece
-            # Stop at the end of the compressed data, as before; any bytes
-            # after it in the block are ignored.
             if decompressor.eof:
                 return
             if not piece and not data and not remaining:
@@ -962,121 +939,104 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                     f"The compressed data block at offset {offset} is incomplete"
                 )
 
+    def _read_block_pieces(self, stream, node, piece_size=sys.maxsize):
+        # Yield the data block of a leaf of the R tree index, decompressed
+        # if the file is compressed, in pieces of at most piece_size bytes,
+        # reading at most piece_size bytes of the file at a time.
+        offset = node.dataOffset
+        size = node.dataSize
+        file_size = self._file_size
+        if offset + size > file_size:
+            raise ValueError(
+                f"The data block at offset {offset}, of {size} bytes, extends "
+                f"past the end of the file ({file_size} bytes)"
+            )
+        stream.seek(offset)
+        if self._compressed:
+            yield from self._decompress_block_pieces(stream, offset, size, piece_size)
+            return
+        remaining = size
+        while remaining:
+            data, remaining = self._read_raw_chunk(
+                stream, offset, size, remaining, piece_size
+            )
+            yield data
+
+    def _iter_block_items(self, data, node, formatter):
+        size = formatter.size
+        i = 0
+        n = len(data)
+        while i < n:
+            j = i + size
+            k = data.find(0, j)
+            if k < 0:
+                raise ValueError(
+                    f"The data block at offset {node.dataOffset} ends "
+                    "with a truncated item"
+                )
+            chromId, chromStart, chromEnd = formatter.unpack(data[i:j])
+            i = k + 1
+            rest = data[j:i]
+            yield chromId, chromStart, chromEnd, rest
+
     def _iterate_index(self, stream):
         # Supplemental Table 12: Binary BED-data format
-        # chromId     4 bytes, unsigned
-        # chromStart  4 bytes, unsigned
-        # chromEnd    4 bytes, unsigned
-        # rest        zero-terminated string in tab-separated format
+        # chromId (4B u32), chromStart (4B u32), chromEnd (4B u32), rest (NUL-terminated)
         formatter = struct.Struct(self.byteorder + "III")
-        size = formatter.size
         chromCount = len(self.targets)
-        node = self.tree
-        while True:
-            try:
-                children = node.children
-            except AttributeError:
-                data = self._read_block(stream, node)
-                i = 0
-                n = len(data)
-                while i < n:
-                    j = i + size
-                    k = data.find(0, j)
-                    if k < 0:
-                        raise ValueError(
-                            f"The data block at offset {node.dataOffset} ends "
-                            "with a truncated item"
-                        )
-                    chromId, chromStart, chromEnd = formatter.unpack(data[i:j])
-                    if chromId >= chromCount:
-                        raise ValueError(
-                            f"The item at {chromStart}-{chromEnd} has chromId "
-                            f"{chromId}, which is not in the chromosome index "
-                            f"(number of chromosomes: {chromCount})"
-                        )
-                    i = k + 1
-                    rest = data[j:i]
-                    yield (chromId, chromStart, chromEnd, rest, 0, len(rest))
-                while True:
-                    parent = node.parent
-                    if parent is None:
-                        return
-                    try:
-                        node = parent.children[node.index + 1]
-                    except IndexError:
-                        node = parent
-                    else:
-                        break
-            else:
-                if not children:  # the root of an empty tree
-                    return
-                node = children[0]
+        for node in _iter_tree_leaves(self.tree):
+            data = self._read_block(stream, node)
+            for chromId, chromStart, chromEnd, rest in self._iter_block_items(
+                data, node, formatter
+            ):
+                if chromId >= chromCount:
+                    raise ValueError(
+                        f"The item at {chromStart}-{chromEnd} has chromId "
+                        f"{chromId}, which is not in the chromosome index "
+                        f"(number of chromosomes: {chromCount})"
+                    )
+                yield (chromId, chromStart, chromEnd, rest, 0, len(rest))
 
     def _search_index(self, stream, chromIx, start, end):
-        # Supplemental Table 12: Binary BED-data format
-        # chromId     4 bytes, unsigned
-        # chromStart  4 bytes, unsigned
-        # chromEnd    4 bytes, unsigned
-        # rest        zero-terminated string in tab-separated format
         formatter = struct.Struct(self.byteorder + "III")
         size = formatter.size
         padded_start = start - 1
         padded_end = end + 1
-        node = self.tree
-        while True:
-            try:
-                children = node.children
-            except AttributeError:
-                data = self._read_block(stream, node)
-                if self.itemsPerSlot == 1:
-                    # The item is its 12-byte header and its rest field, which
-                    # ends with a NUL byte, so it is at least 13 bytes long.
-                    if len(data) <= size:
-                        raise ValueError(
-                            f"The data block at offset {node.dataOffset} ends "
-                            "with a truncated item"
-                        )
-                    child_chromIx, child_chromStart, child_chromEnd = formatter.unpack(
-                        data[:size]
+        for node in _iter_tree_leaves(
+            self.tree,
+            lambda c: _node_overlaps(c, chromIx, padded_start, padded_end),
+        ):
+            data = self._read_block(stream, node)
+            if self.itemsPerSlot == 1:
+                if len(data) <= size:
+                    raise ValueError(
+                        f"The data block at offset {node.dataOffset} ends "
+                        "with a truncated item"
                     )
-                    if child_chromIx == chromIx:
-                        if (child_chromStart < end and start < child_chromEnd) or (
-                            child_chromStart == child_chromEnd
-                            and (child_chromStart == end or start == child_chromEnd)
-                        ):
-                            yield (
-                                child_chromIx,
-                                child_chromStart,
-                                child_chromEnd,
-                                data,
-                                size,
-                                len(data),
-                            )
-                else:
-                    i = 0
-                    n = len(data)
-                    while i < n:
-                        j = i + size
-                        k = data.find(0, j)
-                        if k < 0:
-                            raise ValueError(
-                                f"The data block at offset {node.dataOffset} "
-                                "ends with a truncated item"
-                            )
-                        child_chromIx, child_chromStart, child_chromEnd = (
-                            formatter.unpack(data[i:j])
-                        )
-                        i = j
-                        j = k + 1
-                        rest = data[i:j]
-                        i = j
-                        if child_chromIx != chromIx:
-                            continue
-                        if end <= child_chromStart or child_chromEnd <= start:
-                            if child_chromStart != child_chromEnd:
-                                continue
-                            if child_chromStart != end and child_chromEnd != start:
-                                continue
+                child_chromIx, child_chromStart, child_chromEnd = formatter.unpack(
+                    data[:size]
+                )
+                if child_chromIx == chromIx and _item_overlaps(
+                    child_chromStart, child_chromEnd, start, end
+                ):
+                    yield (
+                        child_chromIx,
+                        child_chromStart,
+                        child_chromEnd,
+                        data,
+                        size,
+                        len(data),
+                    )
+            else:
+                for (
+                    child_chromIx,
+                    child_chromStart,
+                    child_chromEnd,
+                    rest,
+                ) in self._iter_block_items(data, node, formatter):
+                    if child_chromIx == chromIx and _item_overlaps(
+                        child_chromStart, child_chromEnd, start, end
+                    ):
                         yield (
                             child_chromIx,
                             child_chromStart,
@@ -1085,44 +1045,13 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                             0,
                             len(rest),
                         )
-            else:
-                visit_child = False
-                for child in children:
-                    if (child.endChromIx, child.endBase) < (chromIx, padded_start):
-                        continue
-                    if (chromIx, padded_end) < (child.startChromIx, child.startBase):
-                        continue
-                    visit_child = True
-                    break
-                if visit_child:
-                    node = child
-                    continue
-            while True:
-                parent = node.parent
-                if parent is None:
-                    return
-                try:
-                    node = parent.children[node.index + 1]
-                except IndexError:
-                    node = parent
-                    continue
-                # Skip a sibling that does not overlap the query, as when
-                # going down, so that its data block is not read.
-                if (node.endChromIx, node.endBase) < (chromIx, padded_start):
-                    continue
-                if (chromIx, padded_end) < (node.startChromIx, node.startBase):
-                    continue
-                break
 
     def _read_next_alignment(self, stream):
         try:
             row = next(self._data)
         except StopIteration:
             return
-        chromId, chromStart, chromEnd, rest, dataStart, dataEnd = row
-        return self._create_alignment(
-            chromId, chromStart, chromEnd, rest, dataStart, dataEnd
-        )
+        return self._create_alignment(*row)
 
     def _create_alignment(
         self, chromId, chromStart, chromEnd, rest, dataStart, dataEnd
@@ -1133,68 +1062,15 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 f"to end with a NUL byte, found {rest[dataEnd - 1 : dataEnd]!r}"
             )
         rest = rest[dataStart : dataEnd - 1]
-        if rest:
-            words = rest.decode().split("\t")
-        else:
-            words = []
+        words = rest.decode().split("\t") if rest else []
         target_record = self.targets[chromId]
-        if self.bedN > 3:
-            name = words[0]
-        else:
-            name = None
-        if self.bedN > 5:
-            strand = words[2]
-        else:
-            strand = "+"
-        if self.bedN > 9:
-            blockCount = int(words[6])
-            blockSizes = np.fromiter(words[7].rstrip(",").split(","), int)
-            blockStarts = np.fromiter(words[8].rstrip(",").split(","), int)
-            if min(blockSizes) < 0:
-                raise ValueError("Negative block size %d" % min(blockSizes))
-            if len(blockSizes) != blockCount:
-                raise ValueError(
-                    "Inconsistent number of block sizes (%d found, expected %d)"
-                    % (len(blockSizes), blockCount)
-                )
-            if len(blockStarts) != blockCount:
-                raise ValueError(
-                    "Inconsistent number of block start positions (%d found, expected %d)"
-                    % (len(blockStarts), blockCount)
-                )
-            tPosition = 0
-            qPosition = 0
-            coordinates = [[tPosition, qPosition]]
-            for blockSize, blockStart in zip(blockSizes, blockStarts):
-                if blockStart != tPosition:
-                    coordinates.append([blockStart, qPosition])
-                    tPosition = blockStart
-                tPosition += blockSize
-                qPosition += blockSize
-                coordinates.append([tPosition, qPosition])
-            coordinates = np.array(coordinates, np.intp).transpose()
-            qSize = sum(blockSizes)
-        else:
-            blockSize = chromEnd - chromStart
-            coordinates = np.array([[0, blockSize], [0, blockSize]], np.intp)
-            qSize = blockSize
-        coordinates[0, :] += chromStart
-        query_sequence = Seq(None, length=qSize)
-        query_record = SeqRecord(query_sequence, id=name)
-        records = [target_record, query_record]
-        if strand == "-":
-            coordinates[1, :] = qSize - coordinates[1, :]
-        if chromStart != coordinates[0, 0]:
-            raise ValueError(
-                "Inconsistent chromStart found (%d, expected %d)"
-                % (chromStart, coordinates[0, 0])
-            )
-        if chromEnd != coordinates[0, -1]:
-            raise ValueError(
-                "Inconsistent chromEnd found (%d, expected %d)"
-                % (chromEnd, coordinates[0, -1])
-            )
-        alignment = Alignment(records, coordinates)
+        name = words[0] if self.bedN > 3 else None
+        strand = words[2] if self.bedN > 5 else "+"
+        coordinates, qSize = _parse_bed_coordinates(
+            chromStart, chromEnd, strand, words, 6 if self.bedN > 9 else None
+        )
+        query_record = SeqRecord(Seq(None, length=qSize), id=name)
+        alignment = Alignment([target_record, query_record], coordinates)
         if len(words) > self.bedN - 3:
             fieldCount = self.bedN + len(self._custom_fields)
             if len(words) + 3 > fieldCount:
@@ -1202,30 +1078,13 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                     f"The bigBed item at {chromStart}-{chromEnd} has {len(words) + 3} "
                     f"fields, but the header declares {fieldCount}"
                 )
-            alignment.annotations = {}
-            for word, custom_field in zip(words[self.bedN - 3 :], self._custom_fields):
-                name, converter = custom_field
-                alignment.annotations[name] = converter(word)
-        if self.bedN <= 4:
-            return alignment
-        score = words[1]
-        try:
-            score = float(score)
-        except ValueError:
-            pass
-        else:
-            if score.is_integer():
-                score = int(score)
-        alignment.score = score
-        if self.bedN <= 6:
-            return alignment
-        alignment.thickStart = int(words[3])
-        if self.bedN <= 7:
-            return alignment
-        alignment.thickEnd = int(words[4])
-        if self.bedN <= 8:
-            return alignment
-        alignment.itemRgb = words[5]
+            alignment.annotations = {
+                field_name: converter(word)
+                for word, (field_name, converter) in zip(
+                    words[self.bedN - 3 :], self._custom_fields
+                )
+            }
+        _set_bed_attributes(alignment, self.bedN, words, offset=3, int_score=True)
         return alignment
 
     def __len__(self):
@@ -1284,38 +1143,19 @@ class _ZippedStream(io.BytesIO):
 
 
 class _BufferedStream:
-    def __init__(self, output, size):
-        self.buffer = BytesIO()
+    def __init__(self, output, size, compress=False):
+        self.buffer = _ZippedStream() if compress else BytesIO()
         self.output = output
         self.size = size
 
     def write(self, item):
         item.offset = self.output.tell()
-        data = bytes(item)
-        self.buffer.write(data)
+        self.buffer.write(bytes(item))
         if self.buffer.tell() == self.size:
-            self.output.write(self.buffer.getvalue())
-            self.buffer.seek(0)
-            self.buffer.truncate(0)
+            self.flush()
 
     def flush(self):
         self.output.write(self.buffer.getvalue())
-        self.buffer.seek(0)
-        self.buffer.truncate(0)
-
-
-class _ZippedBufferedStream(_BufferedStream):
-    def write(self, item):
-        item.offset = self.output.tell()
-        data = bytes(item)
-        self.buffer.write(data)
-        if self.buffer.tell() == self.size:
-            self.output.write(zlib.compress(self.buffer.getvalue()))
-            self.buffer.seek(0)
-            self.buffer.truncate(0)
-
-    def flush(self):
-        self.output.write(zlib.compress(self.buffer.getvalue()))
         self.buffer.seek(0)
         self.buffer.truncate(0)
 
@@ -1691,6 +1531,14 @@ class _RTreeNode:
         self.parent = None
         self.children = []
 
+    def extend_bounds(self, startChromId, startBase, endChromId, endBase):
+        self.startChromId, self.startBase = min(
+            (self.startChromId, self.startBase), (startChromId, startBase)
+        )
+        self.endChromId, self.endBase = max(
+            (self.endChromId, self.endBase), (endChromId, endBase)
+        )
+
     def calcLevelSizes(self, levelSizes, level):
         levelSizes[level] += 1
         level += 1
@@ -1701,12 +1549,11 @@ class _RTreeNode:
 
 
 class _RangeTree:
-    __slots__ = ("root", "n", "freeList", "stack", "chromId", "chromSize")
+    __slots__ = ("root", "n", "stack", "chromId", "chromSize")
 
     def __init__(self, chromId, chromSize):
         self.root = None
         self.n = 0
-        self.freeList = []
         self.chromId = chromId
         self.chromSize = chromSize
 
@@ -1752,7 +1599,10 @@ class _RangeTree:
                 )
             while end > summary.end:
                 overlap = min(end, summary.end) - max(start, summary.start)
-                assert overlap > 0  # noqa: S101
+                if overlap <= 0:
+                    raise RuntimeError(
+                        f"Internal error: non-positive overlap {overlap}"
+                    )
                 summary.update(overlap, val)
                 size -= overlap
                 start = summary.end
@@ -1820,12 +1670,7 @@ class _RangeTree:
 
     def add(self, item):
         self.stack = []
-        try:
-            x = self.freeList.pop()
-        except IndexError:
-            x = _RedBlackTreeNode()
-        else:
-            self.freeList = x.right
+        x = _RedBlackTreeNode()
         x.left = None
         x.right = None
         x.item = item
@@ -1854,26 +1699,33 @@ class _RangeTree:
             col = False
         x.color = col
         self.n += 1
-        if len(self.stack) > 0:
-            while p.color is True:
-                m = self.stack.pop()
-                if p == m.left:
-                    q = m.right
-                else:
-                    q = m.left
-                if q is None or q.color is False:
-                    m = self.restructure(m, p, x)
-                    m.color = False
-                    m.left.color = True
-                    m.right.color = True
-                    break
-                p.color = False
-                q.color = False
-                if len(self.stack) == 0:
-                    break
-                m.color = True
-                x = m
-                p = self.stack.pop()
+        while self.stack and p.color is True:
+            m = self.stack.pop()
+            q = m.right if p == m.left else m.left
+            if q is None or q.color is False:
+                m = self.restructure(m, p, x)
+                m.color = False
+                m.left.color = True
+                m.right.color = True
+                break
+            p.color = False
+            q.color = False
+            if not self.stack:
+                break
+            m.color = True
+            x = m
+            p = self.stack.pop()
+
+    def _split_left(self, item, pos):
+        r = _Range(item.start, pos, item.val)
+        item.start = pos
+        self.add(r)
+
+    def _split_right(self, item, pos):
+        if item.end > pos:
+            r = _Range(pos, item.end, item.val)
+            item.end = pos
+            self.add(r)
 
     def addToCoverageDepth(self, alignment):
         start = alignment.coordinates[0, 0]
@@ -1882,41 +1734,27 @@ class _RangeTree:
             start, end = end, start
         existing = self.find(start, end)
         if existing is None:
-            r = _Range(start, end, val=1)
-            self.add(r)
-        else:
-            if existing.start <= start and existing.end >= end:
-                if existing.start < start:
-                    r = _Range(existing.start, start, existing.val)
-                    existing.start = start
-                    self.add(r)
-                if existing.end > end:
-                    r = _Range(end, existing.end, existing.val)
-                    existing.end = end
-                    self.add(r)
-                existing.val += 1
-            else:
-                items = list(self.root.traverse_range(start, end))
-                s = start
-                e = end
-                for item in items:
-                    if s < item.start:
-                        r = _Range(s, item.start, 1)
-                        s = item.start
-                        self.add(r)
-                    elif s > item.start:
-                        r = _Range(item.start, s, item.val)
-                        item.start = s
-                        self.add(r)
-                    if item.start < end and item.end > end:
-                        r = _Range(end, item.end, item.val)
-                        item.end = end
-                        self.add(r)
-                    item.val += 1
-                    s = item.end
-                if s < e:
-                    r = _Range(s, e, 1)
-                    self.add(r)
+            self.add(_Range(start, end, val=1))
+            return
+        if existing.start <= start and existing.end >= end:
+            if existing.start < start:
+                self._split_left(existing, start)
+            self._split_right(existing, end)
+            existing.val += 1
+            return
+        s = start
+        for item in list(self.root.traverse_range(start, end)):
+            if s < item.start:
+                self.add(_Range(s, item.start, 1))
+                s = item.start
+            elif s > item.start:
+                self._split_left(item, s)
+            if item.start < end:
+                self._split_right(item, end)
+            item.val += 1
+            s = item.end
+        if s < end:
+            self.add(_Range(s, end, 1))
 
 
 class _Range:
@@ -1954,6 +1792,51 @@ class _RedBlackTreeNode:
             yield self.item
             if self.right is not None:
                 yield from self.right.traverse_range(start, end)
+
+
+class _TreeReader:
+    """Shared bounds-, overlap-, and cycle-checked node reader for bigBed trees."""
+
+    def __init__(self, stream, index_name, formatter_node):
+        self.stream = stream
+        self.index_name = index_name
+        self.label = f"{index_name[0].upper()}{index_name[1:]}"
+        self.formatter_node = formatter_node
+        self.visited = set()
+        stream.seek(0, io.SEEK_END)
+        self.file_size = self.remaining = stream.tell()
+
+    def visit(self, offset):
+        if offset in self.visited:
+            raise ValueError(
+                f"{self.label} is not a tree: the node at offset {offset} "
+                "is reached more than once"
+            )
+        self.visited.add(offset)
+
+    def read_node_header(self, offset, formatter_leaf, formatter_nonleaf):
+        node_size = self.formatter_node.size
+        if offset + node_size > self.file_size:
+            raise ValueError(
+                f"The node at offset {offset} in the {self.index_name} extends past "
+                f"the end of the file ({self.file_size} bytes)"
+            )
+        self.stream.seek(offset)
+        isLeaf, count = self.formatter_node.unpack(self.stream.read(node_size))
+        entry = formatter_leaf if isLeaf else formatter_nonleaf
+        total_size = node_size + count * entry.size
+        if offset + total_size > self.file_size:
+            raise ValueError(
+                f"The node at offset {offset} in the {self.index_name} extends past "
+                f"the end of the file ({self.file_size} bytes)"
+            )
+        self.remaining -= total_size
+        if self.remaining < 0:
+            raise ValueError(
+                f"{self.label} is not a tree: its nodes overlap, as together "
+                f"they are larger than the file ({self.file_size} bytes)"
+            )
+        return isLeaf, count
 
 
 class _RTreeFormatter:
@@ -1997,177 +1880,79 @@ class _RTreeFormatter:
         self.formatter_leaf = struct.Struct(byteorder + "IIIIQQ")
 
     def read(self, stream):
-        NonLeaf = namedtuple(
-            "NonLeaf",
-            [
-                "parent",
-                "index",
-                "children",
-                "startChromIx",
-                "startBase",
-                "endChromIx",
-                "endBase",
-                "dataOffset",
-            ],
-        )
-
-        Leaf = namedtuple(
-            "Leaf",
-            [
-                "parent",
-                "index",
-                "startChromIx",
-                "startBase",
-                "endChromIx",
-                "endBase",
-                "dataOffset",
-                "dataSize",
-            ],
-        )
-
         data = stream.read(self.formatter_header.size)
         (
             magic,
-            blockSize,
+            _,
             itemCount,
             startChromIx,
             startBase,
             endChromIx,
             endBase,
-            endFileOffset,
-            itemsPerSlot,
+            _,
+            _,
         ) = self.formatter_header.unpack(data)
         if magic != _RTreeFormatter.signature:
             raise ValueError(
                 f"Expected R tree signature 0x{_RTreeFormatter.signature:08X}, "
                 f"found 0x{magic:08X}"
             )
-
-        formatter_node = self.formatter_node
-        formatter_nonleaf = self.formatter_nonleaf
-        formatter_leaf = self.formatter_leaf
-
-        root = NonLeaf(None, 0, [], startChromIx, startBase, endChromIx, endBase, None)
+        root = _RTreeNonLeaf(
+            None, 0, [], startChromIx, startBase, endChromIx, endBase, None
+        )
         if itemCount == 0:
             # UCSC writes no nodes at all for an empty tree.
             return root
-        node = root
+        formatter_nonleaf = self.formatter_nonleaf
+        formatter_leaf = self.formatter_leaf
+        start_offset = stream.tell()
+        reader = _TreeReader(stream, "R tree index", self.formatter_node)
         itemsCounted = 0
-        # Offsets of the nodes reached so far, starting with the root. In a
-        # tree each node is reached once; reaching one again means a loop,
-        # which would never end, or a node shared by two parents, which can
-        # double the work at each level.
-        offset = stream.tell()
-        visited = {offset}
-        # The nodes of a tree do not overlap, so together they fit in the
-        # file. Nodes that overlap could otherwise each be read in full,
-        # in time and memory quadratic in the size of the file.
-        stream.seek(0, io.SEEK_END)
-        file_size = remaining = stream.tell()
-        while True:
-            # Check the offset before seeking to it: an offset past the end
-            # of the file can be too large for seek to accept.
-            if offset + formatter_node.size > file_size:
-                raise ValueError(
-                    f"The node at offset {offset} in the R tree index extends past "
-                    f"the end of the file ({file_size} bytes)"
-                )
-            stream.seek(offset)
-            data = stream.read(formatter_node.size)
-            isLeaf, count = formatter_node.unpack(data)
-            entry = formatter_leaf if isLeaf else formatter_nonleaf
-            if offset + formatter_node.size + count * entry.size > file_size:
-                raise ValueError(
-                    f"The node at offset {offset} in the R tree index extends past "
-                    f"the end of the file ({file_size} bytes)"
-                )
-            remaining -= formatter_node.size + count * entry.size
-            if remaining < 0:
-                raise ValueError(
-                    "R tree index is not a tree: its nodes overlap, as together "
-                    f"they are larger than the file ({file_size} bytes)"
-                )
+        stack = [(root, start_offset)]
+        while stack:
+            node, offset = stack.pop()
+            reader.visit(offset)
+            isLeaf, count = reader.read_node_header(
+                offset, formatter_leaf, formatter_nonleaf
+            )
             if isLeaf:
-                # Only the root of an empty tree may be an empty leaf.
                 if count == 0 and node.parent is not None:
                     raise ValueError(
                         f"The leaf node at offset {offset} in the R tree index "
                         "has no items"
                     )
-                children = node.children
-                for i in range(count):
-                    data = stream.read(formatter_leaf.size)
-                    (
-                        startChromIx,
-                        startBase,
-                        endChromIx,
-                        endBase,
-                        dataOffset,
-                        dataSize,
-                    ) = formatter_leaf.unpack(data)
-                    child = Leaf(
+                node.children.extend(
+                    _RTreeLeaf(
                         node,
                         i,
-                        startChromIx,
-                        startBase,
-                        endChromIx,
-                        endBase,
-                        dataOffset,
-                        dataSize,
+                        *formatter_leaf.unpack(stream.read(formatter_leaf.size)),
                     )
-                    children.append(child)
+                    for i in range(count)
+                )
                 itemsCounted += count
-                while True:
-                    parent = node.parent
-                    if parent is None:
-                        if itemsCounted != itemCount:
-                            raise ValueError(
-                                f"Expected {itemCount} items in the R tree index "
-                                f"(as stated in its header), found {itemsCounted}"
-                            )
-                        return node
-                    try:
-                        node = parent.children[node.index + 1]
-                    except IndexError:
-                        node = parent
-                    else:
-                        break
             else:
                 if count == 0:
                     raise ValueError(
                         f"The non-leaf node at offset {offset} in the R tree index "
                         "has no children"
                     )
-                children = node.children
-                for i in range(count):
-                    data = stream.read(formatter_nonleaf.size)
-                    (
-                        startChromIx,
-                        startBase,
-                        endChromIx,
-                        endBase,
-                        dataOffset,
-                    ) = formatter_nonleaf.unpack(data)
-                    child = NonLeaf(
+                children = [
+                    _RTreeNonLeaf(
                         node,
                         i,
                         [],
-                        startChromIx,
-                        startBase,
-                        endChromIx,
-                        endBase,
-                        dataOffset,
+                        *formatter_nonleaf.unpack(stream.read(formatter_nonleaf.size)),
                     )
-                    children.append(child)
-                parent = node
-                node = children[0]
-            offset = node.dataOffset
-            if offset in visited:
-                raise ValueError(
-                    f"R tree index is not a tree: the node at offset {offset} "
-                    "is reached more than once"
-                )
-            visited.add(offset)
+                    for i in range(count)
+                ]
+                node.children.extend(children)
+                stack.extend((child, child.dataOffset) for child in reversed(children))
+        if itemsCounted != itemCount:
+            raise ValueError(
+                f"Expected {itemCount} items in the R tree index "
+                f"(as stated in its header), found {itemsCounted}"
+            )
+        return root
 
     def rTreeFromChromRangeArray(self, blockSize, items, endFileOffset):
         itemCount = len(items)
@@ -2175,7 +1960,6 @@ class _RTreeFormatter:
             return
         children = []
         nextOffset = items[0].offset
-        oneSize = 0
         i = 0
         while i < itemCount:
             child = _RTreeNode()
@@ -2186,10 +1970,8 @@ class _RTreeFormatter:
             child.endBase = startItem.end
             child.startFileOffset = nextOffset
             oneSize = 1
-            endItem = startItem
             for j in range(i + 1, itemCount):
-                endItem = items[j]
-                nextOffset = endItem.offset
+                nextOffset = items[j].offset
                 if nextOffset != child.startFileOffset:
                     break
                 oneSize += 1
@@ -2197,18 +1979,7 @@ class _RTreeFormatter:
                 nextOffset = endFileOffset
             child.endFileOffset = nextOffset
             for item in items[i + 1 : i + oneSize]:
-                if item.chromId < child.startChromId:
-                    child.startChromId = item.chromId
-                    child.startBase = item.start
-                elif (
-                    item.chromId == child.startChromId and item.start < child.startBase
-                ):
-                    child.startBase = item.start
-                if item.chromId > child.endChromId:
-                    child.endChromId = item.chromId
-                    child.endBase = item.end
-                elif item.chromId == child.endChromId and item.end > child.endBase:
-                    child.endBase = item.end
+                child.extend_bounds(item.chromId, item.start, item.chromId, item.end)
             i += oneSize
         levelCount = 1
         while True:
@@ -2228,22 +1999,12 @@ class _RTreeFormatter:
                     parents.append(parent)
                 else:
                     slotsUsed += 1
-                    if child.startChromId < parent.startChromId:
-                        parent.startChromId = child.startChromId
-                        parent.startBase = child.startBase
-                    elif (
-                        child.startChromId == parent.startChromId
-                        and child.startBase < parent.startBase
-                    ):
-                        parent.startBase = child.startBase
-                    if child.endChromId > parent.endChromId:
-                        parent.endChromId = child.endChromId
-                        parent.endBase = child.endBase
-                    elif (
-                        child.endChromId == parent.endChromId
-                        and child.endBase > parent.endBase
-                    ):
-                        parent.endBase = child.endBase
+                    parent.extend_bounds(
+                        child.startChromId,
+                        child.startBase,
+                        child.endChromId,
+                        child.endBase,
+                    )
                 parent.children.append(child)
                 child.parent = parent
             levelCount += 1
@@ -2383,10 +2144,10 @@ class _BPlusTreeFormatter:
 
     def read(self, stream):
         byteorder = self.byteorder
-
         formatter = self.formatter_header
-        data = stream.read(formatter.size)
-        magic, blockSize, keySize, valSize, itemCount = formatter.unpack(data)
+        magic, _, keySize, valSize, itemCount = formatter.unpack(
+            stream.read(formatter.size)
+        )
         if magic != _BPlusTreeFormatter.signature:
             raise ValueError(
                 f"Expected B+ tree signature 0x{_BPlusTreeFormatter.signature:08X} "
@@ -2400,99 +2161,44 @@ class _BPlusTreeFormatter:
         if itemCount == 0:
             # The writer, like UCSC's, writes no nodes at all for an empty tree.
             return []
-
-        formatter_node = self.formatter_node
         formatter_nonleaf = struct.Struct(self.fmt_nonleaf.format(keySize=keySize))
-
         # Supplemental Table 10: Chromosome B+ tree leaf item format
-        # key        keySize bytes
-        # chromId    4 bytes, unsigned
-        # chromSize  4 bytes, unsigned
+        # key (keySize B), chromId (4B u32), chromSize (4B u32)
         formatter_leaf = struct.Struct(f"{byteorder}{keySize}sII")
-
-        Node = namedtuple("Node", ["parent", "children"])
-
+        start_offset = stream.tell()
+        reader = _TreeReader(stream, "chromosome index", self.formatter_node)
         targets = []
-        node = None
-        # Offsets of the nodes reached so far, starting with the root. In a
-        # tree each node is reached once; reaching one again means a loop,
-        # which would never end, or a node shared by two parents, which can
-        # double the work at each level.
-        offset = stream.tell()
-        visited = {offset}
-        # The nodes of a tree do not overlap, so together they fit in the
-        # file. Nodes that overlap could otherwise each be read in full,
-        # in time and memory quadratic in the size of the file.
-        stream.seek(0, io.SEEK_END)
-        file_size = remaining = stream.tell()
-        while True:
-            # Check the offset before seeking to it: an offset past the end
-            # of the file can be too large for seek to accept.
-            if offset + formatter_node.size > file_size:
-                raise ValueError(
-                    f"The node at offset {offset} in the chromosome index extends past "
-                    f"the end of the file ({file_size} bytes)"
-                )
-            stream.seek(offset)
-            data = stream.read(formatter_node.size)
-            isLeaf, count = formatter_node.unpack(data)
-            entry = formatter_leaf if isLeaf else formatter_nonleaf
-            if offset + formatter_node.size + count * entry.size > file_size:
-                raise ValueError(
-                    f"The node at offset {offset} in the chromosome index extends past "
-                    f"the end of the file ({file_size} bytes)"
-                )
-            remaining -= formatter_node.size + count * entry.size
-            if remaining < 0:
-                raise ValueError(
-                    "Chromosome index is not a tree: its nodes overlap, as "
-                    f"together they are larger than the file ({file_size} bytes)"
-                )
+        stack = [start_offset]
+        while stack:
+            offset = stack.pop()
+            reader.visit(offset)
+            isLeaf, count = reader.read_node_header(
+                offset, formatter_leaf, formatter_nonleaf
+            )
             if isLeaf:
-                for i in range(count):
-                    data = stream.read(formatter_leaf.size)
-                    key, chromId, chromSize = formatter_leaf.unpack(data)
+                for _ in range(count):
+                    key, chromId, chromSize = formatter_leaf.unpack(
+                        stream.read(formatter_leaf.size)
+                    )
                     name = key.rstrip(b"\x00").decode()
                     if chromId != len(targets):
                         raise ValueError(
                             f"Expected chromosome ID {len(targets)} for {name} "
                             f"in the chromosome index, found {chromId}"
                         )
-                    sequence = Seq(None, length=chromSize)
-                    record = SeqRecord(sequence, id=name)
-                    targets.append(record)
+                    targets.append(SeqRecord(Seq(None, length=chromSize), id=name))
             else:
-                children = []
-                for i in range(count):
-                    data = stream.read(formatter_nonleaf.size)
-                    key, pos = formatter_nonleaf.unpack(data)
-                    children.append(pos)
-                # Reversed, so that popping from the end visits the children
-                # left to right; list.pop(0) would take quadratic time.
-                children.reverse()
-                parent = node
-                node = Node(parent, children)
-            while True:
-                if node is None:
-                    if len(targets) != itemCount:
-                        raise ValueError(
-                            f"Expected {itemCount} chromosomes in the chromosome "
-                            f"index (as stated in its header), found {len(targets)}"
-                        )
-                    return targets
-                children = node.children
-                try:
-                    offset = children.pop()
-                except IndexError:
-                    node = node.parent
-                else:
-                    break
-            if offset in visited:
-                raise ValueError(
-                    f"Chromosome index is not a tree: the node at offset {offset} "
-                    "is reached more than once"
-                )
-            visited.add(offset)
+                children = [
+                    formatter_nonleaf.unpack(stream.read(formatter_nonleaf.size))[1]
+                    for _ in range(count)
+                ]
+                stack.extend(reversed(children))
+        if len(targets) != itemCount:
+            raise ValueError(
+                f"Expected {itemCount} chromosomes in the chromosome "
+                f"index (as stated in its header), found {len(targets)}"
+            )
+        return targets
 
     def write(self, items, blockSize, output):
         signature = _BPlusTreeFormatter.signature
