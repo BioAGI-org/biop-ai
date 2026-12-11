@@ -8,6 +8,7 @@
 import pickle
 import re
 import unittest
+from unittest import mock
 
 from Bio import BiopythonWarning
 from Bio.Restriction import AanI
@@ -949,6 +950,19 @@ class TestSearchOwnMethods(unittest.TestCase):
     def test_matcher_cache_is_bounded(self):
         """Test the compsite matcher cache has a size limit."""
         self.assertIsNotNone(Restriction._build_site_matcher.cache_info().maxsize)
+
+    def test_patched_formattedseq_finditer_is_used(self):
+        """A finditer patched on the FormattedSeq class is still called."""
+        original = FormattedSeq.finditer
+        calls = []
+
+        def spy(self, pattern, size):
+            calls.append(size)
+            return original(self, pattern, size)
+
+        with mock.patch.object(FormattedSeq, "finditer", spy):
+            self.assertEqual(EcoRI.search(Seq("AAAGAATTCAAA")), [5])
+        self.assertEqual(calls, [EcoRI.size])
 
 
 if __name__ == "__main__":

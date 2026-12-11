@@ -203,9 +203,11 @@ def _site_matcher(cls, fseq, palindromic):
     The compsite is read on every call, so reassigning it takes effect as it
     did before.
     """
-    if getattr(fseq.finditer, "__func__", None) is not FormattedSeq.finditer:
+    # Compare with the original method, so a patched FormattedSeq.finditer
+    # (unittest.mock, monkeypatch) is honoured too.
+    if getattr(fseq.finditer, "__func__", None) is not _DEFAULT_FINDITER:
         return None
-    # A negative size wraps a circular sequence differently (data[1:size]).
+    # Leave unusual sizes to finditer.
     size = cls.size
     if not isinstance(size, int) or size < 0:
         return None
@@ -413,6 +415,9 @@ class FormattedSeq:
         if self.lower:
             return self.klass(self.data[i].lower())
         return self.klass(self.data[i])
+
+
+_DEFAULT_FINDITER = FormattedSeq.finditer
 
 
 class RestrictionType(type):
@@ -1168,11 +1173,11 @@ class NonPalindromic(AbstractCut):
 
         Implement the search method for non palindromic enzymes.
         """
-        hits = _site_starts(cls, False)
         cls.results = []
+        cls.on_minus = []
+        hits = _site_starts(cls, False)
         modif = cls._modify
         revmodif = cls._rev_modify
-        cls.on_minus = []
 
         for start, forward in hits:
             if forward:
