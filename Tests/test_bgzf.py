@@ -960,7 +960,8 @@ class BgzfTests(unittest.TestCase):
                 return memoryview(b"ABC")
 
         # A numpy array also has __radd__, which must not replace the buffer
-        cases = [(numpy.arange(3, dtype=numpy.int16), numpy.arange(3).astype("<i2"))]
+        array = numpy.arange(3, dtype=numpy.int16)
+        cases = [(array, array.tobytes())]
         if sys.version_info >= (3, 12):
             cases.append((SimpleOnly(), b"ABC"))
         for prefix in (b"", b"x"):
