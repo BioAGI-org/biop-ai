@@ -141,6 +141,16 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         ).write(fixed_alignments)
 
 
+_LINE_RE = re.compile(b"[^;\0]*")
+_S_PREFIX_RE = re.compile(rb"s\s*\S*\s*\d*\s*\d*\s*[+-]\s*\d*\s*")
+
+
+def _extract_bigmaf_line(buffer, i):
+    m = _LINE_RE.match(buffer, i)
+    j = m.end()
+    return j, buffer[i:j].tobytes()
+
+
 class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
     """Alignment iterator for bigMaf files.
 
@@ -175,8 +185,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
         # chromStart  4 bytes, unsigned
         # chromEnd    4 bytes, unsigned
         # rest        zero-terminated string in tab-separated format
-        formatter = struct.Struct(self.byteorder + "III")
-        size = formatter.size
+        size = struct.calcsize(self.byteorder + "III")
         node = self.tree
         while True:
             try:
@@ -221,9 +230,8 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                 f"The first data block, at offset {node.dataOffset}, has no "
                 "'s' line naming the reference sequence"
             )
-        name = words[1]
         stream.seek(filepos)
-        reference, chromosome = name.split(b".", 1)
+        reference, _ = words[1].split(b".", 1)
         return reference.decode()
 
     def _read_header(self, stream):
@@ -233,6 +241,35 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
             self._index = 0
         self.targets[0].id = f"{self.reference}.{self.targets[0].id}"
 
+    @staticmethod
+    def _parse_bigmaf_s_line(buffer, i, data, dataStart, parser):
+        m = _S_PREFIX_RE.match(buffer, i)
+        if m is None:
+            _, line = _extract_bigmaf_line(buffer, i)
+            raise ValueError(
+                f"Error parsing alignment - malformed 's' line:\n"
+                f"{line.decode(errors='replace')}"
+            )
+        j = m.end()
+        words = buffer[i:j].tobytes().split(None, 5)
+        if len(words) != 6:
+            raise ValueError("Error parsing alignment - 's' line must have 7 fields")
+        src = words[1].decode()
+        start = int(words[2])
+        size = int(words[3])
+        strand = words[4]
+        srcSize = int(words[5])
+        n, sequence = parser.feed(data, dataStart + j)
+        if len(sequence) != size:
+            raise ValueError(
+                "sequence size is incorrect (found %d, expected %d)"
+                % (len(sequence), size)
+            )
+        record = SeqRecord(
+            Seq({start: sequence}, length=srcSize), id=src, name="", description=""
+        )
+        return j + n, record, strand
+
     def _create_alignment(
         self, chromId, chromStart, chromEnd, data, dataStart, dataEnd
     ):
@@ -241,8 +278,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                 f"Expected the data of the bigMaf item at {chromStart}-{chromEnd} "
                 f"to end with a NUL byte, found {data[dataEnd - 1 : dataEnd]!r}"
             )
-        buffer = memoryview(data)
-        buffer = buffer[dataStart:dataEnd]
+        buffer = memoryview(data)[dataStart:dataEnd]
         records = []
         strands = []
         annotations = {}
@@ -257,170 +293,48 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
             i = j + 1
             prefix = buffer[i : i + 1]
             if prefix == b"#":
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                j = i + m.span()[1]
+                j, _ = _extract_bigmaf_line(buffer, i)
             elif prefix == b"a":
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                j = i + m.span()[1]
-                line = buffer[i:j].tobytes()
-                words = line[1:].split()
-                for word in words:
-                    key, value = word.split(b"=")
-                    if key == b"score":
-                        score = float(value)
-                    elif key == b"pass":
-                        value = int(value)
-                        if value <= 0:
-                            raise ValueError(
-                                "pass value must be positive (found %d)" % value
-                            )
-                        annotations["pass"] = value
-                    else:
-                        raise ValueError(
-                            "Unknown annotation variable '%s'" % key.decode()
-                        )
+                j, raw = _extract_bigmaf_line(buffer, i)
+                score = AlignmentIterator._parse_a_line(
+                    raw[1:].decode().split(), annotations
+                )
             elif prefix == b"s":
-                m = re.match(rb"^s\s*\S*\s*\d*\s*\d*\s*[+-]\s*\d*\s*", buffer[i:])
-                if m is None:
-                    m = re.match(b"^[^;\0]*", buffer[i:])
-                    line = buffer[i : i + m.end()].tobytes().decode(errors="replace")
-                    raise ValueError(
-                        f"Error parsing alignment - malformed 's' line:\n{line}"
-                    )
-                j = i + m.span()[1]
-                line = buffer[i:j].tobytes()
-                words = line.split(None, 5)
-                if len(words) != 6:
-                    raise ValueError(
-                        "Error parsing alignment - 's' line must have 7 fields"
-                    )
-                src = words[1].decode()
-                start = int(words[2])
-                size = int(words[3])
-                strand = words[4]
-                srcSize = int(words[5])
-                i = j
-                n, sequence = printed_alignment_parser.feed(data, dataStart + i)
-                if len(sequence) != size:
-                    raise ValueError(
-                        "sequence size is incorrect (found %d, expected %d)"
-                        % (len(sequence), size)
-                    )
-                seq = Seq({start: sequence}, length=srcSize)
-                record = SeqRecord(seq, id=src, name="", description="")
+                j, record, strand = AlignmentIterator._parse_bigmaf_s_line(
+                    buffer, i, data, dataStart, printed_alignment_parser
+                )
                 records.append(record)
-                target = record
-                j = i + n
-                i = j + 1
                 strands.append(strand)
+                target = record
             elif prefix == b"i":
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                j = i + m.span()[1]
-                line = buffer[i:j].tobytes()
-                words = line.split(None, 5)
-                if len(words) != 6:
-                    raise ValueError(
-                        f"Expected 6 fields in 'i' line, found {len(words)}:\n"
-                        f"{line.decode()}"
-                    )
-                if target is None:
-                    raise ValueError(
-                        f"Found 'i' line that does not follow an 's' line:\n"
-                        f"{line.decode()}"
-                    )
-                if words[1].decode() != target.id:
-                    raise ValueError(
-                        f"Expected 'i' line for {target.id} (the preceding 's' line), "
-                        f"found {words[1].decode()}:\n{line.decode()}"
-                    )
-                leftStatus = words[2].decode()
-                leftCount = int(words[3])
-                rightStatus = words[4].decode()
-                rightCount = int(words[5])
-                for status in (leftStatus, rightStatus):
-                    if status not in AlignmentIterator.status_characters:
-                        raise ValueError(
-                            f"Expected a status character from "
-                            f"{', '.join(AlignmentIterator.status_characters)} "
-                            f"in 'i' line, found '{status}':\n{line.decode()}"
-                        )
-                target.annotations["leftStatus"] = leftStatus
-                target.annotations["leftCount"] = leftCount
-                target.annotations["rightStatus"] = rightStatus
-                target.annotations["rightCount"] = rightCount
+                j, raw = _extract_bigmaf_line(buffer, i)
+                line = raw.decode()
+                AlignmentIterator._parse_i_line(line.split(None, 5), line, target)
             elif prefix == b"e":
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                j = i + m.span()[1]
-                line = buffer[i:j].tobytes()
-                words = line.split(None, 6)
-                if len(words) != 7:
-                    raise ValueError(
-                        f"Expected 7 fields in 'e' line, found {len(words)}:\n"
-                        f"{line.decode()}"
-                    )
-                src = words[1].decode()
-                start = int(words[2])
-                size = int(words[3])
-                strand = words[4]
-                srcSize = int(words[5])
-                status = words[6].decode()
-                if status not in AlignmentIterator.empty_status_characters:
-                    raise ValueError(
-                        f"Expected a status character from "
-                        f"{', '.join(AlignmentIterator.empty_status_characters)} "
-                        f"in 'e' line, found '{status}':\n{line.decode()}"
-                    )
-                sequence = Seq(None, length=srcSize)
-                record = SeqRecord(sequence, id=src, name="", description="")
+                j, raw = _extract_bigmaf_line(buffer, i)
+                line = raw.decode()
+                AlignmentIterator._parse_e_line(
+                    line[1:].split(None, 5), line, annotations
+                )
                 target = None
-                end = start + size
-                if strand == b"+":
-                    segment = (start, end)
-                else:
-                    segment = (srcSize - start, srcSize - end)
-                empty = (record, segment, status)
-                annotation = annotations.get("empty")
-                if annotation is None:
-                    annotation = []
-                    annotations["empty"] = annotation
-                annotation.append(empty)
             elif prefix == b"q":
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                j = i + m.span()[1]
-                line = buffer[i:j].tobytes()
-                words = line.split(None, 2)
-                if len(words) != 3:
-                    raise ValueError(
-                        f"Expected 3 fields in 'q' line, found {len(words)}:\n"
-                        f"{line.decode()}"
-                    )
-                if target is None:
-                    raise ValueError(
-                        f"Found 'q' line that does not follow an 's' line:\n"
-                        f"{line.decode()}"
-                    )
-                if words[1].decode() != target.id:
-                    raise ValueError(
-                        f"Expected 'q' line for {target.id} (the preceding 's' line), "
-                        f"found {words[1].decode()}:\n{line.decode()}"
-                    )
-                value = words[2].replace(b"-", b"")
-                target.annotations["quality"] = value.decode()
+                j, raw = _extract_bigmaf_line(buffer, i)
+                line = raw.decode()
+                AlignmentIterator._parse_q_line(line.split(None, 2), line, target)
             elif prefix == b"\00":
-                # reached the end of the alignment
                 break
             elif prefix == b"":
-                # the last line ended at the NUL byte instead of a semicolon
                 raise ValueError(
                     f"bigMaf item at {chromStart}-{chromEnd}: "
                     "last line is not followed by ';'"
                 )
             else:
-                m = re.match(b"^[^;\0]*", buffer[i:])
-                line = buffer[i : i + m.end()].tobytes().decode(errors="replace")
-                raise ValueError(f"Error parsing alignment - unexpected line:\n{line}")
-        shape = printed_alignment_parser.shape
-        coordinates = np.empty(shape, np.intp)
+                _, raw = _extract_bigmaf_line(buffer, i)
+                raise ValueError(
+                    f"Error parsing alignment - unexpected line:\n"
+                    f"{raw.decode(errors='replace')}"
+                )
+        coordinates = np.empty(printed_alignment_parser.shape, np.intp)
         printed_alignment_parser.fill(coordinates)
         for record, strand, row in zip(records, strands, coordinates):
             if strand == b"+":
@@ -429,8 +343,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                 record.seq = record.seq.reverse_complement()
                 row[:] = record.seq.defined_ranges[0][1] - row
         alignment = Alignment(records, coordinates)
-        if annotations is not None:
-            alignment.annotations = annotations
+        alignment.annotations = annotations
         if score is not None:
             alignment.score = score
         return alignment
