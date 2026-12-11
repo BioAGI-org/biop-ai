@@ -406,7 +406,8 @@ class TestBlast(unittest.TestCase):
         self.assertEqual(counts.gaps, 0)
 
     def test_query_seq_unsupported_program(self):
-        stream = io.StringIO("""\
+        stream = io.StringIO(
+            """\
 # BLASTN 2.2.26+
 # Query: q1
 # Database: db
@@ -414,7 +415,8 @@ class TestBlast(unittest.TestCase):
 # 1 hits found
 q1\ts1\tACGT
 # BLAST processed 1 queries
-""")
+"""
+        )
         alignments = Align.parse(stream, "tabular")
         with self.assertRaisesRegex(NotImplementedError, "BLASTN"):
             next(alignments)
