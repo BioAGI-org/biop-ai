@@ -110,6 +110,66 @@ def _plain_weights(weights):
     return np.array(weights, dtype=np.float64)
 
 
+# Number of alignment columns the vectorised paths handle at a time, so that
+# their temporaries stay small next to the output however long the alignment.
+_COLUMN_CHUNK = 1 << 12
+
+
+def _row_chunks(steps, gaps):
+    """Yield the columns of one alignment row in chunks of _COLUMN_CHUNK.
+
+    Arguments:
+     - steps - the non-negative steps of the row; each is 0 or equal to the
+               width of its block.
+     - gaps  - the width of each block, as an intp array.
+
+    For each chunk of columns start:end this yields (start, end, mask,
+    offset, count): mask marks the columns of the chunk that hold a letter,
+    offset is the index of the first of those letters counted from the start
+    of the row, and count is the number of letters in the chunk.
+    """
+    is_letter = steps > 0
+    if len(gaps) == 0:
+        return
+    column_ends = np.cumsum(gaps)
+    length = int(column_ends[-1])
+    if length <= _COLUMN_CHUNK:  # the usual case, in one chunk
+        if length > 0:
+            mask = np.repeat(is_letter, gaps)
+            yield 0, length, mask, 0, int(np.count_nonzero(mask))
+        return
+    column_starts = column_ends - gaps
+    letters = np.where(is_letter, gaps, 0)
+    letter_starts = np.cumsum(letters) - letters
+    for start in range(0, length, _COLUMN_CHUNK):
+        end = min(start + _COLUMN_CHUNK, length)
+        first = int(np.searchsorted(column_ends, start, side="right"))
+        last = int(np.searchsorted(column_starts, end, side="left"))
+        widths = np.minimum(column_ends[first:last], end) - np.maximum(
+            column_starts[first:last], start
+        )
+        mask = np.repeat(is_letter[first:last], widths)
+        offset = int(letter_starts[first])
+        if is_letter[first]:
+            offset += start - int(column_starts[first])
+        yield start, end, mask, offset, int(np.count_nonzero(mask))
+
+
+def _chunk_letters(sequence, start, mask, offset, count):
+    """Return one chunk of an alignment row as uint8 letters, gaps as "-".
+
+    Returns None if the letters cannot be read as ASCII bytes, so that the
+    caller falls back to the original loop.
+    """
+    chars = np.full(len(mask), 45, dtype=np.uint8)  # 45 == ord("-")
+    if count:
+        raw = _extract_ascii_bytes(sequence, start + offset, start + offset + count)
+        if raw is None or len(raw) != count:
+            return None
+        chars[mask] = np.frombuffer(raw, dtype=np.uint8)
+    return chars
+
+
 class MultipleSeqAlignment:
     """Represents a classical multiple sequence alignment (MSA).
 
@@ -1706,31 +1766,11 @@ class Alignment:
                 weights.append(1.0)
         weights = _plain_weights(weights)
         if weights is not None and (steps >= 0).all() and (gaps > 0).all():
-            # Add one row at a time, in the same order as the loop below, so
-            # memory stays at one count row per letter and the sums match.
-            letters = bytearray()  # in order of first appearance
-            lut = np.full(256, -1, dtype=np.intp)
-            out = np.zeros((0, length))
-            columns = np.arange(length)
-            for i in range(n):
-                start = int(coordinates[i, 0])
-                end = int(coordinates[i, -1])
-                raw = _extract_ascii_bytes(sequences[i], start, end)
-                if raw is None or len(raw) != end - start:
-                    break
-                chars = np.full(length, 45, dtype=np.uint8)  # 45 == ord("-")
-                mask = np.repeat(steps[i] > 0, gaps.astype(np.intp))
-                chars[mask] = np.frombuffer(raw, dtype=np.uint8)
-                new, first = np.unique(chars[lut[chars] < 0], return_index=True)
-                if len(new) > 0:
-                    new = new[np.argsort(first)]
-                    lut[new] = np.arange(len(letters), len(letters) + len(new))
-                    letters.extend(new.tobytes())
-                    out = np.vstack([out, np.zeros((len(new), length))])
-                out[lut[chars], columns] += weights[i]
-            else:
-                # copy each row so every value owns its data, as before
-                return {chr(b): row.copy() for b, row in zip(letters, out)}
+            counts = self._fast_frequencies(
+                sequences, coordinates, steps, gaps.astype(np.intp), weights
+            )
+            if counts is not None:
+                return counts
         counts = {}
         for i in range(n):
             sequence = sequences[i]
@@ -1769,6 +1809,50 @@ class Alignment:
                     row[m:end_col] += weight
                     m = end_col
         return counts
+
+    @staticmethod
+    def _fast_frequencies(sequences, coordinates, steps, gaps, weights):
+        """Return the frequencies as a dict, or None to fall back to the loop.
+
+        The first pass finds the letters in order of first appearance. The
+        second adds the rows, in the same order as the loop, into one small
+        buffer per chunk of columns and copies that into the count array of
+        each letter. Memory stays at the size of the output, and the sums
+        match the loop exactly.
+        """
+        starts = [int(start) for start in coordinates[:, 0]]
+        letters = bytearray()  # in order of first appearance
+        lut = np.full(256, -1, dtype=np.intp)
+        for sequence, row, start in zip(sequences, steps, starts):
+            for _, _, mask, offset, count in _row_chunks(row, gaps):
+                chars = _chunk_letters(sequence, start, mask, offset, count)
+                if chars is None:
+                    return None
+                unseen = lut[chars] < 0
+                if unseen.any():
+                    new, first = np.unique(chars[unseen], return_index=True)
+                    new = new[np.argsort(first)]
+                    lut[new] = np.arange(len(letters), len(letters) + len(new))
+                    letters.extend(new.tobytes())
+        length = int(gaps.sum())
+        counts = [np.zeros(length) for _ in letters]
+        buffer = np.empty((len(letters), min(length, _COLUMN_CHUNK)))
+        rows = [_row_chunks(row, gaps) for row in steps]
+        for chunks in zip(*rows):
+            begin, end = chunks[0][:2]
+            block = buffer[:, : end - begin]
+            block[...] = 0.0
+            columns = np.arange(end - begin)
+            for sequence, start, weight, chunk in zip(
+                sequences, starts, weights, chunks
+            ):
+                chars = _chunk_letters(sequence, start, *chunk[2:])
+                if chars is None:
+                    return None
+                block[lut[chars], columns] += weight
+            for row, values in zip(counts, block):
+                row[begin:end] = values
+        return {chr(b): row for b, row in zip(letters, counts)}
 
     @property
     def target(self):
@@ -3390,21 +3474,23 @@ class Alignment:
                [3, 2, 1, 0]])
 
         """
-        a = -np.ones(self.shape, int)
+        a = np.full(self.shape, -1, int)
         steps, rcs = self._strand_steps()
         coordinates = self.coordinates
         n, m = coordinates.shape
         if n > 0 and (steps >= 0).all():
-            # Fill one row at a time, keeping memory at the size of the output.
+            # Write each row straight into the output, a chunk of columns at
+            # a time, so memory stays at the size of the output.
             gaps = steps.max(0).astype(np.intp)
-            for i, row in enumerate(a):
-                columns = np.flatnonzero(np.repeat(steps[i] > 0, gaps))
-                start = int(coordinates[i, 0])
-                end = int(coordinates[i, -1])
-                if rcs[i]:
-                    row[columns] = np.arange(start - 1, end - 1, -1)
-                else:
-                    row[columns] = np.arange(start, end)
+            for row, row_steps, start, rc in zip(a, steps, coordinates[:, 0], rcs):
+                start = int(start)
+                for begin, end, mask, offset, count in _row_chunks(row_steps, gaps):
+                    if rc:
+                        first = start - 1 - offset
+                        row[begin:end][mask] = np.arange(first, first - count, -1)
+                    else:
+                        first = start + offset
+                        row[begin:end][mask] = np.arange(first, first + count)
             return a
         i = 0
         j = 0

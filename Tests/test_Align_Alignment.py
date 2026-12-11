@@ -4297,7 +4297,8 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         platform.python_implementation() == "CPython", "needs tracemalloc"
     )
     def test_indices_frequencies_memory(self):
-        # No temporaries the size of the whole alignment beyond the output
+        # Peak memory stays at the size of the output: no temporaries as wide
+        # as the alignment, and no second copy of the output.
         length = 100_000
         rng = np.random.default_rng(0)
         letters = np.frombuffer(b"ACGT", np.uint8)
@@ -4309,10 +4310,25 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         alignment = Align.Alignment(sequences, coordinates)
         indices, peak = self.peak_memory(lambda: alignment.indices)
         self.assertEqual(indices.shape, (8, 150_000))
-        self.assertLess(peak, 3 * indices.nbytes)
+        self.assertLess(peak, 1.25 * indices.nbytes)
         frequencies, peak = self.peak_memory(lambda: alignment.frequencies)
         self.assertEqual(sorted(frequencies), ["-", "A", "C", "G", "T"])
-        self.assertLess(peak, 4 * sum(row.nbytes for row in frequencies.values()))
+        self.assertLess(peak, 1.25 * sum(row.nbytes for row in frequencies.values()))
+        # one letter only, so the output is a single row of counts
+        length = 500_000
+        sequence = Seq("A" * length)
+        coordinates = np.array([[0, length], [0, length]])
+        alignment = Align.Alignment([sequence, sequence], coordinates)
+        frequencies, peak = self.peak_memory(lambda: alignment.frequencies)
+        self.assertEqual(list(frequencies), ["A"])
+        self.assertTrue((frequencies["A"] == 2.0).all())
+        self.assertLess(peak, 1.25 * frequencies["A"].nbytes)
+        # one row in many blocks
+        coordinates = np.linspace(0, length, 1001).astype(int).reshape(1, -1)
+        alignment = Align.Alignment([sequence], coordinates)
+        indices, peak = self.peak_memory(lambda: alignment.indices)
+        self.assertTrue((indices == np.arange(length)).all())
+        self.assertLess(peak, 1.25 * indices.nbytes)
 
     def test_msa_substitutions_non_ascii_bytes(self):
         # Seq(b"\xe9A") is not text; the original loop raises on it
