@@ -18,9 +18,13 @@ from Bio import AlignIO
 from Bio import Phylo
 from Bio.Phylo import BaseTree
 from Bio.Phylo import Consensus
+from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo.Consensus import _BitString
 from Bio.Phylo.TreeConstruction import DistanceCalculator
 from Bio.Phylo.TreeConstruction import DistanceTreeConstructor
+from Bio.Seq import MutableSeq
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 temp_dir = tempfile.mkdtemp()
 
@@ -63,6 +67,32 @@ class BitStringTest(unittest.TestCase):
         self.assertTrue(bitstr1.iscompatible(bitstr4))
         self.assertTrue(bitstr2.iscompatible(bitstr4))
         self.assertTrue(bitstr3.iscompatible(bitstr4))
+
+    def test_bitstring_reflected_and_large(self):
+        # Reflected bitwise ops with plain str on the left
+        bs = _BitString("0101")
+        self.assertEqual("0011" & bs, _BitString("0001"))
+        self.assertEqual("0011" | bs, _BitString("0111"))
+        self.assertEqual("0011" ^ bs, _BitString("0110"))
+
+        # All-zeros edge cases
+        zeros = _BitString("0000")
+        self.assertTrue(bs.contains(zeros))
+        self.assertTrue(bs.independent(zeros))
+        self.assertTrue(bs.iscompatible(zeros))
+
+        # Bitstrings wider than 64 bits
+        a = _BitString("1" * 40 + "0" * 40)
+        b = _BitString("1" * 20 + "0" * 60)
+        c = _BitString("0" * 40 + "1" * 40)
+        self.assertTrue(a.contains(b))
+        self.assertFalse(b.contains(a))
+        self.assertTrue(a.independent(c))
+        self.assertTrue(a.iscompatible(b))
+        self.assertTrue(a.iscompatible(c))
+        self.assertEqual(a | c, _BitString("1" * 80))
+        self.assertEqual(a & b, b)
+        self.assertEqual(a ^ b, _BitString("0" * 20 + "1" * 20 + "0" * 40))
 
 
 class ConsensusTest(unittest.TestCase):
@@ -185,6 +215,28 @@ class ConsensusTest(unittest.TestCase):
             [support_tree.find_any(name="Delta"), support_tree.find_any(name="Epsilon")]
         )
         self.assertEqual(clade.confidence, 2 * 100.0 / 3)
+
+    def test_clades_in_preorder(self):
+        # The clades are listed in preorder, as tree.find_clades gives them
+        tree = read_newick("((A,B),(C,(D,E)));")
+        names = ["A", "B", "C", "D", "E"]
+        self.assertEqual(
+            list(Consensus._tree_to_bitstrs(tree, names).values()),
+            ["11111", "11000", "00111", "00011"],
+        )
+        self.assertEqual(
+            list(Consensus._count_clades([tree])[0]),
+            ["11111", "11000", "00111", "00011"],
+        )
+
+    def test_equal_topology_unary_clade(self):
+        # A clade with one child has the same bitstring as that child, and
+        # the branch length of the child, found last in preorder, is kept.
+        unary = read_newick("(((A,B):0.1):0.5,C);")
+        self.assertTrue(Consensus._equal_topology(unary, read_newick("((A,B):0.1,C);")))
+        self.assertFalse(
+            Consensus._equal_topology(unary, read_newick("((A,B):0.5,C);"))
+        )
 
 
 class TipOrderTest(unittest.TestCase):
@@ -380,6 +432,142 @@ class BootstrapTest(unittest.TestCase):
         )
         self.assertIsInstance(tree, BaseTree.Tree)
         Phylo.write(tree, os.path.join(temp_dir, "bootstrap_consensus.tre"), "newick")
+
+    def test_bootstrap_seeded_determinism(self):
+        length = len(self.msa[0])
+        state = random.getstate()
+        try:
+            random.seed(12345)
+            expected_cols = [
+                [random.randint(0, length - 1) for _ in range(length)] for _ in range(5)
+            ]
+            random.seed(12345)
+            reps = list(Consensus.bootstrap(self.msa, 5))
+        finally:
+            random.setstate(state)
+
+        self.assertEqual(len(reps), 5)
+        for rep, cols in zip(reps, expected_cols):
+            for orig_rec, rep_rec in zip(self.msa, rep):
+                self.assertEqual(rep_rec.id, orig_rec.id)
+                self.assertEqual(
+                    str(rep_rec.seq), "".join(str(orig_rec.seq)[c] for c in cols)
+                )
+
+        # Also verify fallback path when letter_annotations are present
+        msa_ann = AlignIO.read(support.DATA / "TreeConstruction" / "msa.phy", "phylip")
+        for rec in msa_ann:
+            rec.letter_annotations["phred_quality"] = list(range(length))
+        state = random.getstate()
+        try:
+            random.seed(12345)
+            reps_ann = list(Consensus.bootstrap(msa_ann, 2))
+        finally:
+            random.setstate(state)
+        self.assertEqual(len(reps_ann), 2)
+        for rep, rep_ann, cols in zip(reps, reps_ann, expected_cols):
+            self.assertEqual([str(r.seq) for r in rep], [str(r.seq) for r in rep_ann])
+            for rec in rep_ann:
+                self.assertEqual(rec.letter_annotations["phred_quality"], cols)
+
+    def test_bootstrap_alignment(self):
+        aln = Align.read(StringIO(">a\nACGT\n>b\nAGGT\n"), "fasta")
+        state = random.getstate()
+        try:
+            random.seed(1)
+            reps = list(Consensus.bootstrap(aln, 2))
+        finally:
+            random.setstate(state)
+        self.assertEqual(len(reps), 2)
+        for rep in reps:
+            self.assertIsInstance(rep, Align.Alignment)
+            self.assertEqual(rep.shape, (2, 4))
+
+    def test_bootstrap_same_records_as_slicing(self):
+        # Each replicate is what adding up the sliced columns gives: slicing
+        # keeps a record's id, name, description and molecule type only,
+        # keeps the class of its seq, and drops the alignment annotations.
+        records = [
+            SeqRecord(
+                Seq("ACGTAC"),
+                id="a",
+                name="na",
+                description="da",
+                annotations={"molecule_type": "DNA", "foo": 1},
+                dbxrefs=["x:1"],
+            ),
+            SeqRecord(MutableSeq("AGGTCC"), id="b"),
+            SeqRecord(Seq("TTGTCA"), id="c"),
+        ]
+        for msa in (
+            MultipleSeqAlignment(records, annotations={"tool": "x"}),
+            MultipleSeqAlignment(records[::2], annotations={"tool": "x"}),
+        ):
+            state = random.getstate()
+            try:
+                random.seed(5)
+                reps = list(Consensus.bootstrap(msa, 2.5))
+                random.seed(5)
+                expected = []
+                for i in range(3):
+                    item = None
+                    for j in range(len(msa[0])):
+                        col = random.randint(0, len(msa[0]) - 1)
+                        if item is None:
+                            item = msa[:, col : col + 1]
+                        else:
+                            item += msa[:, col : col + 1]
+                    expected.append(item)
+            finally:
+                random.setstate(state)
+            # times=2.5 still gives 3 replicates, as the while loop did
+            self.assertEqual(len(reps), 3)
+            for rep, exp in zip(reps, expected):
+                self.assertEqual(rep.annotations, {})
+                self.assertEqual(rep.annotations, exp.annotations)
+                for rec, exp_rec in zip(rep, exp):
+                    self.assertIs(type(rec.seq), type(exp_rec.seq))
+                    self.assertEqual(rec.seq, exp_rec.seq)
+                    self.assertEqual(rec.id, exp_rec.id)
+                    self.assertEqual(rec.name, exp_rec.name)
+                    self.assertEqual(rec.description, exp_rec.description)
+                    self.assertEqual(rec.annotations, exp_rec.annotations)
+                    self.assertEqual(rec.dbxrefs, exp_rec.dbxrefs)
+            self.assertEqual(reps[0][0].annotations, {"molecule_type": "DNA"})
+            self.assertEqual(reps[0][0].dbxrefs, [])
+
+    def test_bootstrap_copies_molecule_type(self):
+        # A single slice shares a molecule type that is not a str, but adding
+        # the one-column slices together copies it, so a replicate must not
+        # share it with the record it came from.
+        molecule_type = ["DNA"]
+        msa = MultipleSeqAlignment(
+            [
+                SeqRecord(
+                    Seq("ACGT"), id="a", annotations={"molecule_type": molecule_type}
+                ),
+                SeqRecord(Seq("AGGT"), id="b"),
+            ]
+        )
+        rep = next(Consensus.bootstrap(msa, 1))
+        self.assertEqual(rep[0].annotations["molecule_type"], ["DNA"])
+        self.assertIsNot(rep[0].annotations["molecule_type"], molecule_type)
+
+    def test_bootstrap_subclass_slicing(self):
+        # A subclass may change what slicing gives, so its replicates are
+        # still built by slicing and adding the columns.
+        class TaggedMSA(MultipleSeqAlignment):
+            def __getitem__(self, index):
+                result = super().__getitem__(index)
+                if isinstance(result, MultipleSeqAlignment):
+                    result.annotations["tag"] = "sliced"
+                return result
+
+        msa = TaggedMSA(
+            [SeqRecord(Seq("ACGT"), id="a"), SeqRecord(Seq("AGGT"), id="b")]
+        )
+        rep = next(Consensus.bootstrap(msa, 1))
+        self.assertEqual(rep.annotations, {"tag": "sliced"})
 
 
 if __name__ == "__main__":
