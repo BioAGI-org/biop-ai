@@ -863,6 +863,25 @@ class StringMethodTests(unittest.TestCase):
         with self.assertRaises(TranslationError):
             Seq("ATGTA?TTT").translate()
 
+    def test_translate_to_stop_at_any_codon(self):
+        """Check to_stop stops at the first stop codon wherever it falls."""
+        for k in (0, 1, 63, 64, 65, 191, 192, 193, 500):
+            for tail in ("AAA" * 300, "AAA" * 300 + "TA?", "TA?" + "AAA" * 300):
+                sequence = "GCT" * k + "TAA" + tail
+                for sequence_type in (Seq, MutableSeq):
+                    self.assertEqual(
+                        sequence_type(sequence).translate(to_stop=True), "A" * k
+                    )
+        # An ambiguous codon before the stop, and a CDS ending in its stop
+        self.assertEqual(
+            Seq("GCT" * 100 + "NNN" + "TAG" + "AAA").translate(to_stop=True),
+            "A" * 100 + "X",
+        )
+        self.assertEqual(
+            Seq("ATG" + "GCT" * 300 + "TGA").translate(to_stop=True),
+            "M" + "A" * 300,
+        )
+
     def test_MutableSeq_setitem(self):
         """Check setting sequence contents of a MutableSeq object."""
         m = MutableSeq("ABCD")

@@ -3242,16 +3242,33 @@ def _translate_str(
     n3 = n - n % 3
     fast_table = _get_fast_codon_table(codon_table)
     if fast_table is not None:
+        lookup = fast_table.__getitem__
+        parts = []
+        # With to_stop, translate in chunks that double in size, so that an
+        # early stop codon costs no more than in the codon-by-codon loop.
+        start, size = 0, 192 if to_stop else n3
         try:
-            translated = "".join(
-                map(
-                    fast_table.__getitem__,
-                    zip(sequence[0:n3:3], sequence[1:n3:3], sequence[2:n3:3]),
+            while start < n3:
+                end = min(start + size, n3)
+                chunk = "".join(
+                    map(
+                        lookup,
+                        zip(
+                            sequence[start:end:3],
+                            sequence[start + 1 : end : 3],
+                            sequence[start + 2 : end : 3],
+                        ),
+                    )
                 )
-            )
+                if to_stop and not cds and "*" in chunk:
+                    return "".join(parts) + chunk[: chunk.index("*")]
+                parts.append(chunk)
+                start = end
+                size *= 2
         except KeyError:
             pass  # e.g. an ambiguous, gap or invalid codon
         else:
+            translated = "".join(parts)
             if "*" not in translated:
                 return "M" + translated if cds else translated
             if not (to_stop or cds) and isinstance(stop_symbol, str):
