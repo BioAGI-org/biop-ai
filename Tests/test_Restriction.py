@@ -685,7 +685,7 @@ class TestSearchEdgeCases(unittest.TestCase):
         )
 
     def test_circular_boundary_wrapping_mixed_sizes(self):
-        """Test circular wrap caching across enzymes with different site sizes."""
+        """Test circular search across the origin for enzymes of different site sizes."""
         # EcoRI (size 6) wraps across the circular origin (ends with G,
         # starts with AATTC). This sequence has no BstXI site.
         seq = Seq("AATTCAAAAAGCGGCCGCAAAAAG")
@@ -902,6 +902,49 @@ class TestSearchOwnMethods(unittest.TestCase):
         RestrictionBatch([EcoRI, BamHI]).search(fseq)
         self.assertEqual(sorted(vars(fseq)), ["data", "klass", "linear", "lower"])
         self.assertEqual(pickle.loads(pickle.dumps(fseq)).extra, 42)
+
+    def test_reverse_modify_sees_earlier_results(self):
+        """Test _rev_modify runs in match order, seeing the results so far."""
+        seen = []
+
+        def rev_modify(cls, location):
+            seen.append(list(cls.results))
+            yield from EarI._rev_modify.__func__(cls, location)
+
+        enzyme = _custom_enzyme("EarI", EarI, _rev_modify=classmethod(rev_modify))
+        seq = Seq("AAAACTCTTCAAAAAGAAGAGAAAAGAAGAGAA")
+        self.assertEqual(enzyme.search(seq), [12, 12, 22])
+        self.assertEqual(seen, [[12], [12]])
+        seen.clear()
+        self.assertEqual(RestrictionBatch([enzyme]).search(seq), {enzyme: [12, 12, 22]})
+        self.assertEqual(seen, [[12], [12]])
+
+    def test_batch_search_sets_no_attribute_on_sequence(self):
+        """Test batch search works on a read-only FormattedSeq and leaves no state."""
+
+        class ReadOnlyFormattedSeq(FormattedSeq):
+            def __setattr__(self, name, value):
+                if name not in ("data", "lower", "linear", "klass"):
+                    raise AttributeError(name)
+                super().__setattr__(name, value)
+
+        batch = RestrictionBatch([EcoRI, EarI])
+        hits = batch.search(ReadOnlyFormattedSeq(self.seq))
+        self.assertEqual(hits, {EcoRI: [5], EarI: []})
+
+        # A sequence pickled by an enzyme mid-search, then circularised.
+        pickled = []
+
+        def modify(cls, location):
+            pickled.append(pickle.dumps(cls.dna))
+            yield from EcoRI._modify.__func__(cls, location)
+
+        enzyme = _custom_enzyme("EcoRI", EcoRI, _modify=classmethod(modify))
+        seq = Seq("AATTCAAAAAAAAAAGAATTCAAAAG")
+        RestrictionBatch([enzyme, EcoRI]).search(FormattedSeq(seq))
+        restored = pickle.loads(pickled[0])
+        restored.circularise()
+        self.assertEqual(EcoRI.search(restored), [17, 1])
 
     def test_matcher_cache_is_bounded(self):
         """Test the compsite matcher cache has a size limit."""

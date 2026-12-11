@@ -82,6 +82,7 @@ Notes about the diverse class of the restriction enzyme implementation::
 
 """
 
+import contextvars
 import functools
 import itertools
 import re
@@ -147,6 +148,8 @@ _ACGT_SET = frozenset("ACGT")
 # match the empty string or vary in width, so it goes to the original code.
 _FIXED_WIDTH_SITE_RE = re.compile(r"(?:[ACGT.]|\[[ACGT]+\])+")
 _DEFAULT_RE_FLAGS = re.compile("").flags
+# (FormattedSeq, {(matcher, size): starts}) while RestrictionBatch.search runs.
+_BATCH_SITE_STARTS = contextvars.ContextVar("_BATCH_SITE_STARTS", default=None)
 
 # Matcher kinds, the first item of a matcher tuple (kind, forward, reverse).
 _PAL_LITERAL = 0  # palindromic site of plain ACGT, found with str.find
@@ -238,7 +241,8 @@ def _find_regex(data, regex):
 def _run_site_matcher(data, matcher):
     """Return the match starts of a lookahead-free matcher in ``data`` (PRIVATE).
 
-    A list for a palindromic site, else a tuple of lists (forward, reverse).
+    A list for a palindromic site, else a list of (start, forward) pairs in
+    start order, ``forward`` False for a match on the reverse strand.
     """
     kind, arg1, arg2 = matcher
     if kind == _PAL_LITERAL:
@@ -246,25 +250,30 @@ def _run_site_matcher(data, matcher):
     if kind == _PAL_REGEX:
         return _find_regex(data, arg1)
     if kind == _NONPAL_LITERAL:
-        return _find_literal(data, arg1), _find_literal(data, arg2)
-    fwd = _find_regex(data, arg1)
-    rev = _find_regex(data, arg2)
-    if fwd and rev:
-        # Match original alternation `(?=(?P<A>...))|(?=(?P<A_as>...))`
-        # semantics: if both strands match at the same index, only the
-        # forward match is reported.
-        fwd_set = set(fwd)
-        rev = [s for s in rev if s not in fwd_set]
-    return fwd, rev
+        fwd = _find_literal(data, arg1)
+        rev = _find_literal(data, arg2)
+    else:
+        fwd = _find_regex(data, arg1)
+        rev = _find_regex(data, arg2)
+        if fwd and rev:
+            # Match original alternation `(?=(?P<A>...))|(?=(?P<A_as>...))`
+            # semantics: if both strands match at the same index, only the
+            # forward match is reported.
+            fwd_set = set(fwd)
+            rev = [s for s in rev if s not in fwd_set]
+    hits = [(s, True) for s in fwd]
+    hits += [(s, False) for s in rev]
+    hits.sort()
+    return hits
 
 
 def _site_starts(cls, palindromic):
     """Return the match starts of the site of ``cls`` in ``cls.dna`` (PRIVATE).
 
-    For a palindromic enzyme, a list of starts. Otherwise a tuple of lists,
-    the starts on the forward strand and those on the reverse strand.
-    During a RestrictionBatch search, enzymes with the same site and size
-    share one scan of the sequence.
+    For a palindromic enzyme, a list of starts. Otherwise a list of
+    (start, forward) pairs in match order, ``forward`` False for a match on
+    the reverse strand. During a RestrictionBatch search, enzymes with the
+    same site and size share one scan of the sequence.
     """
     fseq = cls.dna
     matcher = _site_matcher(cls, fseq, palindromic)
@@ -273,11 +282,9 @@ def _site_starts(cls, palindromic):
         if palindromic:
             return [start for start, group in siteloc]
         name = str(cls)
-        fwd, rev = [], []
-        for start, group in siteloc:
-            (fwd if group(name) else rev).append(start)
-        return fwd, rev
-    cache = fseq.__dict__.get("_batch_site_starts")
+        return [(start, bool(group(name))) for start, group in siteloc]
+    batch = _BATCH_SITE_STARTS.get()
+    cache = batch[1] if batch is not None and batch[0] is fseq else None
     key = (matcher, cls.size)
     if cache is not None and key in cache:
         return cache[key]
@@ -1161,9 +1168,19 @@ class NonPalindromic(AbstractCut):
 
         Implement the search method for non palindromic enzymes.
         """
-        fwd, rev = _site_starts(cls, False)
-        cls.on_minus = [r for s in rev for r in cls._rev_modify(s)]
-        cls.results = [r for s in fwd for r in cls._modify(s)] + cls.on_minus
+        hits = _site_starts(cls, False)
+        cls.results = []
+        modif = cls._modify
+        revmodif = cls._rev_modify
+        cls.on_minus = []
+
+        for start, forward in hits:
+            if forward:
+                cls.results += list(modif(start))
+            else:
+                cls.on_minus += list(revmodif(start))
+        cls.results += cls.on_minus
+
         if cls.results:
             cls.results.sort()
             cls._drop()
@@ -2369,11 +2386,11 @@ class RestrictionBatch(set):
         Each enzyme runs its own search. While they do, enzymes that share a
         site and size share one scan of ``fseq``, see _site_starts.
         """
-        fseq._batch_site_starts = {}
+        token = _BATCH_SITE_STARTS.set((fseq, {}))
         try:
             return {x: x.search(fseq) for x in self}
         finally:
-            vars(fseq).pop("_batch_site_starts", None)
+            _BATCH_SITE_STARTS.reset(token)
 
     def search(self, dna, linear=True):
         """Return a dic of cutting sites in the seq for the batch enzymes."""
