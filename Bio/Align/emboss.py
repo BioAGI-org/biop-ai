@@ -16,6 +16,38 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 
+def _parse_ratio_numerator(value):
+    return int(value.strip().split("/")[0])
+
+
+def _parse_stripped(value):
+    return value.strip()
+
+
+def _parse_float(value):
+    return float(value.strip())
+
+
+_METADATA_CONVERTERS = {
+    "Matrix": _parse_stripped,
+    "Gap_penalty": _parse_float,
+    "Extend_penalty": _parse_float,
+    "Identity": _parse_ratio_numerator,
+    "Similarity": _parse_ratio_numerator,
+    "Gaps": _parse_ratio_numerator,
+    "Score": _parse_float,
+    # TODO:
+    # The following are generated if the -nobrief command line
+    # argument used. We could simply calculate them from the
+    # alignment, but then we have to define what we mean by
+    # "similar". For now, simply store them as an annotation.
+    "Longest_Identity": _parse_stripped,
+    "Longest_Similarity": _parse_stripped,
+    "Shortest_Identity": _parse_stripped,
+    "Shortest_Similarity": _parse_stripped,
+}
+
+
 class AlignmentIterator(interfaces.AlignmentIterator):
     """Emboss alignment iterator.
 
@@ -60,32 +92,25 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif key == "Commandline":
                 commandline = value.strip()
 
-    def _read_next_alignment(self, stream):
-        number_of_sequences = None
+    @staticmethod
+    def _read_alignment_metadata(stream):
+        for line in stream:
+            line = line.rstrip("\r\n")
+            if not line or line.startswith("#---------------------------------------"):
+                continue
+            if line.startswith("#======================================="):
+                break
+            raise ValueError("Unexpected line: %s" % line)
+        identifiers = []
+        ncols = None
         annotations = {}
         for line in stream:
             line = line.rstrip("\r\n")
-            if not line:
-                continue
-            elif line.startswith("#---------------------------------------"):
-                # may appear between alignments
-                continue
-            elif line.startswith("#======================================="):
-                # found the alignment metadata start
-                identifiers = []
-                ncols = None
-                sequences = None
-                break
-            else:
-                raise ValueError("Unexpected line: %s" % line)
-        for line in stream:
-            line = line.rstrip("\r\n")
             if line == "#=======================================":
-                # reached the end of alignment metadata
                 break
-            elif line.strip() == "#":
+            if line.strip() == "#":
                 continue
-            elif not line.startswith("# "):
+            if not line.startswith("# "):
                 raise ValueError("Unexpected line: %s" % line)
             try:
                 key, value = line[2:].split(":", 1)
@@ -102,56 +127,74 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                         f"Expected one Aligned_sequences line per alignment, "
                         f"found a second one:\n{line}"
                     )
-                # Should now expect the record identifiers...
-                for i, line in enumerate(stream):
-                    if not line.startswith("# "):
-                        raise ValueError("Unexpected line: %s" % line)
-                    number, identifier = line[2:].split(":")
+                for i, seq_line in enumerate(stream):
+                    if not seq_line.startswith("# "):
+                        raise ValueError("Unexpected line: %s" % seq_line)
+                    number, identifier = seq_line[2:].split(":")
                     if int(number) != i + 1:
                         raise ValueError(
                             f"Expected sequence number {i + 1}, found {number.strip()} "
-                            f"in line:\n{line}"
+                            f"in line:\n{seq_line}"
                         )
                     identifiers.append(identifier.strip())
                     if len(identifiers) == number_of_sequences:
                         break
-            elif key == "Matrix":
-                annotations[key] = value.strip()
-            elif key == "Gap_penalty":
-                annotations[key] = float(value.strip())
-            elif key == "Extend_penalty":
-                annotations[key] = float(value.strip())
             elif key == "Length":
                 ncols = int(value.strip())
-            elif key == "Identity":
-                annotations[key] = int(value.strip().split("/")[0])
-            elif key == "Similarity":
-                annotations[key] = int(value.strip().split("/")[0])
-            elif key == "Gaps":
-                annotations[key] = int(value.strip().split("/")[0])
-            elif key == "Score":
-                annotations[key] = float(value.strip())
-            # TODO:
-            # The following are generated if the -nobrief command line
-            # argument used. We could simply calculate them from the
-            # alignment, but then we have to define what we mean by
-            # "similar". For now, simply store them as an annotation.
-            elif key == "Longest_Identity":
-                annotations[key] = value.strip()
-            elif key == "Longest_Similarity":
-                annotations[key] = value.strip()
-            elif key == "Shortest_Identity":
-                annotations[key] = value.strip()
-            elif key == "Shortest_Similarity":
-                annotations[key] = value.strip()
+            elif key in _METADATA_CONVERTERS:
+                annotations[key] = _METADATA_CONVERTERS[key](value)
             else:
                 raise ValueError("Failed to parse line '%s'" % line)
         else:
-            return
-        if len(identifiers) == 0:
+            return None
+        if not identifiers:
             raise ValueError("Number of sequences missing!")
         if ncols is None:
             raise ValueError("Length of alignment missing!")
+        return identifiers, ncols, annotations
+
+    def _validate_block_coords(
+        self, identifier, start, end, seq_len, prev_len, prev_start, prev_end, line
+    ):
+        if prev_len == 0 and seq_len > 0:
+            if start < end:
+                start -= 1  # Python counting
+                expected = start + seq_len
+            else:
+                end -= 1  # Python counting
+                expected = start - seq_len
+            if end != expected:
+                raise ValueError(
+                    f"Expected the coordinates of {identifier} to span "
+                    f"the {seq_len} letters in line:\n{line}"
+                )
+            return start, end
+        forward = prev_start <= prev_end
+        if self.metadata["Align_format"] == "srspair" and seq_len == 0:
+            expected_start = prev_end if forward else prev_end + 1
+            if start != expected_start or end != start:
+                raise ValueError(
+                    f"Expected a line without letters of "
+                    f"{identifier} to give its previous end "
+                    f"{expected_start} as start and end, found:"
+                    f"\n{line}"
+                )
+            return prev_start, end
+        if forward:
+            start -= 1
+            expected = start + seq_len
+        else:
+            end -= 1
+            expected = start - seq_len
+        if end != expected:
+            raise ValueError(
+                f"Expected the coordinates of {identifier} to span "
+                f"the {seq_len} letters in line:\n{line}"
+            )
+        return prev_start, end
+
+    def _read_alignment_blocks(self, stream, identifiers, ncols):
+        number_of_sequences = len(identifiers)
         sequences = [""] * number_of_sequences
         aligned_sequences = [""] * number_of_sequences
         consensus = ""
@@ -161,13 +204,9 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         index = 0
         for line in stream:
             line = line.rstrip("\r\n")
-            # parse the sequences
             if not line:
-                # empty line
                 if index == number_of_sequences:
-                    # reached the end of an alignment block
                     if column == ncols:
-                        # reached the end of the sequences
                         break
                     index = 0
                 continue
@@ -175,98 +214,48 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             if prefix == "":
                 # match line
                 consensus += line[21:71]
-            else:
-                identifier, start = prefix.split(None, 1)
-                if not identifiers[index].startswith(identifier):
-                    raise ValueError(
-                        f"Expected sequence {identifiers[index]}, found "
-                        f"{identifier} in line:\n{line}"
-                    )
-                aligned_sequence, end = line[21:].split(None, 1)
-                start = int(start)
-                end = int(end)
-                length = len(sequences[index])
-                sequence = aligned_sequence.replace("-", "")
-                if length == 0 and len(sequence) > 0:
-                    if start < end:
-                        start -= 1  # Python counting
-                        if end != start + len(sequence):
-                            raise ValueError(
-                                f"Expected the coordinates of {identifiers[index]} to span "
-                                f"the {len(sequence)} letters in line:\n{line}"
-                            )
-                    else:
-                        end -= 1  # Python counting
-                        if end != start - len(sequence):
-                            raise ValueError(
-                                f"Expected the coordinates of {identifiers[index]} to span "
-                                f"the {len(sequence)} letters in line:\n{line}"
-                            )
-                    # Record the start
-                    starts[index] = start
-                else:
-                    if starts[index] <= ends[index]:
-                        # forward strand
-                        if (
-                            self.metadata["Align_format"] == "srspair"
-                            and len(sequence) == 0
-                        ):
-                            if start != ends[index] or end != start:
-                                raise ValueError(
-                                    f"Expected a line without letters of "
-                                    f"{identifiers[index]} to give its previous end "
-                                    f"{ends[index]} as start and end, found:"
-                                    f"\n{line}"
-                                )
-                        else:
-                            start -= 1
-                            if end != start + len(sequence):
-                                raise ValueError(
-                                    f"Expected the coordinates of {identifiers[index]} to span "
-                                    f"the {len(sequence)} letters in line:\n{line}"
-                                )
-                    else:
-                        if (
-                            self.metadata["Align_format"] == "srspair"
-                            and len(sequence) == 0
-                        ):
-                            if start - 1 != ends[index] or end != start:
-                                raise ValueError(
-                                    f"Expected a line without letters of "
-                                    f"{identifiers[index]} to give its previous end "
-                                    f"{ends[index] + 1} as start and end, found:"
-                                    f"\n{line}"
-                                )
-                        else:
-                            end -= 1
-                            if end != start - len(sequence):
-                                raise ValueError(
-                                    f"Expected the coordinates of {identifiers[index]} to span "
-                                    f"the {len(sequence)} letters in line:\n{line}"
-                                )
-                # Record the end
-                ends[index] = end
-                sequences[index] += sequence
-                aligned_sequences[index] += aligned_sequence
-                if index == 0:
-                    column += len(aligned_sequence)
-                elif len(aligned_sequences[index]) != column:
-                    raise ValueError(
-                        f"Expected {column} aligned columns so far for "
-                        f"{identifiers[index]}, as for {identifiers[0]}, found "
-                        f"{len(aligned_sequences[index])}"
-                    )
-                index += 1
-        aligned_sequences = [
-            aligned_sequence.encode() for aligned_sequence in aligned_sequences
-        ]
-        sequences, coordinates = Alignment.parse_printed_alignment(aligned_sequences)
+                continue
+            identifier, start_str = prefix.split(None, 1)
+            if not identifiers[index].startswith(identifier):
+                raise ValueError(
+                    f"Expected sequence {identifiers[index]}, found "
+                    f"{identifier} in line:\n{line}"
+                )
+            aligned_sequence, end_str = line[21:].split(None, 1)
+            sequence = aligned_sequence.replace("-", "")
+            starts[index], ends[index] = self._validate_block_coords(
+                identifiers[index],
+                int(start_str),
+                int(end_str),
+                len(sequence),
+                len(sequences[index]),
+                starts[index],
+                ends[index],
+                line,
+            )
+            sequences[index] += sequence
+            aligned_sequences[index] += aligned_sequence
+            if index == 0:
+                column += len(aligned_sequence)
+            elif len(aligned_sequences[index]) != column:
+                raise ValueError(
+                    f"Expected {column} aligned columns so far for "
+                    f"{identifiers[index]}, as for {identifiers[0]}, found "
+                    f"{len(aligned_sequences[index])}"
+                )
+            index += 1
+        return aligned_sequences, starts, ends, consensus
+
+    @staticmethod
+    def _build_alignment(
+        identifiers, aligned_sequences, starts, ends, annotations, consensus
+    ):
+        encoded = [seq.encode() for seq in aligned_sequences]
+        sequences, coordinates = Alignment.parse_printed_alignment(encoded)
         records = []
-        n = len(sequences)
-        for i in range(n):
-            start = starts[i]
-            end = ends[i]
-            data = sequences[i]
+        for i, (data, identifier, start, end) in enumerate(
+            zip(sequences, identifiers, starts, ends)
+        ):
             if start == 0:
                 sequence = Seq(data)
             elif start < end:
@@ -278,11 +267,22 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 coordinates[i, :] = end - coordinates[i, :]
                 # create a partially defined sequence
                 sequence = Seq({0: data}, length=end).reverse_complement()
-            record = SeqRecord(sequence, identifiers[i])
-            records.append(record)
+            records.append(SeqRecord(sequence, identifier))
         alignment = Alignment(records, coordinates)
         if annotations:
             alignment.annotations = annotations
         if consensus:
             alignment.column_annotations = {"emboss_consensus": consensus}
         return alignment
+
+    def _read_next_alignment(self, stream):
+        metadata = self._read_alignment_metadata(stream)
+        if metadata is None:
+            return
+        identifiers, ncols, annotations = metadata
+        aligned_sequences, starts, ends, consensus = self._read_alignment_blocks(
+            stream, identifiers, ncols
+        )
+        return self._build_alignment(
+            identifiers, aligned_sequences, starts, ends, annotations, consensus
+        )
