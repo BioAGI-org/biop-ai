@@ -1549,9 +1549,10 @@ class TestQualPhredWriter(unittest.TestCase):
                 self.assertEqual(buf.getvalue(), ">np\n20 30 100\n")
 
     def test_unroundable_qualities_raise(self):
-        # Scores that round() rejects must raise, as before, not be written
-        for qualities in (np.array([True, False]), np.array([20 + 0j, 30 + 0j])):
-            with self.subTest(dtype=qualities.dtype):
+        # Scores that round() rejects must raise, as before, not be written.
+        # Python complex, not numpy: numpy 2.2 rounds complex and only warns.
+        for qualities in (np.array([True, False]), [20 + 0j, 30 + 0j]):
+            with self.subTest(qualities=qualities):
                 record = SeqRecord(
                     Seq("AC"),
                     id="bad",
@@ -1829,6 +1830,36 @@ class TestFastqQualityEncoding(unittest.TestCase):
             letter_annotations={"phred_quality": Scores("B", [20, 30])},
         )
         self.assertEqual(record.format("fastq").splitlines()[3], "II")
+
+    def test_fast_path_checks_int_by_identity(self):
+        # int subclasses whose metaclass equals int, or cannot be hashed,
+        # are still looked up by value hash as before
+        class EqualsIntMeta(type):
+            def __eq__(cls, other):
+                return other is int or type.__eq__(cls, other)
+
+            def __hash__(cls):
+                return hash(int)
+
+        class LooksLike50(int, metaclass=EqualsIntMeta):
+            def __eq__(self, other):
+                return other == 50
+
+            def __hash__(self):
+                return hash(50)
+
+        class UnhashableMeta(type):
+            __hash__ = None
+
+        class Plain(int, metaclass=UnhashableMeta):
+            pass
+
+        for score, expected in ((LooksLike50(20), "S"), (Plain(20), "5")):
+            with self.subTest(type=type(score).__name__):
+                record = SeqRecord(
+                    Seq("A"), id="r", letter_annotations={"phred_quality": [score]}
+                )
+                self.assertEqual(record.format("fastq").splitlines()[3], expected)
 
     def test_unsigned_byte_array(self):
         record = SeqRecord(

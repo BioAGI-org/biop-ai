@@ -621,7 +621,11 @@ def _encode_quality_str(
         elif qualities.typecode == "B":
             table = source.unsigned_table
     elif type(qualities) is list or type(qualities) is tuple:
-        if set(map(type, qualities)) <= {int}:
+        # Identity, not set membership: a metaclass may compare equal to int.
+        for q in qualities:
+            if type(q) is not int:
+                break
+        else:
             table = source.unsigned_table
     if table is not None:
         try:
