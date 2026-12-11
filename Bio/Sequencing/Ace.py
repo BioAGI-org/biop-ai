@@ -423,6 +423,8 @@ def _read_contig_reads(stream, line, record):
 
         read_obj = Reads(line)
         record.reads.append(read_obj)
+        if read_obj.rd is None:
+            raise ValueError("Failed to parse RD line")
         read_obj.rd.sequence = _read_sequence_block(stream)
 
         line = _next_nonblank(stream) or ""

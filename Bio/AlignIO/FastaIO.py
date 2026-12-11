@@ -163,7 +163,8 @@ class _FastaM10Parser:
         else:
             m = _extract_alignment_region(self.match_seq, self.match_tags)
         if len(q) != len(m):
-            raise ValueError(f"""\
+            raise ValueError(
+                f"""\
 Darn... amino acids vs nucleotide coordinates?
 tool: {tool}
 query_seq: {self.query_seq}
@@ -173,7 +174,8 @@ match_seq: {self.match_seq}
 match_tags: {self.match_tags}
 {m} length: {len(m)}
 handle.name: {self.handle.name}
-""")
+"""
+            )
 
         # Want to record both the query header tags, and the alignment tags.
         annotations = {**self.header_tags, **self.align_tags}
