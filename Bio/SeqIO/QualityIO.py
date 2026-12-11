@@ -559,6 +559,107 @@ def _get_phred_quality(record: SeqRecord) -> list[float] | list[int]:
         ) from None
 
 
+def _make_quality_encode_table(
+    mapping: dict[int, str],
+    *,
+    signed: bool = False,
+) -> bytes:
+    r"""Build a 256-byte translation table with ``\x00`` sentinel for unmapped values (PRIVATE)."""
+    table = bytearray(256)
+    for score, ch in mapping.items():
+        if 0 <= score <= 255:
+            table[score] = ord(ch)
+        elif signed and -128 <= score < 0:
+            table[256 + score] = ord(ch)
+    return bytes(table)
+
+
+class _QualitySource:
+    """A letter annotation a FASTQ writer can encode, with its lookups (PRIVATE).
+
+    ``convert`` turns the annotation's scores into the output's score type,
+    and is None when they are already the same type.
+    """
+
+    def __init__(
+        self,
+        key: str,
+        mapping: dict[int, str],
+        convert: Callable[[float], float] | None = None,
+    ) -> None:
+        self.key = key
+        self.mapping = mapping
+        self.convert = convert
+        self.unsigned_table = _make_quality_encode_table(mapping)
+        self.signed_table = _make_quality_encode_table(mapping, signed=True)
+
+
+@dataclass(frozen=True)
+class _FastqQualityVariant:
+    """Quality sources and limits for one FASTQ variant (PRIVATE).
+
+    The primary source takes priority if a record has both annotations.
+    """
+
+    primary: _QualitySource
+    fallback: _QualitySource
+    offset: int
+    max_score: int
+    warning_msg: str
+
+
+def _encode_quality_str(
+    qualities: Sequence[Any], source: _QualitySource, variant: _FastqQualityVariant
+) -> str:
+    """Encode a sequence of quality scores into a FASTQ ASCII string (PRIVATE)."""
+    # Fast path for exact byte arrays only (e.g. from compact=True parsing);
+    # anything else, subclasses included, takes the original route below.
+    if type(qualities) is array.array and qualities.typecode in ("b", "B"):
+        if qualities.typecode == "b":
+            table = source.signed_table
+        else:
+            table = source.unsigned_table
+        encoded = bytes(qualities).translate(table)
+        if b"\x00" not in encoded:
+            return encoded.decode("ascii")
+
+    # Try and use the precomputed mapping:
+    try:
+        return "".join(map(source.mapping.__getitem__, qualities))
+    except KeyError:
+        # Could be a float, or a None in the list, or a high value.
+        pass
+    if None in qualities:
+        raise TypeError("A quality value of None was found")
+    # This will apply the truncation at the maximum score, giving max ASCII 126.
+    # The primary and fallback sources warn from separate lines, so the default
+    # warning filter (once per message and line) reports each.
+    if source.convert is None:
+        if max(qualities) >= variant.max_score + 0.5:
+            warnings.warn(variant.warning_msg, BiopythonWarning)
+        return "".join(chr(min(126, int(round(q)) + variant.offset)) for q in qualities)
+    if max(qualities) >= variant.max_score + 0.5:
+        warnings.warn(variant.warning_msg, BiopythonWarning)
+    return "".join(
+        chr(min(126, int(round(source.convert(q))) + variant.offset)) for q in qualities
+    )
+
+
+def _get_fastq_quality_str(record: SeqRecord, variant: _FastqQualityVariant) -> str:
+    """Return a FASTQ encoded quality string for the given variant (PRIVATE)."""
+    annotations = record.letter_annotations
+    for source in (variant.primary, variant.fallback):
+        try:
+            qualities = annotations[source.key]
+        except KeyError:
+            continue
+        return _encode_quality_str(qualities, source, variant)
+    raise ValueError(
+        "No suitable quality scores found in "
+        "letter_annotations of SeqRecord (id=%s)." % record.id
+    )
+
+
 # Only map 0 to 93, we need to give a warning on truncating at 93
 _phred_to_sanger_quality_str = {
     qp: chr(min(126, qp + SANGER_SCORE_OFFSET)) for qp in range(93 + 1)
@@ -568,6 +669,15 @@ _solexa_to_sanger_quality_str = {
     qs: chr(min(126, int(round(phred_quality_from_solexa(qs)) + SANGER_SCORE_OFFSET)))
     for qs in range(-5, 93 + 1)
 }
+_SANGER_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("phred_quality", _phred_to_sanger_quality_str),
+    fallback=_QualitySource(
+        "solexa_quality", _solexa_to_sanger_quality_str, phred_quality_from_solexa
+    ),
+    offset=SANGER_SCORE_OFFSET,
+    max_score=93,
+    warning_msg="Data loss - max PHRED quality 93 in Sanger FASTQ",
+)
 
 
 def _get_sanger_quality_str(record: SeqRecord) -> str:
@@ -629,63 +739,10 @@ def _get_sanger_quality_str(record: SeqRecord) -> str:
     file (using ASCII 126, the tilde). This function will issue a warning
     in this situation.
     """
-    # TODO - This functions works and is fast, but it is also ugly
-    # and there is considerable repetition of code for the other
-    # two FASTQ variants.
-    try:
-        # These take priority (in case both Solexa and PHRED scores found)
-        qualities = record.letter_annotations["phred_quality"]
-    except KeyError:
-        # Fall back on solexa scores...
-        pass
-    else:
-        # Try and use the precomputed mapping:
-        try:
-            return "".join(_phred_to_sanger_quality_str[qp] for qp in qualities)
-        except KeyError:
-            # Could be a float, or a None in the list, or a high value.
-            pass
-        if None in qualities:
-            raise TypeError("A quality value of None was found")
-        if max(qualities) >= 93.5:
-            warnings.warn(
-                "Data loss - max PHRED quality 93 in Sanger FASTQ", BiopythonWarning
-            )
-        # This will apply the truncation at 93, giving max ASCII 126
-        return "".join(
-            chr(min(126, int(round(qp)) + SANGER_SCORE_OFFSET)) for qp in qualities
-        )
-    # Fall back on the Solexa scores...
-    try:
-        qualities = record.letter_annotations["solexa_quality"]
-    except KeyError:
-        raise ValueError(
-            "No suitable quality scores found in "
-            "letter_annotations of SeqRecord (id=%s)." % record.id
-        ) from None
-    # Try and use the precomputed mapping:
-    try:
-        return "".join(_solexa_to_sanger_quality_str[qs] for qs in qualities)
-    except KeyError:
-        # Either no PHRED scores, or something odd like a float or None
-        pass
-    if None in qualities:
-        raise TypeError("A quality value of None was found")
-    # Must do this the slow way, first converting the PHRED scores into
-    # Solexa scores:
-    if max(qualities) >= 93.5:
-        warnings.warn(
-            "Data loss - max PHRED quality 93 in Sanger FASTQ", BiopythonWarning
-        )
-    # This will apply the truncation at 93, giving max ASCII 126
-    return "".join(
-        chr(min(126, int(round(phred_quality_from_solexa(qs))) + SANGER_SCORE_OFFSET))
-        for qs in qualities
-    )
+    return _get_fastq_quality_str(record, _SANGER_QUALITY_VARIANT)
 
 
 # Only map 0 to 62, we need to give a warning on truncating at 62
-assert 62 + SOLEXA_SCORE_OFFSET == 126  # noqa: S101
 _phred_to_illumina_quality_str = {
     qp: chr(qp + SOLEXA_SCORE_OFFSET) for qp in range(62 + 1)
 }
@@ -694,6 +751,15 @@ _solexa_to_illumina_quality_str = {
     qs: chr(int(round(phred_quality_from_solexa(qs))) + SOLEXA_SCORE_OFFSET)
     for qs in range(-5, 62 + 1)
 }
+_ILLUMINA_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("phred_quality", _phred_to_illumina_quality_str),
+    fallback=_QualitySource(
+        "solexa_quality", _solexa_to_illumina_quality_str, phred_quality_from_solexa
+    ),
+    offset=SOLEXA_SCORE_OFFSET,
+    max_score=62,
+    warning_msg="Data loss - max PHRED quality 62 in Illumina FASTQ",
+)
 
 
 def _get_illumina_quality_str(record: SeqRecord) -> str:
@@ -704,71 +770,27 @@ def _get_illumina_quality_str(record: SeqRecord) -> str:
     file (using ASCII 126, the tilde). This function will issue a warning
     in this situation.
     """
-    # TODO - This functions works and is fast, but it is also ugly
-    # and there is considerable repetition of code for the other
-    # two FASTQ variants.
-    try:
-        # These take priority (in case both Solexa and PHRED scores found)
-        qualities = record.letter_annotations["phred_quality"]
-    except KeyError:
-        # Fall back on solexa scores...
-        pass
-    else:
-        # Try and use the precomputed mapping:
-        try:
-            return "".join(_phred_to_illumina_quality_str[qp] for qp in qualities)
-        except KeyError:
-            # Could be a float, or a None in the list, or a high value.
-            pass
-        if None in qualities:
-            raise TypeError("A quality value of None was found")
-        if max(qualities) >= 62.5:
-            warnings.warn(
-                "Data loss - max PHRED quality 62 in Illumina FASTQ", BiopythonWarning
-            )
-        # This will apply the truncation at 62, giving max ASCII 126
-        return "".join(
-            chr(min(126, int(round(qp)) + SOLEXA_SCORE_OFFSET)) for qp in qualities
-        )
-    # Fall back on the Solexa scores...
-    try:
-        qualities = record.letter_annotations["solexa_quality"]
-    except KeyError:
-        raise ValueError(
-            "No suitable quality scores found in "
-            "letter_annotations of SeqRecord (id=%s)." % record.id
-        ) from None
-    # Try and use the precomputed mapping:
-    try:
-        return "".join(_solexa_to_illumina_quality_str[qs] for qs in qualities)
-    except KeyError:
-        # Either no PHRED scores, or something odd like a float or None
-        pass
-    if None in qualities:
-        raise TypeError("A quality value of None was found")
-    # Must do this the slow way, first converting the PHRED scores into
-    # Solexa scores:
-    if max(qualities) >= 62.5:
-        warnings.warn(
-            "Data loss - max PHRED quality 62 in Illumina FASTQ", BiopythonWarning
-        )
-    # This will apply the truncation at 62, giving max ASCII 126
-    return "".join(
-        chr(min(126, int(round(phred_quality_from_solexa(qs))) + SOLEXA_SCORE_OFFSET))
-        for qs in qualities
-    )
+    return _get_fastq_quality_str(record, _ILLUMINA_QUALITY_VARIANT)
 
 
-# Only map 0 to 62, we need to give a warning on truncating at 62
-assert 62 + SOLEXA_SCORE_OFFSET == 126  # noqa: S101
+# Only map -5 to 62, we need to give a warning on truncating at 62
 _solexa_to_solexa_quality_str = {
     qs: chr(min(126, qs + SOLEXA_SCORE_OFFSET)) for qs in range(-5, 62 + 1)
 }
-# Only map -5 to 62, we need to give a warning on truncating at 62
+# Only map 0 to 62, we need to give a warning on truncating at 62
 _phred_to_solexa_quality_str = {
     qp: chr(min(126, int(round(solexa_quality_from_phred(qp))) + SOLEXA_SCORE_OFFSET))
     for qp in range(62 + 1)
 }
+_SOLEXA_QUALITY_VARIANT = _FastqQualityVariant(
+    primary=_QualitySource("solexa_quality", _solexa_to_solexa_quality_str),
+    fallback=_QualitySource(
+        "phred_quality", _phred_to_solexa_quality_str, solexa_quality_from_phred
+    ),
+    offset=SOLEXA_SCORE_OFFSET,
+    max_score=62,
+    warning_msg="Data loss - max Solexa quality 62 in Solexa FASTQ",
+)
 
 
 def _get_solexa_quality_str(record: SeqRecord) -> str:
@@ -779,59 +801,7 @@ def _get_solexa_quality_str(record: SeqRecord) -> str:
     file (using ASCII 126, the tilde). This function will issue a warning
     in this situation.
     """
-    # TODO - This functions works and is fast, but it is also ugly
-    # and there is considerable repetition of code for the other
-    # two FASTQ variants.
-    try:
-        # These take priority (in case both Solexa and PHRED scores found)
-        qualities = record.letter_annotations["solexa_quality"]
-    except KeyError:
-        # Fall back on PHRED scores...
-        pass
-    else:
-        # Try and use the precomputed mapping:
-        try:
-            return "".join(_solexa_to_solexa_quality_str[qs] for qs in qualities)
-        except KeyError:
-            # Could be a float, or a None in the list, or a high value.
-            pass
-        if None in qualities:
-            raise TypeError("A quality value of None was found")
-        if max(qualities) >= 62.5:
-            warnings.warn(
-                "Data loss - max Solexa quality 62 in Solexa FASTQ", BiopythonWarning
-            )
-        # This will apply the truncation at 62, giving max ASCII 126
-        return "".join(
-            chr(min(126, int(round(qs)) + SOLEXA_SCORE_OFFSET)) for qs in qualities
-        )
-    # Fall back on the PHRED scores...
-    try:
-        qualities = record.letter_annotations["phred_quality"]
-    except KeyError:
-        raise ValueError(
-            "No suitable quality scores found in "
-            "letter_annotations of SeqRecord (id=%s)." % record.id
-        ) from None
-    # Try and use the precomputed mapping:
-    try:
-        return "".join(_phred_to_solexa_quality_str[qp] for qp in qualities)
-    except KeyError:
-        # Either no PHRED scores, or something odd like a float or None
-        # or too big to be in the cache
-        pass
-    if None in qualities:
-        raise TypeError("A quality value of None was found")
-    # Must do this the slow way, first converting the PHRED scores into
-    # Solexa scores:
-    if max(qualities) >= 62.5:
-        warnings.warn(
-            "Data loss - max Solexa quality 62 in Solexa FASTQ", BiopythonWarning
-        )
-    return "".join(
-        chr(min(126, int(round(solexa_quality_from_phred(qp))) + SOLEXA_SCORE_OFFSET))
-        for qp in qualities
-    )
+    return _get_fastq_quality_str(record, _SOLEXA_QUALITY_VARIANT)
 
 
 # TODO - Default to nucleotide or even DNA?
@@ -1729,6 +1699,58 @@ class FastqPhredWriter(SequenceWriter):
         self.handle.write(self.to_string(record))
 
 
+def _phred_qualities_to_strs(qualities: Sequence[Any]) -> list[str]:
+    """Convert numeric PHRED quality scores to integer strings (PRIVATE)."""
+    try:
+        # This rounds to the nearest integer.
+        # TODO - can we record a float in a qual file?
+        return [("%i" % round(q, 0)) for q in qualities]
+    except TypeError:
+        if None in qualities:
+            raise TypeError("A quality value of None was found") from None
+        else:
+            raise
+
+
+def _wrap_qual_lines(
+    qualities_strs: list[str],
+    wrap: int,
+    *,
+    allow_exact_last: bool = False,
+) -> list[str]:
+    r"""Join quality strings with spaces and wrap them into lines (PRIVATE).
+
+    Every line ends with a newline. Lines break at spaces; a single token as
+    long as ``wrap`` or longer goes on a line of its own.
+
+    The ``allow_exact_last`` flag reproduces two quirks of the old "fast"
+    wrapping in ``QualPhredWriter.write_record`` (used when ``wrap > 5``):
+
+    - The final line may be exactly ``wrap`` characters long; every other
+      line stays shorter than ``wrap``. Without the flag (the old "safe"
+      wrapping, also used by ``to_string``), every line is shorter than
+      ``wrap``.
+    - Empty input gives one blank line, ``["\n"]``, rather than no lines.
+    """
+    if not qualities_strs:
+        return ["\n"] if allow_exact_last else []
+    data = " ".join(qualities_strs)
+    lines: list[str] = []
+    start = 0
+    end = len(data)
+    while (end - start > wrap) if allow_exact_last else (end - start >= wrap):
+        i = data.rfind(" ", start, start + wrap)
+        if i == -1:
+            # Single token >= wrap chars: emit it on its own line
+            i = data.find(" ", start)
+            if i == -1:
+                break
+        lines.append(data[start:i] + "\n")
+        start = i + 1
+    lines.append(data[start:] + "\n")
+    return lines
+
+
 class QualPhredWriter(SequenceWriter):
     """Class to write QUAL format files (using PHRED quality scores).
 
@@ -1799,25 +1821,8 @@ class QualPhredWriter(SequenceWriter):
             title = f"{id_} {description}"
         else:
             title = id_
-        lines = [f">{title}\n"]
-
-        qualities = _get_phred_quality(record)
-        try:
-            # This rounds to the nearest integer.
-            # TODO - can we record a float in a qual file?
-            qualities_strs = [("%i" % round(q, 0)) for q in qualities]
-        except TypeError:
-            if None in qualities:
-                raise TypeError("A quality value of None was found") from None
-            else:
-                raise
-
-        # Safe wrapping
-        while qualities_strs:
-            line = qualities_strs.pop(0)
-            while qualities_strs and len(line) + 1 + len(qualities_strs[0]) < 60:
-                line += " " + qualities_strs.pop(0)
-            lines.append(line + "\n")
+        qualities_strs = _phred_qualities_to_strs(_get_phred_quality(record))
+        lines = [f">{title}\n", *_wrap_qual_lines(qualities_strs, 60)]
         return "".join(lines)
 
     def write_record(self, record: SeqRecord) -> None:
@@ -1839,41 +1844,16 @@ class QualPhredWriter(SequenceWriter):
                 title = id_
         handle.write(f">{title}\n")
 
-        qualities = _get_phred_quality(record)
-        try:
-            # This rounds to the nearest integer.
-            # TODO - can we record a float in a qual file?
-            qualities_strs = [("%i" % round(q, 0)) for q in qualities]
-        except TypeError:
-            if None in qualities:
-                raise TypeError("A quality value of None was found") from None
-            else:
-                raise
-
+        qualities_strs = _phred_qualities_to_strs(_get_phred_quality(record))
         if wrap is not None and wrap > 5:
-            # Fast wrapping
-            data = " ".join(qualities_strs)
-            while True:
-                if len(data) <= wrap:
-                    self.handle.write(data + "\n")
-                    break
-                else:
-                    # By construction there must be spaces in the first X chars
-                    # (unless we have X digit or higher quality scores!)
-                    i = data.rfind(" ", 0, wrap)
-                    handle.write(data[:i] + "\n")
-                    data = data[i + 1 :]
+            handle.write(
+                "".join(_wrap_qual_lines(qualities_strs, wrap, allow_exact_last=True))
+            )
         elif wrap:
-            # Safe wrapping
-            while qualities_strs:
-                line = qualities_strs.pop(0)
-                while qualities_strs and len(line) + 1 + len(qualities_strs[0]) < wrap:
-                    line += " " + qualities_strs.pop(0)
-                handle.write(line + "\n")
+            handle.write("".join(_wrap_qual_lines(qualities_strs, wrap)))
         else:
             # No wrapping
-            data = " ".join(qualities_strs)
-            handle.write(data + "\n")
+            handle.write(" ".join(qualities_strs) + "\n")
 
 
 class FastqSolexaWriter(SequenceWriter):
