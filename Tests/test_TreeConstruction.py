@@ -666,6 +666,10 @@ class DistanceTreeConstructorTest(unittest.TestCase):
         self.assertFalse(tree1.rooted)
         self.assertEqual(tree1.root.name, "Solo")
 
+        # An empty distance matrix raises IndexError, as it always has
+        with self.assertRaises(IndexError):
+            self.constructor.nj(DistanceMatrix([]))
+
     def test_nj_ties_from_identity_distances(self):
         # Identity distances tie often, so the row sums of the distance
         # matrix must be added in the same order as before, or a tie in the

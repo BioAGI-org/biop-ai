@@ -1208,8 +1208,10 @@ class DistanceTreeConstructor(TreeConstructor):
             dm.names[min_j] = "Inner" + str(inner_count)
             del dm[min_i]
 
-        # set the last clade as one of the child of the inner_clade
-        return _nj_root(clades, inner_clade, dm[1, 0])
+        # set the last clade as one of the child of the inner_clade; read the
+        # last distance first so an empty matrix raises IndexError, as before
+        last_dist = dm[1, 0]
+        return _nj_root(clades, inner_clade, last_dist)
 
     def _nj_numpy(self, names, D):
         """Construct a Neighbor Joining tree from a float64 array (PRIVATE).
