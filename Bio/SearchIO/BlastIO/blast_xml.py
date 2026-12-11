@@ -217,8 +217,8 @@ def _extract_ids_and_descs(raw_id, raw_desc):
     # create a list of lists, each list containing an ID and description
     # or just an ID, if description is not present
     id_desc_pairs = [
-        re.split(_RE_ID_DESC_PATTERN, x, maxsplit=1)
-        for x in re.split(_RE_ID_DESC_PAIRS_PATTERN, id_desc_line)
+        _RE_ID_DESC_PATTERN.split(x, maxsplit=1)
+        for x in _RE_ID_DESC_PAIRS_PATTERN.split(id_desc_line)
     ]
     # make sure empty descriptions are added as empty strings
     # also, we return lists for compatibility reasons between Py2 and Py3
@@ -337,13 +337,14 @@ class BlastXmlParser:
                     except IndexError:
                         query_desc = ""
 
-                hit_list, key_list = [], []
+                hit_list = []
+                seen_keys = set()
                 for hit in self._parse_hit(
                     qresult_elem.find("Iteration_hits"), query_id
                 ):
                     if hit:
                         # need to keep track of hit IDs, since there could be duplicates,
-                        if hit.id in key_list:
+                        if hit.id in seen_keys:
                             warnings.warn(
                                 "Renaming hit ID %r to a BLAST-generated ID "
                                 "%r since the ID was already matched "
@@ -360,7 +361,7 @@ class BlastXmlParser:
                             for hsp in hit:
                                 hsp.hit_id = hit.blast_id
                         else:
-                            key_list.append(hit.id)
+                            seen_keys.add(hit.id)
 
                         hit_list.append(hit)
 
