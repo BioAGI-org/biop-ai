@@ -15,6 +15,7 @@ import support
 
 from Bio import BiopythonWarning
 from Bio import SeqIO
+from Bio.Data.CodonTable import ambiguous_generic_by_id
 from Bio.Data.CodonTable import CodonTable
 from Bio.Data.CodonTable import TranslationError
 from Bio.Data.IUPACData import ambiguous_dna_values
@@ -22,6 +23,7 @@ from Bio.Data.IUPACData import ambiguous_rna_values
 from Bio.Seq import _UndefinedSequenceData
 from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
+from Bio.Seq import SequenceDataAbstractBaseClass
 from Bio.Seq import translate
 from Bio.Seq import UndefinedSequenceError
 from Bio.SeqRecord import SeqRecord
@@ -707,6 +709,178 @@ class StringMethodTests(unittest.TestCase):
                     self.assertEqual(
                         list(sequence_type("").search([substring])), [(0, "")]
                     )
+
+    def test_search_edge_cases(self):
+        """Check search deduplication, tie-breaking, overlapping, and undefined sequences."""
+        for sequence_type in (Seq, MutableSeq):
+            # Overlapping matches and duplicate patterns across types
+            self.assertEqual(
+                list(sequence_type("AAAA").search(["AA", Seq("AA"), b"AA", "AAA"])),
+                [(0, "AA"), (0, "AAA"), (1, "AA"), (1, "AAA"), (2, "AA")],
+            )
+            # Tie-breaking follows first-seen order of pattern length
+            self.assertEqual(
+                list(sequence_type("CCCA").search(["AAA", "CC", "CCC"])),
+                [(0, "CCC"), (0, "CC"), (1, "CC")],
+            )
+            # Empty pattern mixed with non-empty patterns
+            self.assertEqual(
+                list(sequence_type("ABA").search(["", "A"])),
+                [(0, ""), (0, "A"), (1, ""), (2, ""), (2, "A"), (3, "")],
+            )
+            with self.assertRaises(TypeError):
+                list(sequence_type("ACGT").search([123]))
+
+        # Undefined and partially defined sequences
+        undef = Seq(None, length=4)
+        self.assertEqual(list(undef.search([])), [])
+        self.assertEqual(list(undef.search([""])), [(i, "") for i in range(5)])
+        with self.assertRaises(UndefinedSequenceError):
+            list(undef.search(["A"]))
+        partial = Seq({0: "AC"}, length=5)
+        it = partial.search(["AC"])
+        self.assertEqual(next(it), (0, "AC"))
+        with self.assertRaises(UndefinedSequenceError):
+            next(it)
+
+    def test_search_undecodable_bytes_pattern(self):
+        """Check a non-UTF-8 bytes pattern raises only when it matches."""
+        for sequence_type in (Seq, MutableSeq):
+            self.assertEqual(list(sequence_type("ACGT").search([b"\xff"])), [])
+            self.assertEqual(
+                list(sequence_type("ACACC").search(["", b"A\xc3"])),
+                [(i, "") for i in range(6)],
+            )
+            matches = sequence_type(b"A\xffC").search(["A", b"\xff"])
+            self.assertEqual(next(matches), (0, "A"))
+            with self.assertRaises(UnicodeDecodeError):
+                next(matches)
+        with self.assertRaises(UndefinedSequenceError):
+            list(Seq({0: "AC"}, length=6).search([b"\xff"]))
+
+    def test_search_mutableseq_sees_later_edits(self):
+        """Check MutableSeq.search compares the current contents at each step."""
+        sequence = MutableSeq("ACC")
+        matches = sequence.search(["A", "CC"])
+        self.assertEqual(next(matches), (0, "A"))
+        sequence[1] = "T"
+        self.assertEqual(list(matches), [])
+
+    def test_search_lazy_data_not_read_whole(self):
+        """Check search reads lazy sequence data a window at a time."""
+
+        class LazyData(SequenceDataAbstractBaseClass):
+            def __init__(self, data):
+                self.data = data
+                self.longest_read = 0
+                super().__init__()
+
+            def __len__(self):
+                return len(self.data)
+
+            def __getitem__(self, key):
+                value = self.data[key]
+                if isinstance(key, slice):
+                    self.longest_read = max(self.longest_read, len(value))
+                return value
+
+        data = LazyData(b"AC" + b"G" * 1000)
+        matches = Seq(data).search(["AC"])
+        self.assertEqual(next(matches), (0, "AC"))
+        self.assertEqual(data.longest_read, 2)
+
+    def test_translate_after_builtin_table_edit(self):
+        """Check translate follows in-place edits to a built-in codon table."""
+        table = ambiguous_generic_by_id[1]
+        self.assertEqual(str(Seq("ATGAAA").translate(to_stop=True)), "MK")
+        # Drop any cached lookup, so the edit below is what the table returns
+        table.forward_table._cache.pop("AAA", None)
+        table.forward_table.forward_table["AAA"] = "Q"
+        table.stop_codons.append("ATG")
+        try:
+            with warnings.catch_warnings():
+                # ATG now codes for both M and STOP
+                warnings.simplefilter("ignore", BiopythonWarning)
+                self.assertEqual(str(Seq("AAA").translate()), "Q")
+            with self.assertRaises(ValueError):
+                Seq("ATGAAA").translate(to_stop=True)
+        finally:
+            table.stop_codons.remove("ATG")
+            table.forward_table.forward_table["AAA"] = "K"
+            table.forward_table._cache.pop("AAA", None)
+        self.assertEqual(str(Seq("ATGAAA").translate(to_stop=True)), "MK")
+
+    def test_translate_stop_symbol_used_only_for_stops(self):
+        """Check stop_symbol is only used, and only checked, at a stop codon."""
+        self.assertEqual(str(Seq("ATG").translate(stop_symbol=[])), "M")
+        with self.assertRaises(TypeError):
+            Seq("ATGTAA").translate(stop_symbol=[])
+        self.assertEqual(str(Seq("ATGTAA").translate(stop_symbol="STOP")), "MSTOP")
+
+    def test_translate_fast_path_and_fallbacks(self):
+        """Check translate fast path and slow-path fallbacks agree across options."""
+        # Lowercase, custom stop_symbol, gap, to_stop, cds, dual-coding
+        self.assertEqual(str(Seq("atgttttaa").translate()), "MF*")
+        self.assertEqual(str(Seq("atgttttaa").translate(stop_symbol="@")), "MF@")
+        self.assertEqual(str(Seq("atgttttaa").translate(to_stop=True)), "MF")
+        self.assertEqual(str(Seq("atgttttaa").translate(cds=True)), "MF")
+        self.assertEqual(str(Seq("ATGTAA").translate(cds=True)), "M")
+        self.assertEqual(str(Seq("ATG---TTT").translate(gap="-")), "M-F")
+        self.assertEqual(str(Seq("ATGTTT---TAA").translate(gap="-")), "MF-*")
+        self.assertEqual(str(Seq("ATG---TAA").translate(gap="-", cds=True)), "M-")
+        # Ambiguous codon triggers fallback and preserves pos_stop / X
+        self.assertEqual(str(Seq("ATGTANTTT").translate()), "MXF")
+        # Dual-coding table (28: TAA/TAG/TGA code for Q/W as well as STOP)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", BiopythonWarning)
+            self.assertEqual(str(Seq("ATGTAATAG").translate(table=28)), "MQQ")
+            self.assertEqual(str(Seq("ATGTAATAG").translate(table=28, cds=True)), "MQ")
+        with self.assertRaises(ValueError):
+            Seq("ATGTAATAG").translate(table=28, to_stop=True)
+        # Ambiguous stop codons the table resolves to an amino acid (or X)
+        # in dual-coding tables 28 and 31 are not translated as stops
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", BiopythonWarning)
+            self.assertEqual(str(Seq("TARTRAUAR").translate(table=28)), "QXQ")
+            self.assertEqual(str(Seq("tartra").translate(table=28)), "QX")
+            self.assertEqual(
+                str(Seq("TARTRA").translate(table=28, stop_symbol="@")), "QX"
+            )
+            self.assertEqual(str(Seq("TAR").translate(table=31)), "E")
+            # Every listed stop codon of every table, one codon at a time
+            for table_id, table in ambiguous_generic_by_id.items():
+                for codon in table.stop_codons:
+                    if codon in table.forward_table:
+                        expected = table.forward_table[codon]
+                    else:
+                        expected = "@"
+                    with self.subTest(table=table_id, codon=codon):
+                        self.assertEqual(
+                            str(Seq(codon).translate(table=table_id, stop_symbol="@")),
+                            expected,
+                        )
+        # Invalid codon still raises TranslationError
+        with self.assertRaises(TranslationError):
+            Seq("ATGTA?TTT").translate()
+
+    def test_translate_to_stop_at_any_codon(self):
+        """Check to_stop stops at the first stop codon wherever it falls."""
+        for k in (0, 1, 63, 64, 65, 191, 192, 193, 500):
+            for tail in ("AAA" * 300, "AAA" * 300 + "TA?", "TA?" + "AAA" * 300):
+                sequence = "GCT" * k + "TAA" + tail
+                for sequence_type in (Seq, MutableSeq):
+                    self.assertEqual(
+                        sequence_type(sequence).translate(to_stop=True), "A" * k
+                    )
+        # An ambiguous codon before the stop, and a CDS ending in its stop
+        self.assertEqual(
+            Seq("GCT" * 100 + "NNN" + "TAG" + "AAA").translate(to_stop=True),
+            "A" * 100 + "X",
+        )
+        self.assertEqual(
+            Seq("ATG" + "GCT" * 300 + "TGA").translate(to_stop=True),
+            "M" + "A" * 300,
+        )
 
     def test_MutableSeq_setitem(self):
         """Check setting sequence contents of a MutableSeq object."""

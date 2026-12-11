@@ -9,6 +9,9 @@
 
 import math
 
+from Bio.Seq import MutableSeq
+from Bio.Seq import Seq
+
 
 def lcc_mult(seq, wsize):
     """Calculate Local Composition Complexity (LCC) values over sliding window.
@@ -24,13 +27,18 @@ def lcc_mult(seq, wsize):
     value of previous window as a base to compute the next one.
     """
     l4 = math.log(4)
-    seq = seq.upper()
-    tamseq = len(seq)
-    compone = [0]
-    lccsal = []
-    for i in range(wsize):
-        compone.append(((i + 1) / wsize) * math.log((i + 1) / wsize) / l4)
-    window = seq[0:wsize]
+    s = seq.upper()
+    if not s or wsize < 1:
+        # No first window to slide from: the IndexError the sequence's own
+        # indexing gives, as before
+        s[:0][0]
+    if isinstance(s, (Seq, MutableSeq)):
+        # Faster to slice and iterate; one letter per byte, as indexing gives
+        s = bytes(s).decode("latin-1")
+    compone = [0] + [
+        ((i + 1) / wsize) * math.log((i + 1) / wsize) / l4 for i in range(wsize)
+    ]
+    window = s[:wsize]
     cant_a = window.count("A")
     cant_c = window.count("C")
     cant_t = window.count("T")
@@ -39,81 +47,47 @@ def lcc_mult(seq, wsize):
     term_c = compone[cant_c]
     term_t = compone[cant_t]
     term_g = compone[cant_g]
-    lccsal.append(-(term_a + term_c + term_t + term_g))
-    tail = seq[0]
-    for x in range(tamseq - wsize):
-        window = seq[x + 1 : wsize + x + 1]
-        if tail == window[-1]:
-            lccsal.append(lccsal[-1])
-        elif tail == "A":
+    lcc = -(term_a + term_c + term_t + term_g)
+    lccsal = [lcc]
+    append = lccsal.append
+    for out_base, in_base in zip(s, s[wsize:]):
+        if out_base == in_base:
+            append(lcc)
+            continue
+        if out_base == "A":
             cant_a -= 1
-            if window.endswith("C"):
-                cant_c += 1
-                term_a = compone[cant_a]
-                term_c = compone[cant_c]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("T"):
-                cant_t += 1
-                term_a = compone[cant_a]
-                term_t = compone[cant_t]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("G"):
-                cant_g += 1
-                term_a = compone[cant_a]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-        elif tail == "C":
+        elif out_base == "C":
             cant_c -= 1
-            if window.endswith("A"):
-                cant_a += 1
-                term_a = compone[cant_a]
-                term_c = compone[cant_c]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("T"):
-                cant_t += 1
-                term_c = compone[cant_c]
-                term_t = compone[cant_t]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("G"):
-                cant_g += 1
-                term_c = compone[cant_c]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-        elif tail == "T":
+        elif out_base == "T":
             cant_t -= 1
-            if window.endswith("A"):
-                cant_a += 1
-                term_a = compone[cant_a]
-                term_t = compone[cant_t]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("C"):
-                cant_c += 1
-                term_c = compone[cant_c]
-                term_t = compone[cant_t]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("G"):
-                cant_g += 1
-                term_t = compone[cant_t]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-        elif tail == "G":
+        elif out_base == "G":
             cant_g -= 1
-            if window.endswith("A"):
-                cant_a += 1
-                term_a = compone[cant_a]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("C"):
-                cant_c += 1
-                term_c = compone[cant_c]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-            elif window.endswith("T"):
-                cant_t += 1
-                term_t = compone[cant_t]
-                term_g = compone[cant_g]
-                lccsal.append(-(term_a + term_c + term_t + term_g))
-        tail = window[0]
+        else:
+            continue
+        if in_base == "A":
+            cant_a += 1
+            term_a = compone[cant_a]
+        elif in_base == "C":
+            cant_c += 1
+            term_c = compone[cant_c]
+        elif in_base == "T":
+            cant_t += 1
+            term_t = compone[cant_t]
+        elif in_base == "G":
+            cant_g += 1
+            term_g = compone[cant_g]
+        else:
+            continue
+        if out_base == "A":
+            term_a = compone[cant_a]
+        elif out_base == "C":
+            term_c = compone[cant_c]
+        elif out_base == "T":
+            term_t = compone[cant_t]
+        else:
+            term_g = compone[cant_g]
+        lcc = -(term_a + term_c + term_t + term_g)
+        append(lcc)
     return lccsal
 
 
@@ -132,21 +106,10 @@ def lcc_simp(seq):
     wsize = len(seq)
     seq = seq.upper()
     l4 = math.log(4)
-    # Check to avoid calculating the log of 0.
-    if "A" not in seq:
-        term_a = 0
-    else:
-        term_a = (seq.count("A") / wsize) * math.log(seq.count("A") / wsize) / l4
-    if "C" not in seq:
-        term_c = 0
-    else:
-        term_c = (seq.count("C") / wsize) * math.log(seq.count("C") / wsize) / l4
-    if "T" not in seq:
-        term_t = 0
-    else:
-        term_t = (seq.count("T") / wsize) * math.log(seq.count("T") / wsize) / l4
-    if "G" not in seq:
-        term_g = 0
-    else:
-        term_g = (seq.count("G") / wsize) * math.log(seq.count("G") / wsize) / l4
-    return -(term_a + term_c + term_t + term_g)
+    total = 0
+    for base in ("A", "C", "T", "G"):
+        count = seq.count(base)
+        if count:
+            freq = count / wsize
+            total += freq * math.log(freq) / l4
+    return -total

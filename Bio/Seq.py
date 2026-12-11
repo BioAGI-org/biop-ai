@@ -18,6 +18,7 @@ See also the Seq_ wiki and the chapter in our Tutorial_.
 """
 
 import collections
+import heapq
 import numbers
 import warnings
 from abc import ABC
@@ -1115,7 +1116,7 @@ class _SeqAbstractBaseClass(ABC):
         34 CCC
         35 CC
         """
-        subdict = collections.defaultdict(set)
+        subdict: dict[int, set[bytes]] = collections.defaultdict(set)
         for index, sub in enumerate(subs):
             if isinstance(sub, (_SeqAbstractBaseClass, bytearray)):
                 sub = bytes(sub)
@@ -1128,13 +1129,56 @@ class _SeqAbstractBaseClass(ABC):
                 )
             length = len(sub)
             subdict[length].add(sub)
-        for start in range(len(self) + 1):
-            for length, subs in subdict.items():
-                stop = start + length
-                for sub in subs:
-                    if self._data[start:stop] == sub:
-                        yield (start, sub.decode())
-                        break
+        data = self._data
+        if not isinstance(data, bytes):
+            # A MutableSeq can change between yields, and lazy or undefined
+            # data is read only as far as needed, so compare live slices.
+            for start in range(len(self) + 1):
+                for length, sub_set in subdict.items():
+                    stop = start + length
+                    for sub in sub_set:
+                        if self._data[start:stop] == sub:
+                            yield (start, sub.decode())
+                            break
+            return
+        # One bytes.find cursor per pattern, merged by position and then by
+        # the order in which each pattern length was first seen, as above.
+        # Patterns are decoded only when a match is yielded, as above.
+        patterns = [
+            (order, sub)
+            for order, sub_set in enumerate(subdict.values())
+            for sub in sub_set
+        ]
+        n = len(data)
+        find = data.find
+        if len(patterns) == 1:
+            _, sub = patterns[0]
+            pos = find(sub, 0)
+            while pos != -1:
+                yield (pos, sub.decode())
+                next_pos = pos + 1
+                if next_pos > n:
+                    break
+                pos = find(sub, next_pos)
+            return
+        heap: list[tuple[int, int, bytes]] = []
+        for order, sub in patterns:
+            pos = find(sub, 0)
+            if pos != -1:
+                heap.append((pos, order, sub))
+        heapq.heapify(heap)
+        heappop = heapq.heappop
+        heapreplace = heapq.heapreplace
+        while heap:
+            pos, order, sub = heap[0]
+            yield (pos, sub.decode())
+            next_pos = pos + 1
+            if next_pos <= n:
+                nxt = find(sub, next_pos)
+                if nxt != -1:
+                    heapreplace(heap, (nxt, order, sub))
+                    continue
+            heappop(heap)
 
     def startswith(
         self,
@@ -1794,7 +1838,7 @@ class _SeqAbstractBaseClass(ABC):
             return Seq(None, n // 3)  # type: ignore[return-value]  # only a Seq is undefined
 
         return self.__class__(
-            _translate_str(str(self), table, stop_symbol, to_stop, cds, gap=gap)
+            _translate_str(data, table, stop_symbol, to_stop, cds, gap=gap)
         )
 
     def complement(self: _SeqT, inplace: bool = False) -> _SeqT:
@@ -2994,6 +3038,56 @@ def back_transcribe(rna: str | Seq | MutableSeq) -> str | Seq:
         return rna.replace("U", "T").replace("u", "t")
 
 
+# Built-in table id -> (forward codons, stop codons, tuple-keyed codon dict)
+_FAST_CODON_TABLES: dict[
+    int, tuple[dict[str, str], list[str], dict[tuple[str, str, str], str] | None]
+] = {}
+
+
+def _get_fast_codon_table(
+    codon_table: CodonTable.CodonTable,
+) -> dict[tuple[str, str, str], str] | None:
+    """Return a tuple-keyed codon dict for an unmodified built-in table (PRIVATE).
+
+    Stop codons map to "*", for the caller to replace with its stop symbol.
+    Returns None for any other table, or once a built-in table's codons or
+    stop codons are edited in place, so those use the codon-by-codon loop.
+    """
+    table_id = getattr(codon_table, "id", None)
+    if (
+        table_id is None
+        or CodonTable.ambiguous_generic_by_id.get(table_id) is not codon_table
+    ):
+        return None
+    forward_table = codon_table.forward_table
+    if isinstance(forward_table, CodonTable.AmbiguousForwardTable):
+        base_forward = forward_table.forward_table
+    elif type(forward_table) is dict:
+        base_forward = forward_table
+    else:
+        return None
+    stop_codons = codon_table.stop_codons
+    cached = _FAST_CODON_TABLES.get(table_id)
+    if cached is not None:
+        if cached[0] == base_forward and cached[1] == stop_codons:
+            return cached[2]
+        return None
+    fast_table: dict[tuple[str, str, str], str] = {}
+    for codon in stop_codons:
+        # A stop codon the full table can resolve (e.g. TAR in the
+        # dual-coding table 28) translates to its amino acid, as in the
+        # slow path below, which tries forward_table before stop_codons.
+        if len(codon) == 3 and codon not in forward_table:
+            fast_table[(codon[0], codon[1], codon[2])] = "*"
+    for codon, aa in base_forward.items():
+        if len(codon) == 3:
+            fast_table[(codon[0], codon[1], codon[2])] = aa
+    # An amino acid "*" would be taken for a stop codon
+    result = None if "*" in base_forward.values() else fast_table
+    _FAST_CODON_TABLES[table_id] = (dict(base_forward), list(stop_codons), result)
+    return result
+
+
 def _translate_str(
     sequence: str,
     table: str | int | CodonTable.CodonTable,
@@ -3096,14 +3190,6 @@ def _translate_str(
     amino_acids = []
     forward_table = codon_table.forward_table
     stop_codons = codon_table.stop_codons
-    if codon_table.nucleotide_alphabet is not None:
-        valid_letters = set(codon_table.nucleotide_alphabet.upper())
-    else:
-        # Assume the worst case, ambiguous DNA or RNA:
-        valid_letters = set(
-            IUPACData.ambiguous_dna_letters.upper()
-            + IUPACData.ambiguous_rna_letters.upper()
-        )
     n = len(sequence)
 
     # Check for tables with 'ambiguous' (dual-coding) stop codons:
@@ -3153,7 +3239,50 @@ def _translate_str(
         elif len(gap) > 1:
             raise ValueError("Gap character should be a single character string.")
 
-    for i in range(0, n - n % 3, 3):
+    n3 = n - n % 3
+    resume = 0
+    # Below about 20 codons the codon-by-codon loop is quicker
+    fast_table = _get_fast_codon_table(codon_table) if n3 >= 60 else None
+    if fast_table is not None:
+        lookup = fast_table.__getitem__
+        parts: list[str] = []
+        # Translate in chunks that double in size, so that an early stop
+        # codon (with to_stop) or an ambiguous codon costs little extra.
+        start, size = 0, 48
+        try:
+            while start < n3:
+                end = min(start + size, n3)
+                chunk = "".join(
+                    map(
+                        lookup,
+                        zip(
+                            sequence[start:end:3],
+                            sequence[start + 1 : end : 3],
+                            sequence[start + 2 : end : 3],
+                        ),
+                    )
+                )
+                if to_stop and not cds and "*" in chunk:
+                    return "".join(parts) + chunk[: chunk.index("*")]
+                parts.append(chunk)
+                start = end
+                size *= 2
+        except KeyError:
+            # e.g. an ambiguous, gap or invalid codon: go on codon by codon
+            # from this chunk, keeping the chunks before it if stop-free
+            done = "".join(parts)
+            if "*" not in done:
+                amino_acids.append(done)
+                resume = start
+        else:
+            translated = "".join(parts)
+            if "*" not in translated:
+                return "M" + translated if cds else translated
+            if not (to_stop or cds) and isinstance(stop_symbol, str):
+                return translated.replace("*", stop_symbol)
+
+    valid_letters: set[str] | None = None
+    for i in range(resume, n3, 3):
         codon = sequence[i : i + 3]
         try:
             amino_acids.append(forward_table[codon])
@@ -3166,16 +3295,26 @@ def _translate_str(
                 if to_stop:
                     break
                 amino_acids.append(stop_symbol)
-            elif valid_letters.issuperset(set(codon)):
-                # Possible stop codon (e.g. NNN or TAN)
-                amino_acids.append(pos_stop)
-            elif gap is not None and codon == gap * 3:
-                # Gapped translation
-                amino_acids.append(gap)
             else:
-                raise CodonTable.TranslationError(
-                    f"Codon '{codon}' is invalid"
-                ) from None
+                if valid_letters is None:
+                    if codon_table.nucleotide_alphabet is not None:
+                        valid_letters = set(codon_table.nucleotide_alphabet.upper())
+                    else:
+                        # Assume the worst case, ambiguous DNA or RNA:
+                        valid_letters = set(
+                            IUPACData.ambiguous_dna_letters.upper()
+                            + IUPACData.ambiguous_rna_letters.upper()
+                        )
+                if valid_letters.issuperset(set(codon)):
+                    # Possible stop codon (e.g. NNN or TAN)
+                    amino_acids.append(pos_stop)
+                elif gap is not None and codon == gap * 3:
+                    # Gapped translation
+                    amino_acids.append(gap)
+                else:
+                    raise CodonTable.TranslationError(
+                        f"Codon '{codon}' is invalid"
+                    ) from None
     return "".join(amino_acids)
 
 
