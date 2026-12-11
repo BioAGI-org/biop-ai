@@ -21,6 +21,66 @@ from Bio.Align import interfaces
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
+_ALIGNMENT_ANNOTATIONS = {
+    "% identity": float,
+    "mismatches": int,
+    "gap opens": int,
+    "evalue": float,
+    "bit score": float,
+    "identical": int,
+    "positives": int,
+    "gaps": int,
+    "% positives": float,
+    "% hsp coverage": float,
+    "query/sbjct frames": str,
+}
+
+_QUERY_ANNOTATIONS = {
+    "query gi": ("gi", str),
+    "query acc.": ("acc.", str),
+    "query frame": ("frame", str),
+}
+
+_TARGET_ANNOTATIONS = {
+    "subject ids": ("ids", str),
+    "subject gi": ("gi", str),
+    "subject gis": ("gis", str),
+    "subject acc.": ("acc.", str),
+    "subject accs.": ("accs.", str),
+    "subject tax ids": ("tax ids", str),
+    "subject sci names": ("sci names", str),
+    "subject com names": ("com names", str),
+    "subject blast names": ("blast names", str),
+    "subject super kingdoms": ("super kingdoms", str),
+    "subject title": ("title", str),
+    "subject titles": ("titles", str),
+    "subject strand": ("strand", str),
+    "% subject coverage": ("% coverage", float),
+    "sbjct frame": ("frame", str),
+}
+
+_RECORD_FIELDS = {
+    "subject id": ("target_id", str),
+    "alignment length": ("alignment_length", int),
+    "q. start": ("query_start", int),
+    "q. end": ("query_end", int),
+    "s. start": ("target_start", int),
+    "s. end": ("target_end", int),
+    "subject length": ("target_length", int),
+    "query seq": ("query_sequence", str),
+    "subject seq": ("target_sequence", str),
+    "score": ("score", int),
+}
+
+
+def _to_zero_based(start, end):
+    if start is not None and end is not None:
+        if start < end:
+            start -= 1
+        else:
+            end -= 1
+    return start, end
+
 
 class State(enum.Enum):
     """Enumerate alignment states needed when parsing a BTOP string."""
@@ -138,161 +198,113 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 self._parse_header(stream, line)
             else:
                 break
-        alignment_length = None
-        identical = None
-        btop = None
-        cigar = None
-        score = None
-        query_id = None
-        target_id = None
-        query_start = None
-        query_end = None
-        target_start = None
-        target_end = None
-        query_sequence = None
-        target_sequence = None
-        target_length = None
-        coordinates = None
-        query_size = self._query_size
+        parsed, annotations, query_annotations, target_annotations = (
+            self._parse_columns(line)
+        )
+        program = self.metadata["Program"]
+        coordinates = parsed["coordinates"]
+        if coordinates is None and parsed["alignment_length"] is not None:
+            annotations["alignment length"] = parsed["alignment_length"]
+            # otherwise, get it from alignment.shape
+        parsed["query_start"], parsed["query_end"] = _to_zero_based(
+            parsed["query_start"], parsed["query_end"]
+        )
+        parsed["target_start"], parsed["target_end"] = _to_zero_based(
+            parsed["target_start"], parsed["target_end"]
+        )
+        self._apply_coordinates(
+            coordinates, program, parsed, query_annotations, target_annotations
+        )
+        query = self._build_query_record(program, parsed, query_annotations)
+        target = self._build_target_record(program, parsed, target_annotations)
+        alignment = Alignment([target, query], coordinates)
+        alignment.annotations = annotations
+        if parsed["score"] is not None:
+            alignment.score = parsed["score"]
+        return alignment
+
+    def _parse_columns(self, line):
         columns = line.split("\t")
         if len(columns) != len(self._fields):
             raise ValueError(
                 f"Expected {len(self._fields)} columns, as named in the Fields "
                 f"header line, found {len(columns)} in line:\n{line}"
             )
+        parsed = {
+            "alignment_length": None,
+            "score": None,
+            "query_id": None,
+            "target_id": None,
+            "query_start": None,
+            "query_end": None,
+            "target_start": None,
+            "target_end": None,
+            "query_sequence": None,
+            "target_sequence": None,
+            "target_length": None,
+            "coordinates": None,
+            "query_size": self._query_size,
+        }
         annotations = {}
         query_annotations = {}
         target_annotations = {}
         for column, field in zip(columns, self._fields):
-            if field == "query id":
-                query_id = column
-                if self._query_id is not None and query_id != self._query_id:
+            if field in _ALIGNMENT_ANNOTATIONS:
+                annotations[field] = _ALIGNMENT_ANNOTATIONS[field](column)
+            elif field in _QUERY_ANNOTATIONS:
+                key, conv = _QUERY_ANNOTATIONS[field]
+                query_annotations[key] = conv(column)
+            elif field in _TARGET_ANNOTATIONS:
+                key, conv = _TARGET_ANNOTATIONS[field]
+                target_annotations[key] = conv(column)
+            elif field in _RECORD_FIELDS:
+                key, conv = _RECORD_FIELDS[field]
+                parsed[key] = conv(column)
+            elif field == "query id":
+                parsed["query_id"] = column
+                if self._query_id is not None and column != self._query_id:
                     raise ValueError(
                         f"Expected query id {self._query_id}, as named in the "
-                        f"Query header line, found {query_id}"
+                        f"Query header line, found {column}"
                     )
-            elif field == "subject id":
-                target_id = column
-            elif field == "% identity":
-                annotations[field] = float(column)
-            elif field == "alignment length":
-                alignment_length = int(column)
-            elif field == "mismatches":
-                annotations[field] = int(column)
-            elif field == "gap opens":
-                annotations[field] = int(column)
-            elif field == "q. start":
-                query_start = int(column)
-            elif field == "q. end":
-                query_end = int(column)
-            elif field == "s. start":
-                target_start = int(column)
-            elif field == "s. end":
-                target_end = int(column)
-            elif field == "evalue":
-                annotations["evalue"] = float(column)
-            elif field == "bit score":
-                annotations["bit score"] = float(column)
-            elif field == "BTOP":
-                coordinates = self.parse_btop(column)
-            elif field == "aln_code":
-                coordinates = self.parse_cigar(column)
-            elif field == "query gi":
-                query_annotations["gi"] = column
-            elif field == "query acc.":
-                query_annotations["acc."] = column
             elif field == "query acc.ver":
                 query_annotations["acc.ver"] = column
-                if query_id is None:
-                    query_id = column
+                if parsed["query_id"] is None:
+                    parsed["query_id"] = column
+            elif field == "subject acc.ver":
+                target_annotations["acc.ver"] = column
+                if parsed["target_id"] is None:
+                    parsed["target_id"] = column
             elif field == "query length":
+                query_size = parsed["query_size"]
                 if query_size is None:
-                    query_size = int(column)
+                    parsed["query_size"] = int(column)
                 elif int(column) != query_size:
                     raise ValueError(
                         f"Expected query length {query_size}, as given in the "
                         f"Query header line, found {column}"
                     )
-            elif field == "subject ids":
-                target_annotations["ids"] = column
-            elif field == "subject gi":
-                target_annotations["gi"] = column
-            elif field == "subject gis":
-                target_annotations["gis"] = column
-            elif field == "subject acc.":
-                target_annotations["acc."] = column
-            elif field == "subject accs.":
-                target_annotations["accs."] = column
-            elif field == "subject tax ids":
-                target_annotations["tax ids"] = column
-            elif field == "subject sci names":
-                target_annotations["sci names"] = column
-            elif field == "subject com names":
-                target_annotations["com names"] = column
-            elif field == "subject blast names":
-                target_annotations["blast names"] = column
-            elif field == "subject super kingdoms":
-                target_annotations["super kingdoms"] = column
-            elif field == "subject title":
-                target_annotations["title"] = column
-            elif field == "subject titles":
-                target_annotations["titles"] = column
-            elif field == "subject strand":
-                target_annotations["strand"] = column
-            elif field == "% subject coverage":
-                target_annotations["% coverage"] = float(column)
-            elif field == "subject acc.ver":
-                target_annotations["acc.ver"] = column
-                if target_id is None:
-                    target_id = column
-            elif field == "subject length":
-                target_length = int(column)
-            elif field == "query seq":
-                query_sequence = column
-            elif field == "subject seq":
-                target_sequence = column
-            elif field == "score":
-                score = int(column)
-            elif field == "identical":
-                identical = int(column)
-                annotations[field] = identical
-            elif field == "positives":
-                annotations[field] = int(column)
-            elif field == "gaps":
-                annotations[field] = int(column)
-            elif field == "% positives":
-                annotations[field] = float(column)
-            elif field == "% hsp coverage":
-                annotations[field] = float(column)
-            elif field == "query/sbjct frames":
-                annotations[field] = column
-            elif field == "query frame":
-                query_annotations["frame"] = column
-            elif field == "sbjct frame":
-                target_annotations["frame"] = column
+            elif field == "BTOP":
+                parsed["coordinates"] = self.parse_btop(column)
+            elif field == "aln_code":
+                parsed["coordinates"] = self.parse_cigar(column)
             else:
                 raise ValueError("Unexpected field '%s'" % field)
-        program = self.metadata["Program"]
-        if coordinates is None:
-            if alignment_length is not None:
-                annotations["alignment length"] = alignment_length
-                # otherwise, get it from alignment.shape
-        if query_start is not None and query_end is not None:
-            if query_start < query_end:
-                query_start -= 1
-            else:
-                query_end -= 1
-        if target_start is not None and target_end is not None:
-            if target_start < target_end:
-                target_start -= 1
-            else:
-                target_end -= 1
+        return parsed, annotations, query_annotations, target_annotations
+
+    def _apply_coordinates(
+        self, coordinates, program, parsed, query_annotations, target_annotations
+    ):
+        query_start = parsed["query_start"]
+        query_end = parsed["query_end"]
+        target_start = parsed["target_start"]
+        target_end = parsed["target_end"]
         if coordinates is None or program in ("BLASTX", "TBLASTX"):
             if query_start is not None:
                 query_annotations["start"] = query_start
             if query_end is not None:
                 query_annotations["end"] = query_end
-        elif coordinates is not None:
+        else:
             if query_start < query_end:
                 coordinates[1, :] += query_start
             else:
@@ -303,13 +315,17 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 target_annotations["start"] = target_start
             if target_end is not None:
                 target_annotations["end"] = target_end
-        elif coordinates is not None:
+        else:
             coordinates[0, :] += target_start
+
+    def _build_query_record(self, program, parsed, query_annotations):
+        query_sequence = parsed["query_sequence"]
+        query_size = parsed["query_size"]
+        query_start = parsed["query_start"]
+        query_end = parsed["query_end"]
+        query_id = parsed["query_id"]
         if query_sequence is None:
-            if query_size is None:
-                query_seq = None
-            else:
-                query_seq = Seq(None, length=query_size)
+            query_seq = None if query_size is None else Seq(None, length=query_size)
         else:
             query_sequence = query_sequence.replace("-", "")
             if program == "TBLASTN":
@@ -331,38 +347,36 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             query.description = self._query_description
         if query_annotations:
             query.annotations = query_annotations
-        if self.metadata["Program"] in ("TBLASTN", "TBLASTX"):
-            target_annotations["length"] = target_length
-            if target_sequence is None:
-                target_seq = None
-            else:
-                target_sequence = target_sequence.replace("-", "")
-                target_seq = Seq(target_sequence)
+        return query
+
+    def _build_target_record(self, program, parsed, target_annotations):
+        target_sequence = parsed["target_sequence"]
+        target_start = parsed["target_start"]
+        target_end = parsed["target_end"]
+        target_id = parsed["target_id"]
+        if program in ("TBLASTN", "TBLASTX"):
+            target_annotations["length"] = parsed["target_length"]
+            target_seq = (
+                None
+                if target_sequence is None
+                else Seq(target_sequence.replace("-", ""))
+            )
+        elif target_sequence is None:
+            target_seq = None if target_end is None else Seq(None, length=target_end)
         else:
-            if target_sequence is None:
-                if target_end is None:
-                    target_seq = None
-                else:
-                    target_seq = Seq(None, length=target_end)
-            else:
-                target_sequence = target_sequence.replace("-", "")
-                if target_start is not None and target_end is not None:
-                    if len(target_sequence) != target_end - target_start:
-                        raise ValueError(
-                            f"Expected {target_end - target_start} letters in the "
-                            f"subject sequence of {target_id} (from its start and "
-                            f"end), found {len(target_sequence)}"
-                        )
-                    target_seq = Seq({target_start: target_sequence}, length=target_end)
+            target_sequence = target_sequence.replace("-", "")
+            if target_start is not None and target_end is not None:
+                if len(target_sequence) != target_end - target_start:
+                    raise ValueError(
+                        f"Expected {target_end - target_start} letters in the "
+                        f"subject sequence of {target_id} (from its start and "
+                        f"end), found {len(target_sequence)}"
+                    )
+                target_seq = Seq({target_start: target_sequence}, length=target_end)
         target = SeqRecord(target_seq, id=target_id)
         if target_annotations:
             target.annotations = target_annotations
-        records = [target, query]
-        alignment = Alignment(records, coordinates)
-        alignment.annotations = annotations
-        if score is not None:
-            alignment.score = score
-        return alignment
+        return target
 
     def parse_btop(self, btop):
         """Parse a BTOP string and return alignment coordinates.
