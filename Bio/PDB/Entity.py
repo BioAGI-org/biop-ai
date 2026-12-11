@@ -358,21 +358,20 @@ class Entity(Generic[_Parent, _Child]):
         :meth:`radius_of_gyration`.  Raises ValueError if there are no atoms.
         """
         maybe_disordered = {"R", "C"}  # to know when to use get_unpacked_list
-        only_atom_level = {"A"}
-
-        entities = deque([self])  # start with [self] to avoid auto-unpacking
-        while True:
-            e = entities.popleft()
-            if e.level in maybe_disordered:
-                entities += e.get_unpacked_list()
+        atoms = []
+        queue = deque([self])  # start with [self] to avoid auto-unpacking
+        while queue:
+            e = queue.popleft()
+            if e.level == "A":
+                atoms.append(e)
+            elif e.level in maybe_disordered:
+                queue.extend(e.get_unpacked_list())
             else:
-                entities += e.child_list
+                queue.extend(e.child_list)
 
-            if not entities:  # e.g. a Structure holding only an empty Model
-                raise ValueError(f"{self} does not have any atoms")
-            if {e.level for e in entities} == only_atom_level:
-                break  # nothing else to unpack
-        return entities
+        if not atoms:  # e.g. a Structure holding only an empty Model
+            raise ValueError(f"{self} does not have any atoms")
+        return atoms
 
     def center_of_mass(self, geometric=False):
         """Return the center of mass of the Entity as a numpy array.

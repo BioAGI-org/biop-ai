@@ -731,6 +731,9 @@ the fork added the handling in ``Polypeptide`` and ``HSExposure``.
 biopython/biopython#5357, withdrawn, proposed returning NaN for an undefined
 dihedral instead, but left ``calc_angle`` and ``Vector.angle`` returning pi.
 
+``Bio.PDB.SASA.ShrakeRupley.compute`` is faster: it no longer builds a
+``KDTree`` for every atom's sphere points. Results are unchanged.
+
 Rerooting a ``Bio.Phylo`` tree no longer lengthens it. When the outgroup
 given to ``root_with_outgroup`` was a child of the old root and
 ``outgroup_branch_length`` was not zero, the method put the new root on the

@@ -8,11 +8,17 @@
 """Unit tests for the Bio.PDB.SASA module: Surface Accessibility Calculations."""
 
 import copy
+import math
 import pathlib
 import unittest
 import warnings
 
+import numpy as np
+
+from Bio.PDB import MMCIFParser
 from Bio.PDB import PDBParser
+from Bio.PDB.Atom import Atom
+from Bio.PDB.Residue import Residue
 from Bio.PDB.SASA import ShrakeRupley
 
 DATADIR = pathlib.Path(__file__).parent / "PDB"
@@ -152,6 +158,99 @@ class TestShrakeRupley(unittest.TestCase):
         self.assertEqual(len(r.child_list), 0)
         with self.assertRaisesRegex(ValueError, "Entity has no child atoms"):
             sasa.compute(r)
+
+    def test_single_isolated_atom(self):
+        """A single atom with no neighbors gets its full probe-expanded sphere area."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        atom = Atom("CA", np.array([0.0, 0.0, 0.0]), 0.0, 1.0, " ", " CA ", 1, "C")
+        res.add(atom)
+
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+        sr.compute(res, level="R")
+
+        r = sr.radii_dict["C"] + 1.4
+        expected = 4.0 * math.pi * r * r
+        self.assertAlmostEqual(atom.sasa, expected, places=6)
+        self.assertAlmostEqual(res.sasa, expected, places=6)
+
+    def test_non_overlapping_atoms(self):
+        """Atoms separated beyond the sum of their expanded radii do not occlude each other."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        a1 = Atom("C1", np.array([0.0, 0.0, 0.0]), 0.0, 1.0, " ", " C1 ", 1, "C")
+        a2 = Atom("O1", np.array([20.0, 0.0, 0.0]), 0.0, 1.0, " ", " O1 ", 2, "O")
+        res.add(a1)
+        res.add(a2)
+
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+        sr.compute(res, level="R")
+
+        r1 = sr.radii_dict["C"] + 1.4
+        r2 = sr.radii_dict["O"] + 1.4
+        self.assertAlmostEqual(a1.sasa, 4.0 * math.pi * r1 * r1, places=6)
+        self.assertAlmostEqual(a2.sasa, 4.0 * math.pi * r2 * r2, places=6)
+        self.assertAlmostEqual(res.sasa, a1.sasa + a2.sasa, places=6)
+
+    def test_coincident_atoms(self):
+        """Coincident atoms give the same SASA as the KDTree distance test.
+
+        With equal radii every sphere point lies exactly on the other atom's
+        surface, so the result depends on how ties are resolved. Earlier
+        releases gave 52 of 100 points exposed per atom here.
+        """
+        sr = ShrakeRupley(probe_radius=1.4, n_points=100)
+
+        res_eq = Residue((" ", 1, " "), "ALA", " ")
+        a1 = Atom("C1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " C1 ", 1, "C")
+        a2 = Atom("C2", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " C2 ", 2, "C")
+        res_eq.add(a1)
+        res_eq.add(a2)
+        sr.compute(res_eq, level="R")
+        self.assertAlmostEqual(a1.sasa, 62.79666723407565, places=6)
+        self.assertAlmostEqual(a2.sasa, 62.79666723407565, places=6)
+        self.assertAlmostEqual(res_eq.sasa, 125.5933344681513, places=6)
+
+        # Different radii at identical coordinates: smaller atom fully
+        # occluded, larger atom fully exposed.
+        res_diff = Residue((" ", 2, " "), "ALA", " ")
+        small = Atom("H1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " H1 ", 1, "H")
+        large = Atom("S1", np.array([1.0, 2.0, 3.0]), 0.0, 1.0, " ", " S1 ", 2, "S")
+        res_diff.add(small)
+        res_diff.add(large)
+        sr.compute(res_diff, level="R")
+        r_large = sr.radii_dict["S"] + 1.4
+        self.assertEqual(small.sasa, 0.0)
+        self.assertAlmostEqual(large.sasa, 4.0 * math.pi * r_large * r_large, places=6)
+
+    def test_duplicated_atoms_in_structure(self):
+        """Model with duplicated atom positions matches earlier releases."""
+        s = self.parser.get_structure("X", DATADIR / "a_structure.pdb")
+        ShrakeRupley(n_points=500, probe_radius=0.5).compute(s[1], level="M")
+        self.assertAlmostEqual(s[1].sasa, 8336.167464393144, places=6)
+
+    def test_near_tie_sphere_point(self):
+        """A sphere point on a neighbour's surface to ~1e-8 is classified as before."""
+        s = MMCIFParser(QUIET=True).get_structure("X", DATADIR / "4ZHL.cif")
+        ShrakeRupley(n_points=500, probe_radius=0.5).compute(s, level="S")
+        atom = s[0]["U"][("W", 310, " ")]["O"]
+        self.assertAlmostEqual(atom.sasa, 19.587362726145507, places=6)
+
+    def test_translated_coincident_atoms(self):
+        """Ties far from the origin are classified on the translated sphere."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        for name in ("C1", "C2"):
+            res.add(Atom(name, np.array([1000.0, 0, 0]), 0, 1, " ", name, 1, "C"))
+        ShrakeRupley(n_points=1).compute(res, level="A")
+        for atom in res:
+            self.assertAlmostEqual(atom.sasa, 120.76282160399161, places=6)
+
+    def test_non_positive_radius(self):
+        """An overlapping neighbour with a non-positive radius is rejected."""
+        res = Residue((" ", 1, " "), "ALA", " ")
+        res.add(Atom("C1", np.array([0.0, 0, 0]), 0, 1, " ", "C1", 1, "C"))
+        res.add(Atom("O1", np.array([1.0, 0, 0]), 0, 1, " ", "O1", 2, "O"))
+        sr = ShrakeRupley(radii_dict={"C": 1.7, "O": -1.4})
+        with self.assertRaisesRegex(ValueError, "Radius must be positive"):
+            sr.compute(res, level="A")
 
 
 if __name__ == "__main__":
