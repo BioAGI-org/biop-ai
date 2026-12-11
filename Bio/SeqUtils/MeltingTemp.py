@@ -492,6 +492,61 @@ def _check(seq, method):
     return seq
 
 
+def _seq_to_str(seq):
+    """Convert a str, Seq, or SeqRecord to str (PRIVATE)."""
+    if isinstance(seq, SeqRecord):
+        return str(seq.seq)
+    if isinstance(seq, Seq._SeqAbstractBaseClass):
+        return str(seq)
+    if not isinstance(seq, str):
+        raise ValueError("Invalid input, must be str, Seq or SeqRecord")
+    return seq
+
+
+def _owczarzy_2004(mon, seq):
+    ln_mon = math.log(mon)
+    return (
+        4.29 * SeqUtils.gc_fraction(seq, "ignore") - 3.95
+    ) * 1e-5 * ln_mon + 9.40e-6 * ln_mon**2
+
+
+def _owczarzy_2008(seq, Mon, mon, mg, dNTPs):
+    a, b, c, d = 3.92, -0.911, 6.26, 1.42
+    e, f, g = -48.2, 52.5, 8.31
+    if dNTPs > 0:
+        dntps = dNTPs * 1e-3
+        ka = 3e4  # Dissociation constant for Mg:dNTP
+        # Free Mg2+ calculation:
+        b_term = ka * dntps - ka * mg + 1.0
+        mg = (-b_term + math.sqrt(b_term**2 + 4.0 * ka * mg)) / (2.0 * ka)
+    if Mon > 0:
+        R = math.sqrt(mg) / mon
+        if R < 0.22:
+            return _owczarzy_2004(mon, seq)
+        if R < 6.0:
+            ln_mon = math.log(mon)
+            a = 3.92 * (0.843 - 0.352 * math.sqrt(mon) * ln_mon)
+            d = 1.42 * (1.279 - 4.03e-3 * ln_mon - 8.03e-3 * ln_mon**2)
+            g = 8.31 * (0.486 - 0.258 * ln_mon + 5.25e-3 * ln_mon**3)
+    ln_mg = math.log(mg)
+    return (
+        a
+        + b * ln_mg
+        + SeqUtils.gc_fraction(seq, "ignore") * (c + d * ln_mg)
+        + (1 / (2.0 * (len(seq) - 1))) * (e + f * ln_mg + g * ln_mg**2)
+    ) * 1e-5
+
+
+_SALT_CORRECTION_METHODS = {
+    1: lambda mon, seq: 16.6 * math.log10(mon),
+    2: lambda mon, seq: 16.6 * math.log10(mon / (1.0 + 0.7 * mon)),
+    3: lambda mon, seq: 12.5 * math.log10(mon),
+    4: lambda mon, seq: 11.7 * math.log10(mon),
+    5: lambda mon, seq: 0.368 * (len(seq) - 1) * math.log(mon),
+    6: _owczarzy_2004,
+}
+
+
 def salt_correction(Na=0, K=0, Tris=0, Mg=0, dNTPs=0, method=1, seq=None):
     """Calculate a term to correct Tm for salt ions.
 
@@ -545,9 +600,8 @@ def salt_correction(Na=0, K=0, Tris=0, Mg=0, dNTPs=0, method=1, seq=None):
         raise ValueError(
             "sequence is missing (is needed to calculate GC content or sequence length)."
         )
-    corr = 0
     if not method:
-        return corr
+        return 0
     Mon = Na + K + Tris / 2.0  # Note: all these values are millimolar
     mg = Mg * 1e-3  # Lowercase ions (mg, mon, dntps) are molar
     # Na equivalent according to von Ahsen et al. (2001):
@@ -556,57 +610,17 @@ def salt_correction(Na=0, K=0, Tris=0, Mg=0, dNTPs=0, method=1, seq=None):
         # [Mg2+], free Mg2+ is considered not to be relevant.
         Mon += 120 * math.sqrt(Mg - dNTPs)
     mon = Mon * 1e-3
-    # Note: math.log = ln(), math.log10 = log()
-    if method in range(1, 7) and not mon:
-        raise ValueError(
-            "Total ion concentration of zero is not allowed in this method."
-        )
-    if method == 1:
-        corr = 16.6 * math.log10(mon)
-    if method == 2:
-        corr = 16.6 * math.log10((mon) / (1.0 + 0.7 * (mon)))
-    if method == 3:
-        corr = 12.5 * math.log10(mon)
-    if method == 4:
-        corr = 11.7 * math.log10(mon)
-    if method == 5:
-        corr = 0.368 * (len(seq) - 1) * math.log(mon)
-    if method == 6:
-        corr = (
-            (4.29 * SeqUtils.gc_fraction(seq, "ignore") - 3.95) * 1e-5 * math.log(mon)
-        ) + 9.40e-6 * math.log(mon) ** 2
-    # Turn black code style off
-    # fmt: off
+    if method in _SALT_CORRECTION_METHODS:
+        if not mon:
+            raise ValueError(
+                "Total ion concentration of zero is not allowed in this method."
+            )
+        return _SALT_CORRECTION_METHODS[method](mon, seq)
     if method == 7:
-        a, b, c, d = 3.92, -0.911, 6.26, 1.42
-        e, f, g = -48.2, 52.5, 8.31
-        if dNTPs > 0:
-            dntps = dNTPs * 1e-3
-            ka = 3e4  # Dissociation constant for Mg:dNTP
-            # Free Mg2+ calculation:
-            mg = (-(ka * dntps - ka * mg + 1.0)
-                  + math.sqrt((ka * dntps - ka * mg + 1.0) ** 2
-                              + 4.0 * ka * mg)) / (2.0 * ka)
-        if Mon > 0:
-            R = math.sqrt(mg) / mon
-            if R < 0.22:
-                corr = (4.29 * SeqUtils.gc_fraction(seq, "ignore") - 3.95) * \
-                    1e-5 * math.log(mon) + 9.40e-6 * math.log(mon) ** 2
-                return corr
-            elif R < 6.0:
-                a = 3.92 * (0.843 - 0.352 * math.sqrt(mon) * math.log(mon))
-                d = 1.42 * (1.279 - 4.03e-3 * math.log(mon)
-                            - 8.03e-3 * math.log(mon) ** 2)
-                g = 8.31 * (0.486 - 0.258 * math.log(mon)
-                            + 5.25e-3 * math.log(mon) ** 3)
-        corr = (a + b * math.log(mg) + (SeqUtils.gc_fraction(seq, "ignore"))
-                * (c + d * math.log(mg)) + (1 / (2.0 * (len(seq) - 1)))
-                * (e + f * math.log(mg) + g * math.log(mg) ** 2)) * 1e-5
-    # Turn black code style on
-    # fmt: on
+        return _owczarzy_2008(seq, Mon, mon, mg, dNTPs)
     if method > 7:
         raise ValueError("Allowed values for parameter 'method' are 1-7.")
-    return corr
+    return 0
 
 
 def chem_correction(
@@ -655,12 +669,12 @@ def chem_correction(
             # Note: Here fmd is given in percent
             melting_temp -= fmdfactor * fmd
         # Blake & Delcourt (1996), Nucl Acids Res 11: 2095-2103
-        if fmdmethod == 2:
+        elif fmdmethod == 2:
             if GC is None or GC < 0:
                 raise ValueError("'GC' is missing or negative")
             # Note: Here fmd is given in molar
             melting_temp += (0.453 * (GC / 100.0) - 2.88) * fmd
-        if fmdmethod not in (1, 2):
+        else:
             raise ValueError("'fmdmethod' must be 1 or 2")
     return melting_temp
 
@@ -687,33 +701,37 @@ def Tm_Wallace(seq, check=True, strict=True):
         48.0
 
     """
-    if isinstance(seq, SeqRecord):
-        seq = str(seq.seq)
-    elif isinstance(seq, Seq._SeqAbstractBaseClass):
-        seq = str(seq)
-    elif not isinstance(seq, str):
-        raise ValueError("Invalid input, must be str, Seq or SeqRecord")
-
+    seq = _seq_to_str(seq)
     if check:
         seq = _check(seq, "Tm_Wallace")
 
-    melting_temp = 2 * (sum(map(seq.count, ("A", "T", "W")))) + 4 * (
-        sum(map(seq.count, ("C", "G", "S")))
+    melting_temp = 2 * sum(map(seq.count, ("A", "T", "W"))) + 4 * sum(
+        map(seq.count, ("C", "G", "S"))
     )
 
     # Intermediate values for ambiguous positions:
     tmp = (
-        3 * (sum(map(seq.count, ("K", "M", "N", "R", "Y"))))
-        + 10 / 3.0 * (sum(map(seq.count, ("B", "V"))))
-        + 8 / 3.0 * (sum(map(seq.count, ("D", "H"))))
+        3 * sum(map(seq.count, ("K", "M", "N", "R", "Y")))
+        + 10 / 3.0 * sum(map(seq.count, ("B", "V")))
+        + 8 / 3.0 * sum(map(seq.count, ("D", "H")))
     )
     if strict and tmp:
         raise ValueError(
             "ambiguous bases B, D, H, K, M, N, R, V, Y not allowed when strict=True"
         )
-    else:
-        melting_temp += tmp
-    return melting_temp
+    return melting_temp + tmp
+
+
+_TM_GC_VALUESETS = {
+    1: (69.3, 0.41, 650, 1, 0),
+    2: (81.5, 0.41, 675, 1, 0),
+    3: (81.5, 0.41, 675, 1, 1),
+    4: (81.5, 0.41, 500, 1, 2),
+    5: (78.0, 0.7, 500, 1, 2),
+    6: (67.0, 0.8, 500, 1, 2),
+    7: (81.5, 0.41, 600, 1, 1),
+    8: (77.1, 0.41, 528, 1, 4),
+}
 
 
 def Tm_GC(
@@ -786,13 +804,7 @@ def Tm_GC(
     """
     if saltcorr == 5:
         raise ValueError("salt-correction method 5 not applicable to Tm_GC")
-    if isinstance(seq, SeqRecord):
-        seq = str(seq.seq)
-    elif isinstance(seq, Seq._SeqAbstractBaseClass):
-        seq = str(seq)
-    elif not isinstance(seq, str):
-        raise ValueError("Invalid input, must be str, Seq or SeqRecord")
-
+    seq = _seq_to_str(seq)
     if check:
         seq = _check(seq, "Tm_GC")
 
@@ -808,35 +820,12 @@ def Tm_GC(
     if mismatch:
         percent_gc -= seq.count("X") * 50.0 / len(seq)
 
+    if valueset not in _TM_GC_VALUESETS:
+        raise ValueError("allowed values for parameter 'valueset' are 1-8.")
     if userset:
         A, B, C, D = userset
     else:
-        if valueset == 1:
-            A, B, C, D = (69.3, 0.41, 650, 1)
-            saltcorr = 0
-        if valueset == 2:
-            A, B, C, D = (81.5, 0.41, 675, 1)
-            saltcorr = 0
-        if valueset == 3:
-            A, B, C, D = (81.5, 0.41, 675, 1)
-            saltcorr = 1
-        if valueset == 4:
-            A, B, C, D = (81.5, 0.41, 500, 1)
-            saltcorr = 2
-        if valueset == 5:
-            A, B, C, D = (78.0, 0.7, 500, 1)
-            saltcorr = 2
-        if valueset == 6:
-            A, B, C, D = (67.0, 0.8, 500, 1)
-            saltcorr = 2
-        if valueset == 7:
-            A, B, C, D = (81.5, 0.41, 600, 1)
-            saltcorr = 1
-        if valueset == 8:
-            A, B, C, D = (77.1, 0.41, 528, 1)
-            saltcorr = 4
-    if valueset not in range(1, 9):
-        raise ValueError("allowed values for parameter 'valueset' are 1-8.")
+        A, B, C, D, saltcorr = _TM_GC_VALUESETS[valueset]
 
     melting_temp = A + B * percent_gc - C / len(seq)
     if saltcorr:
@@ -859,6 +848,125 @@ def _key_error(neighbors, strict):
             "Calculation will be wrong" % neighbors,
             BiopythonWarning,
         )
+
+
+def _dangling_end_term(key, de_table, strict):
+    """Look up a single dangling-end (dH, dS) term (PRIVATE)."""
+    if key in de_table:
+        return de_table[key][0], de_table[key][1]
+    _key_error(key, strict)
+    return 0.0, 0.0
+
+
+def _align_dangling_ends(seq, c_seq, shift, de_table, strict):
+    """Align shifted/unequal strands and accumulate dangling-end dH/dS (PRIVATE)."""
+    tmp_seq = ("." * shift + seq) if shift > 0 else seq
+    tmp_cseq = ("." * abs(shift) + c_seq) if shift < 0 else c_seq
+    pad = len(tmp_cseq) - len(tmp_seq)
+    if pad > 0:
+        tmp_seq += "." * pad
+    elif pad < 0:
+        tmp_cseq += "." * (-pad)
+    # With no base opposite another there is no duplex, and trimming the
+    # ends below would leave nothing to take the initiation from.
+    if not any(a != "." and b != "." for a, b in zip(tmp_seq, tmp_cseq)):
+        raise ValueError(
+            f"seq and c_seq do not overlap at shift={shift}, so there is "
+            "no duplex to melt"
+        )
+    # Remove 'over-dangling' ends
+    while tmp_seq.startswith("..") or tmp_cseq.startswith(".."):
+        tmp_seq = tmp_seq[1:]
+        tmp_cseq = tmp_cseq[1:]
+    while tmp_seq.endswith("..") or tmp_cseq.endswith(".."):
+        tmp_seq = tmp_seq[:-1]
+        tmp_cseq = tmp_cseq[:-1]
+    delta_h = 0.0
+    delta_s = 0.0
+    if tmp_seq.startswith(".") or tmp_cseq.startswith("."):
+        dh, ds = _dangling_end_term(tmp_seq[:2] + "/" + tmp_cseq[:2], de_table, strict)
+        delta_h += dh
+        delta_s += ds
+        tmp_seq = tmp_seq[1:]
+        tmp_cseq = tmp_cseq[1:]
+    if tmp_seq.endswith(".") or tmp_cseq.endswith("."):
+        dh, ds = _dangling_end_term(
+            tmp_cseq[-2:][::-1] + "/" + tmp_seq[-2:][::-1], de_table, strict
+        )
+        delta_h += dh
+        delta_s += ds
+        tmp_seq = tmp_seq[:-1]
+        tmp_cseq = tmp_cseq[:-1]
+    return tmp_seq, tmp_cseq, delta_h, delta_s
+
+
+def _apply_terminal_mismatches(tmp_seq, tmp_cseq, tmm_table):
+    """Apply terminal mismatch terms and trim mismatched end pairs (PRIVATE)."""
+    delta_h = 0.0
+    delta_s = 0.0
+    left_tmm = tmp_cseq[:2][::-1] + "/" + tmp_seq[:2][::-1]
+    if left_tmm in tmm_table:
+        delta_h += tmm_table[left_tmm][0]
+        delta_s += tmm_table[left_tmm][1]
+        tmp_seq = tmp_seq[1:]
+        tmp_cseq = tmp_cseq[1:]
+    right_tmm = tmp_seq[-2:] + "/" + tmp_cseq[-2:]
+    if right_tmm in tmm_table:
+        delta_h += tmm_table[right_tmm][0]
+        delta_s += tmm_table[right_tmm][1]
+        tmp_seq = tmp_seq[:-1]
+        tmp_cseq = tmp_cseq[:-1]
+    return tmp_seq, tmp_cseq, delta_h, delta_s
+
+
+def _nn_initiation(tmp_seq, nn_table, check):
+    """Compute nearest-neighbor initiation enthalpy and entropy (PRIVATE)."""
+    delta_h, delta_s = nn_table["init"]
+    has_gc = (
+        ("G" in tmp_seq or "C" in tmp_seq)
+        if check
+        else SeqUtils.gc_fraction(tmp_seq, "ignore") != 0
+    )
+    gc_key = "init_oneG/C" if has_gc else "init_allA/T"
+    delta_h += nn_table[gc_key][0]
+    delta_s += nn_table[gc_key][1]
+    # Penalty if 5' end is T (either strand)
+    n_5t = tmp_seq.startswith("T") + tmp_seq.endswith("A")
+    delta_h += nn_table["init_5T/A"][0] * n_5t
+    delta_s += nn_table["init_5T/A"][1] * n_5t
+    # Terminal A/T and G/C basepairs
+    ends = tmp_seq[0] + tmp_seq[-1]
+    at_count = ends.count("A") + ends.count("T")
+    gc_count = ends.count("G") + ends.count("C")
+    delta_h += nn_table["init_A/T"][0] * at_count + nn_table["init_G/C"][0] * gc_count
+    delta_s += nn_table["init_A/T"][1] * at_count + nn_table["init_G/C"][1] * gc_count
+    return delta_h, delta_s
+
+
+def _lookup_pair(neighbors, rev, imm_table, nn_table):
+    """Look up a dinucleotide pair using ``in`` and ``[]`` only (PRIVATE)."""
+    for table in (imm_table, nn_table):
+        if neighbors in table:
+            return table[neighbors]
+        if rev in table:
+            return table[rev]
+    return None
+
+
+def _nn_stacking(tmp_seq, tmp_cseq, nn_table, imm_table, strict):
+    """Sum nearest-neighbor stacking enthalpy and entropy along duplex (PRIVATE)."""
+    delta_h = 0.0
+    delta_s = 0.0
+    for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
+        neighbors = f"{a1}{a2}/{b1}{b2}"
+        rev = f"{b2}{b1}/{a2}{a1}"
+        val = _lookup_pair(neighbors, rev, imm_table, nn_table)
+        if val is None:
+            _key_error(neighbors, strict)
+            continue
+        delta_h += val[0]
+        delta_s += val[1]
+    return delta_h, delta_s
 
 
 def Tm_NN(
@@ -950,26 +1058,13 @@ def Tm_NN(
      - saltcorr: See method 'Tm_GC'. Default=5. 0 means no salt correction.
 
     """
-    # Set defaults
-    if not nn_table:
-        nn_table = DNA_NN3
-    if not tmm_table:
-        tmm_table = DNA_TMM1
-    if not imm_table:
-        imm_table = DNA_IMM1
-    if not de_table:
-        de_table = DNA_DE1
+    nn_table = nn_table or DNA_NN3
+    tmm_table = tmm_table or DNA_TMM1
+    imm_table = imm_table or DNA_IMM1
+    de_table = de_table or DNA_DE1
 
-    if isinstance(seq, SeqRecord):
-        seq = str(seq.seq)
-    elif isinstance(seq, Seq._SeqAbstractBaseClass):
-        seq = str(seq)
-    elif not isinstance(seq, str):
-        raise ValueError("Invalid input, must be str, Seq or SeqRecord")
-
+    seq = _seq_to_str(seq)
     if not c_seq:
-        # c_seq must be provided by user if dangling ends or mismatches should
-        # be taken into account. Otherwise take perfect complement.
         if check:
             seq = _check(seq, "Tm_NN")
             c_seq = seq.translate(_DNA_COMPLEMENT_TABLE)
@@ -980,138 +1075,36 @@ def Tm_NN(
         if check:
             seq = _check(seq, "Tm_NN")
             c_seq = _check(c_seq, "Tm_NN")
-    tmp_seq = seq
-    tmp_cseq = c_seq
-    delta_h = 0
-    delta_s = 0
-    d_h = 0  # Names for indexes
-    d_s = 1  # 0 and 1
 
-    # Dangling ends?
+    tmp_seq, tmp_cseq = seq, c_seq
+    delta_h = 0.0
+    delta_s = 0.0
+
     if shift or len(seq) != len(c_seq):
-        # Align both sequences using the shift parameter
-        if shift > 0:
-            tmp_seq = "." * shift + seq
-        if shift < 0:
-            tmp_cseq = "." * abs(shift) + c_seq
-        if len(tmp_cseq) > len(tmp_seq):
-            tmp_seq += (len(tmp_cseq) - len(tmp_seq)) * "."
-        if len(tmp_cseq) < len(tmp_seq):
-            tmp_cseq += (len(tmp_seq) - len(tmp_cseq)) * "."
-        # With no base opposite another there is no duplex, and trimming the
-        # ends below would leave nothing to take the initiation from.
-        if not any(a != "." and b != "." for a, b in zip(tmp_seq, tmp_cseq)):
-            raise ValueError(
-                f"seq and c_seq do not overlap at shift={shift}, so there is "
-                "no duplex to melt"
-            )
-        # Remove 'over-dangling' ends
-        while tmp_seq.startswith("..") or tmp_cseq.startswith(".."):
-            tmp_seq = tmp_seq[1:]
-            tmp_cseq = tmp_cseq[1:]
-        while tmp_seq.endswith("..") or tmp_cseq.endswith(".."):
-            tmp_seq = tmp_seq[:-1]
-            tmp_cseq = tmp_cseq[:-1]
-        # Now for the dangling ends
-        if tmp_seq.startswith(".") or tmp_cseq.startswith("."):
-            left_de = tmp_seq[:2] + "/" + tmp_cseq[:2]
-            try:
-                delta_h += de_table[left_de][d_h]
-                delta_s += de_table[left_de][d_s]
-            except KeyError:
-                _key_error(left_de, strict)
-            tmp_seq = tmp_seq[1:]
-            tmp_cseq = tmp_cseq[1:]
-        if tmp_seq.endswith(".") or tmp_cseq.endswith("."):
-            right_de = tmp_cseq[-2:][::-1] + "/" + tmp_seq[-2:][::-1]
-            try:
-                delta_h += de_table[right_de][d_h]
-                delta_s += de_table[right_de][d_s]
-            except KeyError:
-                _key_error(right_de, strict)
-            tmp_seq = tmp_seq[:-1]
-            tmp_cseq = tmp_cseq[:-1]
+        tmp_seq, tmp_cseq, dh, ds = _align_dangling_ends(
+            seq, c_seq, shift, de_table, strict
+        )
+        delta_h += dh
+        delta_s += ds
 
-    # Now for terminal mismatches
-    left_tmm = tmp_cseq[:2][::-1] + "/" + tmp_seq[:2][::-1]
-    if left_tmm in tmm_table:
-        delta_h += tmm_table[left_tmm][d_h]
-        delta_s += tmm_table[left_tmm][d_s]
-        tmp_seq = tmp_seq[1:]
-        tmp_cseq = tmp_cseq[1:]
-    right_tmm = tmp_seq[-2:] + "/" + tmp_cseq[-2:]
-    if right_tmm in tmm_table:
-        delta_h += tmm_table[right_tmm][d_h]
-        delta_s += tmm_table[right_tmm][d_s]
-        tmp_seq = tmp_seq[:-1]
-        tmp_cseq = tmp_cseq[:-1]
+    tmp_seq, tmp_cseq, dh, ds = _apply_terminal_mismatches(tmp_seq, tmp_cseq, tmm_table)
+    delta_h += dh
+    delta_s += ds
 
-    # Now everything 'unusual' at the ends is handled and removed and we can
-    # look at the initiation.
-    # The initiation belongs to the paired duplex that is left, tmp_seq, not
-    # to seq: a mismatched or unpaired end base is no terminal base pair and
-    # has had its own term from tmm_table or de_table. Using seq made Tm
-    # depend on which strand was passed (biopython/biopython#1277).
-    # One or several of the following initiation types may apply:
+    # Initiation belongs to the paired duplex left in tmp_seq (biopython#1277).
+    dh, ds = _nn_initiation(tmp_seq, nn_table, check)
+    delta_h += dh
+    delta_s += ds
 
-    # Type: General initiation value
-    delta_h += nn_table["init"][d_h]
-    delta_s += nn_table["init"][d_s]
-
-    # Type: Duplex with no (allA/T) or at least one (oneG/C) GC pair
-    has_gc = (
-        ("G" in tmp_seq or "C" in tmp_seq)
-        if check
-        else SeqUtils.gc_fraction(tmp_seq, "ignore") != 0
-    )
-    if not has_gc:
-        delta_h += nn_table["init_allA/T"][d_h]
-        delta_s += nn_table["init_allA/T"][d_s]
-    else:
-        delta_h += nn_table["init_oneG/C"][d_h]
-        delta_s += nn_table["init_oneG/C"][d_s]
-
-    # Type: Penalty if 5' end is T
-    if tmp_seq.startswith("T"):
-        delta_h += nn_table["init_5T/A"][d_h]
-        delta_s += nn_table["init_5T/A"][d_s]
-    if tmp_seq.endswith("A"):
-        delta_h += nn_table["init_5T/A"][d_h]
-        delta_s += nn_table["init_5T/A"][d_s]
-
-    # Type: Different values for G/C or A/T terminal basepairs
-    ends = tmp_seq[0] + tmp_seq[-1]
-    AT = ends.count("A") + ends.count("T")
-    GC = ends.count("G") + ends.count("C")
-    delta_h += nn_table["init_A/T"][d_h] * AT
-    delta_s += nn_table["init_A/T"][d_s] * AT
-    delta_h += nn_table["init_G/C"][d_h] * GC
-    delta_s += nn_table["init_G/C"][d_s] * GC
-
-    # Finally, the 'zipping'
-    for a1, a2, b1, b2 in zip(tmp_seq, tmp_seq[1:], tmp_cseq, tmp_cseq[1:]):
-        neighbors = f"{a1}{a2}/{b1}{b2}"
-        rev = f"{b2}{b1}/{a2}{a1}"
-        if neighbors in imm_table:
-            val = imm_table[neighbors]
-        elif rev in imm_table:
-            val = imm_table[rev]
-        elif neighbors in nn_table:
-            val = nn_table[neighbors]
-        elif rev in nn_table:
-            val = nn_table[rev]
-        else:
-            # We haven't found the key...
-            _key_error(neighbors, strict)
-            continue
-        delta_h += val[d_h]
-        delta_s += val[d_s]
+    dh, ds = _nn_stacking(tmp_seq, tmp_cseq, nn_table, imm_table, strict)
+    delta_h += dh
+    delta_s += ds
 
     k = (dnac1 - (dnac2 / 2.0)) * 1e-9
     if selfcomp:
         k = dnac1 * 1e-9
-        delta_h += nn_table["sym"][d_h]
-        delta_s += nn_table["sym"][d_s]
+        delta_h += nn_table["sym"][0]
+        delta_s += nn_table["sym"][1]
     R = 1.987  # universal gas constant in Cal/degrees C*Mol
     if saltcorr:
         corr = salt_correction(
@@ -1119,10 +1112,10 @@ def Tm_NN(
         )
     if saltcorr == 5:
         delta_s += corr
-    melting_temp = (1000 * delta_h) / (delta_s + (R * (math.log(k)))) - 273.15
+    melting_temp = (1000 * delta_h) / (delta_s + (R * math.log(k))) - 273.15
     if saltcorr in (1, 2, 3, 4):
         melting_temp += corr
-    if saltcorr in (6, 7):
+    elif saltcorr in (6, 7):
         # Tm = 1/(1/Tm + corr)
         melting_temp = 1 / (1 / (melting_temp + 273.15) + corr) - 273.15
 
