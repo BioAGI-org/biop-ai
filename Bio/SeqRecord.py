@@ -198,7 +198,9 @@ def _copy_annotation_value(value: Any) -> Any:
     # Reference objects in "references", goes straight to deepcopy rather than
     # paying for a fast-path attempt that is bound to fail.
     if t is dict or (
-        (t is list or t is tuple) and (not value or _is_plain_type(type(value[0])))
+        # value[:1] rather than value[0]: another thread may empty the list
+        (t is list or t is tuple)
+        and (not (head := value[:1]) or _is_plain_type(type(head[0])))
     ):
         try:
             return _fast_copy_annotation_value(value, set(), 0)

@@ -1102,10 +1102,11 @@ class DerivedRecordIsolation(unittest.TestCase):
             pass
 
         odd = Odd()
-        rec = SeqRecord(Seq("ACGT"), annotations={"odd": odd, "odds": [odd]})
+        rec = SeqRecord(Seq("ACGT"), annotations={"odd": odd, "odds": [1, odd]})
         derived = rec.lower()
         self.assertIs(type(derived.annotations["odd"]), Odd)
-        self.assertIs(type(derived.annotations["odds"][0]), Odd)
+        # A plain first item sends the list down the recursive fast path
+        self.assertIs(type(derived.annotations["odds"][1]), Odd)
 
 
 if __name__ == "__main__":
