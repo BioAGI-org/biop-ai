@@ -16,6 +16,21 @@ import sys
 from Bio import MissingPythonDependencyError
 
 
+def _nx_add_edge_v1(graph, n1, n2):
+    graph.add_edge(n1, n2, weight=n2.branch_length or 1.0)
+    # Copy (or cascade from parent) branch color as hex and width as float
+    if getattr(n2, "color", None) is not None:
+        graph[n1][n2]["color"] = n2.color.to_hex()
+    elif getattr(n1, "color", None) is not None:
+        graph[n1][n2]["color"] = n1.color.to_hex()
+        n2.color = n1.color
+    if getattr(n2, "width", None) is not None:
+        graph[n1][n2]["width"] = n2.width
+    elif getattr(n1, "width", None) is not None:
+        graph[n1][n2]["width"] = n1.width
+        n2.width = n1.width
+
+
 def to_networkx(tree):
     """Convert a Tree object to a networkx graph.
 
@@ -36,26 +51,8 @@ def to_networkx(tree):
     # 1.0+: edges accept arbitrary data as kwargs, weights are floats
     # 0.99: edges accept weight as a string, nothing else
     # pre-0.99: edges accept no additional data
-    # Ubuntu Lucid LTS uses v0.99, let's support everything
     if networkx.__version__ >= "1.0":
-
-        def add_edge(graph, n1, n2):
-            graph.add_edge(n1, n2, weight=n2.branch_length or 1.0)
-            # Copy branch color value as hex, if available
-            if hasattr(n2, "color") and n2.color is not None:
-                graph[n1][n2]["color"] = n2.color.to_hex()
-            elif hasattr(n1, "color") and n1.color is not None:
-                # Cascading color attributes
-                graph[n1][n2]["color"] = n1.color.to_hex()
-                n2.color = n1.color
-            # Copy branch weight value (float) if available
-            if hasattr(n2, "width") and n2.width is not None:
-                graph[n1][n2]["width"] = n2.width
-            elif hasattr(n1, "width") and n1.width is not None:
-                # Cascading width attributes
-                graph[n1][n2]["width"] = n1.width
-                n2.width = n1.width
-
+        add_edge = _nx_add_edge_v1
     elif networkx.__version__ >= "0.99":
 
         def add_edge(graph, n1, n2):
@@ -73,13 +70,43 @@ def to_networkx(tree):
             add_edge(graph, top.root, clade.root)
             build_subgraph(graph, clade)
 
-    if tree.rooted:
-        G = networkx.DiGraph()
-    else:
-        G = networkx.Graph()
+    G = networkx.DiGraph() if tree.rooted else networkx.Graph()
     G.add_node(tree.root)
     build_subgraph(G, tree.root)
     return G
+
+
+def _igraph_add_subtree(
+    node, n_node, counter, edges, edge_attrs, vertex_attrs, n_nodes
+):
+    """Add edges and attributes from this subtree, breadth-first."""
+    for attrname, values in vertex_attrs.items():
+        if hasattr(node, attrname):
+            if not values:
+                values[:] = [None] * n_nodes
+            values[n_node] = getattr(node, attrname)
+
+    old_counter = counter
+    for i, child in enumerate(node):
+        n_child = old_counter + 1 + i
+        edges.append((n_node, n_child))
+        # The root cannot have an edge attribute, only children can.
+        for attrname, values in edge_attrs.items():
+            if hasattr(child, attrname):
+                values.append(getattr(child, attrname))
+
+    counter = old_counter + len(node)
+    for i, child in enumerate(node):
+        counter = _igraph_add_subtree(
+            child,
+            old_counter + 1 + i,
+            counter,
+            edges,
+            edge_attrs,
+            vertex_attrs,
+            n_nodes,
+        )
+    return counter
 
 
 def to_igraph(tree, vertex_attributes=None, edge_attributes=("color", "width")):
@@ -112,76 +139,57 @@ def to_igraph(tree, vertex_attributes=None, edge_attributes=("color", "width")):
             "Update igraph to 0.10 or later if you want to use to_igraph."
         )
 
-    # Count the leaves, thereby the total number of nodes in the tree
-    n_nodes = sum(1 for x in tree.find_clades())
-
-    # Empty tree
+    n_nodes = sum(1 for _ in tree.find_clades())
     if n_nodes == 0:
         return ig.Graph()
 
-    # NOTE: In igraph, adding all edges at once is much faster, so we prepare
-    # an edgelist and related attributes
-    def add_subtree(node, n_node, counter, edges, edge_attrs, vertex_attrs):
-        """Add edges from this subtree, breath-first."""
-        # NOTE: Bio.Phylo stores both vertex and edge attributes in the
-        # same place as "clade" attributes. However, the root node can have
-        # a vertex attribute but no edge attribute, hence the code blocks are
-        # in different places
-        for attrname in vertex_attrs:
-            if hasattr(node, attrname):
-                # Sometimes, only some tree nodes (e.g. leaves) have
-                # a certain attribute, e.g. a name
-                if len(vertex_attrs[attrname]) == 0:
-                    vertex_attrs[attrname] = [None] * n_nodes
-                vertex_attrs[attrname][n_node] = getattr(node, attrname)
-
-        delta_counter = 0
-        for i, child in enumerate(node):
-            n_child = counter + 1 + i
-            delta_counter += 1
-            edges.append((n_node, n_child))
-
-            # NOTE: The root cannot have an edge attribute, therefore to have
-            # an edge attribute you must be child of some other node.
-            for attrname in edge_attrs:
-                if hasattr(child, attrname):
-                    # Sometimes, only some tree edges (i.e. branches) have
-                    # a certain attribute, e.g. a name
-                    edge_attrs[attrname].append(getattr(child, attrname))
-
-        old_counter = counter
-        counter = counter + delta_counter
-        for i, child in enumerate(node):
-            n_child = old_counter + 1 + i
-            counter = add_subtree(
-                child, n_child, counter, edges, edge_attrs, vertex_attrs
-            )
-
-        return counter
-
     edges = []
-    if vertex_attributes is None:
-        vertex_attributes = ()
+    vertex_attrs = {attrname: [] for attrname in (vertex_attributes or ())}
     edge_attrs = {attrname: [] for attrname in edge_attributes}
-    vertex_attrs = {attrname: [] for attrname in vertex_attributes}
+    _igraph_add_subtree(tree.root, 0, 0, edges, edge_attrs, vertex_attrs, n_nodes)
 
-    add_subtree(tree.root, 0, 0, edges, edge_attrs, vertex_attrs)
-
-    # Remove unused attributes
-    for attrname in vertex_attributes:
-        if len(vertex_attrs[attrname]) == 0:
-            del vertex_attrs[attrname]
-    for attrname in edge_attributes:
-        if len(edge_attrs[attrname]) == 0:
-            del edge_attrs[attrname]
-
-    graph = ig.Graph(
+    return ig.Graph(
         edges=edges,
-        vertex_attrs=vertex_attrs,
-        edge_attrs=edge_attrs,
+        vertex_attrs={k: v for k, v in vertex_attrs.items() if v},
+        edge_attrs={k: v for k, v in edge_attrs.items() if v},
         directed=bool(tree.rooted),
     )
-    return graph
+
+
+def _get_x_positions(tree):
+    """Create a mapping of each clade to its horizontal position."""
+    depths = tree.depths()
+    # If there are no branch lengths, assume unit branch lengths
+    if not max(depths.values()):
+        depths = tree.depths(unit_branch_lengths=True)
+    return depths
+
+
+def _fill_internal_positions(clade, positions, midpoint):
+    """Populate vertical positions of internal clades at the midpoint of their children."""
+    for subclade in clade:
+        if subclade not in positions:
+            _fill_internal_positions(subclade, positions, midpoint)
+    positions[clade] = midpoint(positions[clade.clades[0]], positions[clade.clades[-1]])
+
+
+def _draw_ascii_clade(clade, startcol, col_positions, row_positions, char_matrix):
+    thiscol = col_positions[clade]
+    thisrow = row_positions[clade]
+    for col in range(startcol, thiscol):
+        char_matrix[thisrow][col] = "_"
+    if clade.clades:
+        toprow = row_positions[clade.clades[0]]
+        botrow = row_positions[clade.clades[-1]]
+        for row in range(toprow + 1, botrow + 1):
+            char_matrix[row][thiscol] = "|"
+        # NB: Short terminal branches need something to stop rstrip()
+        if (col_positions[clade.clades[0]] - thiscol) < 2:
+            char_matrix[toprow][thiscol] = ","
+        for child in clade:
+            _draw_ascii_clade(
+                child, thiscol + 1, col_positions, row_positions, char_matrix
+            )
 
 
 def draw_ascii(tree, file=None, column_width=80):
@@ -212,71 +220,153 @@ def draw_ascii(tree, file=None, column_width=80):
         file = sys.stdout
 
     taxa = tree.get_terminals()
-    # Some constants for the drawing calculations
     max_label_width = max(len(str(taxon)) for taxon in taxa)
     drawing_width = column_width - max_label_width - 1
     drawing_height = 2 * len(taxa) - 1
 
-    def get_col_positions(tree):
-        """Create a mapping of each clade to its column position."""
-        depths = tree.depths()
-        # If there are no branch lengths, assume unit branch lengths
-        if max(depths.values()) == 0:
-            depths = tree.depths(unit_branch_lengths=True)
-        # Potential drawing overflow due to rounding -- 1 char per tree layer
-        fudge_margin = int(math.ceil(math.log(len(taxa), 2)))
-        cols_per_branch_unit = (drawing_width - fudge_margin) / max(depths.values())
-        return {
-            clade: int(blen * cols_per_branch_unit + 1.0)
-            for clade, blen in depths.items()
-        }
+    depths = _get_x_positions(tree)
+    # Potential drawing overflow due to rounding -- 1 char per tree layer
+    fudge_margin = math.ceil(math.log2(len(taxa)))
+    cols_per_branch_unit = (drawing_width - fudge_margin) / max(depths.values())
+    col_positions = {
+        clade: int(blen * cols_per_branch_unit + 1.0) for clade, blen in depths.items()
+    }
 
-    def get_row_positions(tree):
-        positions = {taxon: 2 * idx for idx, taxon in enumerate(taxa)}
+    row_positions = {taxon: 2 * idx for idx, taxon in enumerate(taxa)}
+    if tree.root.clades:
+        _fill_internal_positions(tree.root, row_positions, lambda a, b: (a + b) // 2)
 
-        def calc_row(clade):
-            for subclade in clade:
-                if subclade not in positions:
-                    calc_row(subclade)
-            positions[clade] = (
-                positions[clade.clades[0]] + positions[clade.clades[-1]]
-            ) // 2
+    char_matrix = [[" "] * drawing_width for _ in range(drawing_height)]
+    _draw_ascii_clade(tree.root, 0, col_positions, row_positions, char_matrix)
 
-        calc_row(tree.root)
-        return positions
-
-    col_positions = get_col_positions(tree)
-    row_positions = get_row_positions(tree)
-    char_matrix = [[" " for x in range(drawing_width)] for y in range(drawing_height)]
-
-    def draw_clade(clade, startcol):
-        thiscol = col_positions[clade]
-        thisrow = row_positions[clade]
-        # Draw a horizontal line
-        for col in range(startcol, thiscol):
-            char_matrix[thisrow][col] = "_"
-        if clade.clades:
-            # Draw a vertical line
-            toprow = row_positions[clade.clades[0]]
-            botrow = row_positions[clade.clades[-1]]
-            for row in range(toprow + 1, botrow + 1):
-                char_matrix[row][thiscol] = "|"
-            # NB: Short terminal branches need something to stop rstrip()
-            if (col_positions[clade.clades[0]] - thiscol) < 2:
-                char_matrix[toprow][thiscol] = ","
-            # Draw descendents
-            for child in clade:
-                draw_clade(child, thiscol + 1)
-
-    draw_clade(tree.root, 0)
-    # Print the complete drawing
     for idx, row in enumerate(char_matrix):
         line = "".join(row).rstrip()
-        # Add labels for terminal taxa in the right margin
         if idx % 2 == 0:
             line += " " + str(taxa[idx // 2])
         file.write(line + "\n")
     file.write("\n")
+
+
+def _conf2str(conf):
+    return str(int(conf)) if int(conf) == conf else str(conf)
+
+
+def _default_branch_label(clade):
+    try:
+        confidences = clade.confidences  # phyloXML supports multiple confidences
+    except AttributeError:
+        if clade.confidence is not None:
+            return _conf2str(clade.confidence)
+        return None
+    return "/".join(_conf2str(cnf.value) for cnf in confidences)
+
+
+def _make_branch_label_func(branch_labels, show_confidence):
+    if not branch_labels:
+        return _default_branch_label if show_confidence else (lambda clade: None)
+    if isinstance(branch_labels, dict):
+        return branch_labels.get
+    if not callable(branch_labels):
+        raise TypeError("branch_labels must be either a dict or a callable (function)")
+    return branch_labels
+
+
+def _make_label_color_func(label_colors):
+    if not label_colors:
+        return lambda label: "black"
+    if callable(label_colors):
+        return label_colors
+    return lambda label: label_colors.get(label, "black")
+
+
+def _apply_pyplot_options(plt, kwargs):
+    for key, value in kwargs.items():
+        try:
+            # Check that the pyplot option input is iterable, as required
+            list(value)
+        except TypeError:
+            raise ValueError(
+                'Keyword argument "%s=%s" is not in the format '
+                "pyplot_option_name=(tuple), pyplot_option_name=(tuple, dict),"
+                " or pyplot_option_name=(dict) " % (key, value)
+            ) from None
+        func = getattr(plt, str(key))
+        if isinstance(value, dict):
+            func(**dict(value))
+        elif isinstance(value[0], tuple):
+            func(*value[0], **dict(value[1]))
+        else:
+            func(*value)
+
+
+def _make_line_collection(mpcollections, p1, p2, color, lw):
+    return mpcollections.LineCollection(
+        [[p1, p2]],
+        color=color,
+        lw=lw,
+        linestyle="solid",
+        capstyle="round",
+        joinstyle="round",
+    )
+
+
+def _import_pyplot():
+    try:
+        import matplotlib.pyplot as plt
+    except ImportError:
+        try:
+            import pylab as plt
+        except ImportError:
+            raise MissingPythonDependencyError(
+                "Install matplotlib or pylab if you want to use draw."
+            ) from None
+    import matplotlib.collections as mpcollections
+
+    return plt, mpcollections
+
+
+def _draw_clade(clade, x_start, color, lw, ctx):
+    """Recursively draw a tree, down from the given clade."""
+    x_here = ctx["x_posns"][clade]
+    y_here = ctx["y_posns"][clade]
+    if getattr(clade, "color", None) is not None:
+        color = clade.color.to_hex()
+    if getattr(clade, "width", None) is not None:
+        lw = clade.width * ctx["base_lw"]
+
+    ctx["h_lines"].append(
+        _make_line_collection(
+            ctx["mpcollections"], (x_start, y_here), (x_here, y_here), color, lw
+        )
+    )
+    label = ctx["label_func"](clade)
+    if label not in (None, clade.__class__.__name__):
+        ctx["axes"].text(
+            x_here,
+            y_here,
+            f" {label}",
+            verticalalignment="center",
+            color=ctx["get_label_color"](label),
+        )
+    conf_label = ctx["format_branch_label"](clade)
+    if conf_label:
+        ctx["axes"].text(
+            0.5 * (x_start + x_here),
+            y_here,
+            conf_label,
+            fontsize="small",
+            horizontalalignment="center",
+        )
+    if clade.clades:
+        y_top = ctx["y_posns"][clade.clades[0]]
+        y_bot = ctx["y_posns"][clade.clades[-1]]
+        ctx["v_lines"].append(
+            _make_line_collection(
+                ctx["mpcollections"], (x_here, y_bot), (x_here, y_top), color, lw
+            )
+        )
+        for child in clade:
+            _draw_clade(child, x_here, color, lw, ctx)
 
 
 def draw(
@@ -345,277 +435,50 @@ def draw(
             None, the label will be shown in black.
 
     """
-    try:
-        import matplotlib.pyplot as plt
-    except ImportError:
-        try:
-            import pylab as plt
-        except ImportError:
-            raise MissingPythonDependencyError(
-                "Install matplotlib or pylab if you want to use draw."
-            ) from None
+    plt, mpcollections = _import_pyplot()
+    format_branch_label = _make_branch_label_func(branch_labels, show_confidence)
+    get_label_color = _make_label_color_func(label_colors)
 
-    import matplotlib.collections as mpcollections
+    x_posns = _get_x_positions(tree)
+    maxheight = tree.count_terminals()
+    y_posns = {
+        tip: maxheight - i for i, tip in enumerate(reversed(tree.get_terminals()))
+    }
+    if tree.root.clades:
+        _fill_internal_positions(tree.root, y_posns, lambda a, b: (a + b) / 2.0)
 
-    # Arrays that store lines for the plot of clades
-    horizontal_linecollections = []
-    vertical_linecollections = []
-
-    # Options for displaying branch labels / confidence
-    def conf2str(conf):
-        if int(conf) == conf:
-            return str(int(conf))
-        return str(conf)
-
-    if not branch_labels:
-        if show_confidence:
-
-            def format_branch_label(clade):
-                try:
-                    confidences = clade.confidences
-                    # phyloXML supports multiple confidences
-                except AttributeError:
-                    pass
-                else:
-                    return "/".join(conf2str(cnf.value) for cnf in confidences)
-                if clade.confidence is not None:
-                    return conf2str(clade.confidence)
-                return None
-
-        else:
-
-            def format_branch_label(clade):
-                return None
-
-    elif isinstance(branch_labels, dict):
-
-        def format_branch_label(clade):
-            return branch_labels.get(clade)
-
-    else:
-        if not callable(branch_labels):
-            raise TypeError(
-                "branch_labels must be either a dict or a callable (function)"
-            )
-        format_branch_label = branch_labels
-
-    # options for displaying label colors.
-    if label_colors:
-        if callable(label_colors):
-
-            def get_label_color(label):
-                return label_colors(label)
-
-        else:
-            # label_colors is presumed to be a dict
-            def get_label_color(label):
-                return label_colors.get(label, "black")
-
-    else:
-
-        def get_label_color(label):
-            # if label_colors is not specified, use black
-            return "black"
-
-    # Layout
-
-    def get_x_positions(tree):
-        """Create a mapping of each clade to its horizontal position.
-
-        Dict of {clade: x-coord}
-        """
-        depths = tree.depths()
-        # If there are no branch lengths, assume unit branch lengths
-        if not max(depths.values()):
-            depths = tree.depths(unit_branch_lengths=True)
-        return depths
-
-    def get_y_positions(tree):
-        """Create a mapping of each clade to its vertical position.
-
-        Dict of {clade: y-coord}.
-        Coordinates are negative, and integers for tips.
-        """
-        maxheight = tree.count_terminals()
-        # Rows are defined by the tips
-        heights = {
-            tip: maxheight - i for i, tip in enumerate(reversed(tree.get_terminals()))
-        }
-
-        # Internal nodes: place at midpoint of children
-        def calc_row(clade):
-            for subclade in clade:
-                if subclade not in heights:
-                    calc_row(subclade)
-            # Closure over heights
-            heights[clade] = (
-                heights[clade.clades[0]] + heights[clade.clades[-1]]
-            ) / 2.0
-
-        if tree.root.clades:
-            calc_row(tree.root)
-        return heights
-
-    x_posns = get_x_positions(tree)
-    y_posns = get_y_positions(tree)
-    # The function draw_clade closes over the axes object
     if axes is None:
         fig = plt.figure()
         axes = fig.add_subplot(1, 1, 1)
     elif not isinstance(axes, plt.matplotlib.axes.Axes):
         raise ValueError(f"Invalid argument for axes: {axes}")
 
-    def draw_clade_lines(
-        use_linecollection=False,
-        orientation="horizontal",
-        y_here=0,
-        x_start=0,
-        x_here=0,
-        y_bot=0,
-        y_top=0,
-        color="black",
-        lw=".1",
-        capstyle="round",
-        joinstyle="round",
-    ):
-        """Create a line with or without a line collection object.
+    ctx = {
+        "x_posns": x_posns,
+        "y_posns": y_posns,
+        "axes": axes,
+        "base_lw": plt.rcParams["lines.linewidth"],
+        "mpcollections": mpcollections,
+        "label_func": label_func,
+        "get_label_color": get_label_color,
+        "format_branch_label": format_branch_label,
+        "h_lines": [],
+        "v_lines": [],
+    }
+    _draw_clade(tree.root, 0, "k", ctx["base_lw"], ctx)
 
-        Graphical formatting of the lines representing clades in the plot can be
-        customized by altering this function.
-        """
-        if not use_linecollection and orientation == "horizontal":
-            line = axes.hlines(y_here, x_start, x_here, color=color, lw=lw)
-            line.set_solid_capstyle(capstyle)
-            line.set_solid_joinstyle(joinstyle)
+    for collection in (*ctx["h_lines"], *ctx["v_lines"]):
+        axes.add_collection(collection)
 
-        elif use_linecollection and orientation == "horizontal":
-            horizontal_linecollections.append(
-                mpcollections.LineCollection(
-                    [[(x_start, y_here), (x_here, y_here)]],
-                    color=color,
-                    lw=lw,
-                    linestyle="solid",
-                    capstyle=capstyle,
-                    joinstyle=joinstyle,
-                )
-            )
-        elif not use_linecollection and orientation == "vertical":
-            line = axes.vlines(x_here, y_bot, y_top, color=color, lw=lw)
-            line.set_solid_capstyle(capstyle)
-            line.set_solid_joinstyle(joinstyle)
-        elif use_linecollection and orientation == "vertical":
-            vertical_linecollections.append(
-                mpcollections.LineCollection(
-                    [[(x_here, y_bot), (x_here, y_top)]],
-                    color=color,
-                    lw=lw,
-                    linestyle="solid",
-                    capstyle=capstyle,
-                    joinstyle=joinstyle,
-                )
-            )
-
-    def draw_clade(clade, x_start, color, lw):
-        """Recursively draw a tree, down from the given clade."""
-        x_here = x_posns[clade]
-        y_here = y_posns[clade]
-        # phyloXML-only graphics annotations
-        if hasattr(clade, "color") and clade.color is not None:
-            color = clade.color.to_hex()
-        if hasattr(clade, "width") and clade.width is not None:
-            lw = clade.width * plt.rcParams["lines.linewidth"]
-        # Draw a horizontal line from start to here
-        draw_clade_lines(
-            use_linecollection=True,
-            orientation="horizontal",
-            y_here=y_here,
-            x_start=x_start,
-            x_here=x_here,
-            color=color,
-            lw=lw,
-        )
-        # Add node/taxon labels
-        label = label_func(clade)
-        if label not in (None, clade.__class__.__name__):
-            axes.text(
-                x_here,
-                y_here,
-                f" {label}",
-                verticalalignment="center",
-                color=get_label_color(label),
-            )
-        # Add label above the branch (optional)
-        conf_label = format_branch_label(clade)
-        if conf_label:
-            axes.text(
-                0.5 * (x_start + x_here),
-                y_here,
-                conf_label,
-                fontsize="small",
-                horizontalalignment="center",
-            )
-        if clade.clades:
-            # Draw a vertical line connecting all children
-            y_top = y_posns[clade.clades[0]]
-            y_bot = y_posns[clade.clades[-1]]
-            # Only apply widths to horizontal lines, like Archaeopteryx
-            draw_clade_lines(
-                use_linecollection=True,
-                orientation="vertical",
-                x_here=x_here,
-                y_bot=y_bot,
-                y_top=y_top,
-                color=color,
-                lw=lw,
-            )
-            # Draw descendents
-            for child in clade:
-                draw_clade(child, x_here, color, lw)
-
-    draw_clade(tree.root, 0, "k", plt.rcParams["lines.linewidth"])
-
-    # If line collections were used to create clade lines, here they are added
-    # to the pyplot plot.
-    for i in horizontal_linecollections:
-        axes.add_collection(i)
-    for i in vertical_linecollections:
-        axes.add_collection(i)
-
-    # Aesthetics
-
-    try:
-        name = tree.name
-    except AttributeError:
-        pass
-    else:
-        if name:
-            axes.set_title(name)
+    if getattr(tree, "name", None):
+        axes.set_title(tree.name)
     axes.set_xlabel("branch length")
     axes.set_ylabel("taxa")
-    # Add margins around the tree to prevent overlapping the axes
     xmax = max(x_posns.values())
     axes.set_xlim(-0.05 * xmax, 1.25 * xmax)
-    # Also invert the y-axis (origin at the top)
-    # Add a small vertical margin, but avoid including 0 and N+1 on the y axis
     axes.set_ylim(max(y_posns.values()) + 0.8, 0.2)
 
-    # Parse and process key word arguments as pyplot options
-    for key, value in kwargs.items():
-        try:
-            # Check that the pyplot option input is iterable, as required
-            list(value)
-        except TypeError:
-            raise ValueError(
-                'Keyword argument "%s=%s" is not in the format '
-                "pyplot_option_name=(tuple), pyplot_option_name=(tuple, dict),"
-                " or pyplot_option_name=(dict) " % (key, value)
-            ) from None
-        if isinstance(value, dict):
-            getattr(plt, str(key))(**dict(value))
-        elif not (isinstance(value[0], tuple)):
-            getattr(plt, str(key))(*value)
-        elif isinstance(value[0], tuple):
-            getattr(plt, str(key))(*value[0], **dict(value[1]))
+    _apply_pyplot_options(plt, kwargs)
 
     if do_show:
         plt.show()
