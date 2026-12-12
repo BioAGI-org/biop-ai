@@ -158,22 +158,24 @@ class TestAlign_dna_rna(unittest.TestCase):
         self.assertEqual(list(alignments.metadata), ["HD"])
         self.assertEqual(alignments.metadata["HD"], {"VN": "1.0", "SO": "unsorted"})
         self.assertEqual(len(alignments.targets), 25)
-        self.assertEqual(alignments.targets[0].id, "chr1")
-        self.assertEqual(len(alignments.targets[0]), 248956422)
-        self.assertEqual(
-            alignments.targets[0].annotations,
-            {
-                "MD5": "2648ae1bacce4ec4b6cf337dcae37816",
-                "assembly": "hg38",
-                "species": "Homo sapiens",
-            },
-        )
-        self.assertEqual(alignments.targets[-1].id, "chrY")
-        self.assertEqual(len(alignments.targets[-1]), 57227415)
-        for target in alignments.targets:
-            self.assertEqual(target.annotations["assembly"], "hg38")
-            self.assertEqual(target.annotations["species"], "Homo sapiens")
-            self.assertIn("MD5", target.annotations)
+        # Check the full reference dictionary, in order, even after writing.
+        path = support.DATA / "Blat" / "dna_rna.sam"
+        headers = [
+            line for line in path.read_text().splitlines() if line.startswith("@SQ\t")
+        ]
+        for target, line in zip(alignments.targets, headers, strict=True):
+            fields = dict(field.split(":", 1) for field in line.split("\t")[1:])
+            with self.subTest(reference=fields["SN"]):
+                self.assertEqual(target.id, fields["SN"])
+                self.assertEqual(len(target), int(fields["LN"]))
+                self.assertEqual(
+                    target.annotations,
+                    {
+                        "MD5": fields["M5"],
+                        "assembly": "hg38",
+                        "species": "Homo sapiens",
+                    },
+                )
 
         for expected in self.EXPECTED:
             alignment = next(alignments)
