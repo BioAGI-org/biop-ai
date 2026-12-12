@@ -6,7 +6,6 @@
 
 import random
 import struct
-import tempfile
 import unittest
 import zlib
 from io import BytesIO
@@ -66,13 +65,7 @@ class _BigMafParityTestBase(unittest.TestCase):
 
     def test_writing(self):
         path = support.DATA / "MAF" / self.bb_name
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(path, "bigmaf") as alignments:
-                Align.write(alignments, output, "bigmaf")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigmaf") as alignments:
-                self.check_alignments(alignments)
+        align_tests_common.check_binary_roundtrip(path, "bigmaf", self.check_alignments)
 
 
 class TestAlign_ucsc_test(_BigMafParityTestBase):

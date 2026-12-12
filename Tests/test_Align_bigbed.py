@@ -64,13 +64,9 @@ class TestAlign_dna_rna(unittest.TestCase):
 
     def test_writing(self):
         """Test writing dna_rna.bb."""
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(self.path, "bigbed") as alignments:
-                Align.write(alignments, output, "bigbed")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigbed") as alignments:
-                self.check_alignments(alignments)
+        align_tests_common.check_binary_roundtrip(
+            self.path, "bigbed", self.check_alignments
+        )
 
     def check_alignments(self, alignments):
         self.assertEqual(len(alignments.declaration), 12)
@@ -96,52 +92,33 @@ class TestAlign_dna_rna(unittest.TestCase):
 
 
 class TestAlign_dna(unittest.TestCase):
-    def check_dataset(self, dataset, expected_count, *, check_query_id=True):
+    def check_dataset(self, dataset, expected_count):
         bb_path = support.DATA / "Blat" / f"psl_{dataset}.bb"
         bed_path = support.DATA / "Blat" / f"psl_{dataset}.bed"
         with Align.parse(bed_path, "bed") as ref_stream:
-            ref_records = sorted(
-                ref_stream,
-                key=lambda a: (
-                    a.target.id,
-                    int(a.coordinates[0, 0]),
-                    int(a.coordinates[0, -1]),
-                    tuple(a.coordinates.ravel().tolist()),
-                ),
-            )
+            ref_records = list(ref_stream)
+        if dataset == "34_005":
+            # Only the first three BED rows use hg18_dna in the binary fixture.
+            for record in ref_records[:3]:
+                record.query.id = "hg18_dna"
 
         def check(alignments):
             self.assertEqual(len(alignments.declaration), 12)
             self.assertEqual(len(alignments), expected_count)
-            bb_records = sorted(
-                alignments,
-                key=lambda a: (
-                    a.target.id,
-                    int(a.coordinates[0, 0]),
-                    int(a.coordinates[0, -1]),
-                    tuple(a.coordinates.ravel().tolist()),
-                ),
-            )
-            self.assertEqual(len(bb_records), expected_count)
-            for idx, (bb_aln, ref_aln) in enumerate(zip(bb_records, ref_records)):
+            self.assertEqual(len(ref_records), expected_count)
+            pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
+            for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_bed_alignment_equal(
                     self,
                     bb_aln,
                     ref_aln,
                     bedN=12,
-                    check_query_id=check_query_id,
                     msg=f"psl_{dataset}[{idx}]",
                 )
 
         with Align.parse(bb_path, "bigbed") as alignments:
             check(alignments)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(bb_path, "bigbed") as alignments:
-                Align.write(alignments, output, "bigbed")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigbed") as alignments:
-                check(alignments)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigbed", check)
 
     def test_psl_34_001(self):
         """Test reading and writing psl_34_001.bb."""
@@ -157,8 +134,7 @@ class TestAlign_dna(unittest.TestCase):
 
     def test_psl_34_005(self):
         """Test reading and writing psl_34_005.bb."""
-        # psl_34_005.bb has hg18_dna on 3 records where psl_34_005.bed has hg19_dna.
-        self.check_dataset("34_005", 22, check_query_id=False)
+        self.check_dataset("34_005", 22)
 
 
 class TestAlign_dnax_prot(unittest.TestCase):
@@ -167,26 +143,20 @@ class TestAlign_dnax_prot(unittest.TestCase):
         bb_path = support.DATA / "Blat" / "psl_35_001.bb"
         bed_path = support.DATA / "Blat" / "psl_35_001.bed"
         with Align.parse(bed_path, "bed") as ref_stream:
-            ref_records = sorted(ref_stream, key=align_tests_common.alignment_sort_key)
+            ref_records = list(ref_stream)
 
         def check(alignments):
             self.assertEqual(len(alignments.declaration), 12)
             self.assertEqual(len(alignments), 8)
-            bb_records = sorted(alignments, key=align_tests_common.alignment_sort_key)
-            for idx, (bb_aln, ref_aln) in enumerate(zip(bb_records, ref_records)):
+            pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
+            for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_bed_alignment_equal(
                     self, bb_aln, ref_aln, bedN=12, msg=f"psl_35_001[{idx}]"
                 )
 
         with Align.parse(bb_path, "bigbed") as alignments:
             check(alignments)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(bb_path, "bigbed") as alignments:
-                Align.write(alignments, output, "bigbed")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigbed") as alignments:
-                check(alignments)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigbed", check)
 
 
 class TestAlign_bed12(unittest.TestCase):
@@ -402,13 +372,9 @@ class TestAlign_searching(align_tests_common.BigBedSearchTestsMixin, unittest.Te
 
     def test_writing(self):
         """Test writing bigbedtest.bb."""
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(self.path, "bigbed") as alignments:
-                Align.write(alignments, output, "bigbed", bedN=6)
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigbed") as alignments:
-                self.check_alignments(alignments)
+        align_tests_common.check_binary_roundtrip(
+            self.path, "bigbed", self.check_alignments, bedN=6
+        )
 
     def test_search_all(self):
         """Search with no chromosome returns every alignment."""

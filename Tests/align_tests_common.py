@@ -5,6 +5,7 @@
 """Shared helpers for Bio.Align format tests (MAF, PSL, BED and big* variants)."""
 
 from tempfile import NamedTemporaryFile
+from tempfile import TemporaryFile
 
 import numpy as np
 import support
@@ -88,6 +89,16 @@ def assert_parse_lifecycle(
             check(alignments)
 
 
+def check_binary_roundtrip(path, fmt, check, **options):
+    """Write a fresh copy of a binary fixture and check the reopened stream."""
+    with TemporaryFile() as output:
+        with Align.parse(path, fmt) as alignments:
+            Align.write(alignments, output, fmt, **options)
+        output.seek(0)
+        with Align.parse(output, fmt) as reopened:
+            return check(reopened)
+
+
 def assert_counts_summary(test_case, alignment, aligned, identities, mismatches, gaps):
     """Check key AlignmentCounts summary attributes."""
     counts = alignment.counts()
@@ -97,7 +108,7 @@ def assert_counts_summary(test_case, alignment, aligned, identities, mismatches,
     test_case.assertEqual(counts.gaps, gaps)
 
 
-def alignment_sort_key(alignment):
+def _alignment_sort_key(alignment):
     """Deterministic sort key for comparing text and coordinate-sorted big* alignments."""
     return (
         alignment.target.id,
@@ -105,6 +116,15 @@ def alignment_sort_key(alignment):
         int(alignment.coordinates[0, -1]),
         alignment.query.id,
         tuple(alignment.coordinates.ravel().tolist()),
+    )
+
+
+def sorted_alignment_pairs(actual, expected):
+    """Pair coordinate-sorted binary records with text records in another order."""
+    return zip(
+        sorted(actual, key=_alignment_sort_key),
+        sorted(expected, key=_alignment_sort_key),
+        strict=True,
     )
 
 
@@ -174,13 +194,11 @@ def assert_psl_alignment_equal(
         test_case.assertEqual(aln1.query.features, aln2.query.features, msg=msg)
 
 
-def assert_bed_alignment_equal(
-    test_case, aln1, aln2, *, bedN=12, check_query_id=True, msg=None
-):
+def assert_bed_alignment_equal(test_case, aln1, aln2, *, bedN=12, msg=None):
     """Assert two BED/bigBed Alignment objects match for the given bedN."""
     test_case.assertEqual(aln1.target.id, aln2.target.id, msg=msg)
     test_case.assertTrue(np.array_equal(aln1.coordinates, aln2.coordinates), msg=msg)
-    if bedN >= 4 and check_query_id:
+    if bedN >= 4:
         test_case.assertEqual(aln1.query.id, aln2.query.id, msg=msg)
     if bedN >= 5:
         test_case.assertEqual(aln1.score, aln2.score, msg=msg)

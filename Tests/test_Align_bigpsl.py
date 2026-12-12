@@ -5,7 +5,6 @@
 """Tests for Align.bigpsl module."""
 
 import struct
-import tempfile
 import unittest
 import zlib
 from io import BytesIO
@@ -56,13 +55,9 @@ class TestAlign_dna_rna(unittest.TestCase):
 
     def test_writing(self):
         """Test writing dna_rna.psl.bb."""
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(self.path, "bigpsl") as alignments:
-                Align.write(alignments, output, "bigpsl")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigpsl") as alignments:
-                self.check_alignments(alignments)
+        align_tests_common.check_binary_roundtrip(
+            self.path, "bigpsl", self.check_alignments
+        )
 
     def check_alignments(self, alignments):
         self.assertEqual(alignments.declaration, Align.bigpsl.declaration)
@@ -94,16 +89,14 @@ class TestAlign_dna(unittest.TestCase):
         bb_path = support.DATA / "Blat" / f"psl_{dataset}.psl.bb"
         psl_path = support.DATA / "Blat" / f"psl_{dataset}.psl"
         with Align.parse(psl_path, "psl") as ref_stream:
-            ref_records = sorted(ref_stream, key=align_tests_common.alignment_sort_key)
+            ref_records = list(ref_stream)
 
         def check(alignments):
             self.assertEqual(alignments.declaration, Align.bigpsl.declaration)
             self.assertEqual(len(alignments), expected_count)
-            bb_records = list(alignments)
-            self.assertEqual(len(bb_records), expected_count)
-            # bigPsl files are sorted by (chrom, chromStart).
-            sorted_bb = sorted(bb_records, key=align_tests_common.alignment_sort_key)
-            for idx, (bb_aln, ref_aln) in enumerate(zip(sorted_bb, ref_records)):
+            self.assertEqual(len(ref_records), expected_count)
+            pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
+            for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_psl_alignment_equal(
                     self, bb_aln, ref_aln, msg=f"psl_{dataset}[{idx}]"
                 )
@@ -112,13 +105,7 @@ class TestAlign_dna(unittest.TestCase):
 
         with Align.parse(bb_path, "bigpsl") as alignments:
             check(alignments)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(bb_path, "bigpsl") as alignments:
-                Align.write(alignments, output, "bigpsl")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigpsl") as alignments:
-                check(alignments)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigpsl", check)
 
     def test_psl_34_001(self):
         """Test reading and writing psl_34_001.psl.bb."""
@@ -143,26 +130,20 @@ class TestAlign_dnax_prot(unittest.TestCase):
         bb_path = support.DATA / "Blat" / "psl_35_001.psl.bb"
         psl_path = support.DATA / "Blat" / "psl_35_001.psl"
         with Align.parse(psl_path, "psl") as ref_stream:
-            ref_records = sorted(ref_stream, key=align_tests_common.alignment_sort_key)
+            ref_records = list(ref_stream)
 
         def check(alignments):
             self.assertEqual(alignments.declaration, Align.bigpsl.declaration)
             self.assertEqual(len(alignments), 8)
-            bb_records = sorted(alignments, key=align_tests_common.alignment_sort_key)
-            for idx, (bb_aln, ref_aln) in enumerate(zip(bb_records, ref_records)):
+            pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
+            for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_psl_alignment_equal(
                     self, bb_aln, ref_aln, msg=f"psl_35_001[{idx}]"
                 )
 
         with Align.parse(bb_path, "bigpsl") as alignments:
             check(alignments)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(bb_path, "bigpsl") as alignments:
-                Align.write(alignments, output, "bigpsl")
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigpsl") as alignments:
-                check(alignments)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigpsl", check)
 
     def test_psl_35_002(self):
         """Test reading and writing psl_35_002.psl.bb (with fa=True)."""
@@ -171,16 +152,13 @@ class TestAlign_dnax_prot(unittest.TestCase):
         psl_path = support.DATA / "Blat" / "psl_35_002.psl"
         protein = SeqIO.read(support.DATA / "Blat" / "CAG33136.1.fasta", "fasta")
         with Align.parse(psl_path, "psl") as ref_stream:
-            ref_records = sorted(
-                (a for a in ref_stream if a.target.id != "KI538594"),
-                key=align_tests_common.alignment_sort_key,
-            )
+            ref_records = [a for a in ref_stream if a.target.id != "KI538594"]
 
         def check(alignments):
             self.assertEqual(alignments.declaration, Align.bigpsl.declaration)
             self.assertEqual(len(alignments), 2)
-            bb_records = sorted(alignments, key=align_tests_common.alignment_sort_key)
-            for idx, (bb_aln, ref_aln) in enumerate(zip(bb_records, ref_records)):
+            pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
+            for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_psl_alignment_equal(
                     self, bb_aln, ref_aln, msg=f"psl_35_002[{idx}]"
                 )
@@ -188,13 +166,7 @@ class TestAlign_dnax_prot(unittest.TestCase):
 
         with Align.parse(bb_path, "bigpsl") as alignments:
             check(alignments)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(bb_path, "bigpsl") as alignments:
-                Align.write(alignments, output, "bigpsl", fa=True)
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigpsl") as alignments:
-                check(alignments)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigpsl", check, fa=True)
 
 
 class TestAlign_bigpsl(unittest.TestCase):
@@ -281,13 +253,9 @@ class TestAlign_bigpsl(unittest.TestCase):
         """Test writing bigPsl.bb with CDS features and verifying all 100 records."""
         with Align.parse(self.path, "bigpsl") as original_stream:
             original = list(original_stream)
-        with tempfile.TemporaryFile() as output:
-            with Align.parse(self.path, "bigpsl") as alignments:
-                Align.write(alignments, output, "bigpsl", cds=True)
-            output.flush()
-            output.seek(0)
-            with Align.parse(output, "bigpsl") as alignments:
-                roundtripped = self.check_alignments(alignments)
+        roundtripped = align_tests_common.check_binary_roundtrip(
+            self.path, "bigpsl", self.check_alignments, cds=True
+        )
         for idx, (orig, rt) in enumerate(zip(original, roundtripped)):
             align_tests_common.assert_psl_alignment_equal(
                 self,
