@@ -4263,7 +4263,67 @@ assert (counts.identities, counts.mismatches) == (9, 1), counts
 
 
 class TestAlignmentVectorizedPaths(unittest.TestCase):
-    """Tests for vectorized Alignment and MultipleSeqAlignment methods and fallbacks."""
+    """Tests for vectorized Alignment and MultipleSeqAlignment methods and fallbacks.
+
+    Small alignments normally take the original loops, as they are faster
+    for them; these tests set the size limits to zero, so that the small
+    alignments here take the vectorised paths.
+    """
+
+    SMALL = (
+        "_SMALL_ROWS",
+        "_SMALL_COORDINATES",
+        "_SMALL_SUBSTITUTIONS",
+        "_SMALL_LETTERS",
+    )
+
+    def setUp(self):
+        self.small = {name: getattr(Align, name) for name in self.SMALL}
+        for name in self.SMALL:
+            setattr(Align, name, 0)
+
+    def tearDown(self):
+        for name, value in self.small.items():
+            setattr(Align, name, value)
+
+    def loops(self):
+        """Make the methods take the original loops, for comparison."""
+        for name in self.SMALL:
+            setattr(Align, name, sys.maxsize)
+
+    def vectorized(self):
+        """Make the methods take the vectorised paths where they can."""
+        for name in self.SMALL:
+            setattr(Align, name, 0)
+
+    def assertSameResults(self, alignment, methods):
+        """Check that the loops and the vectorised paths agree exactly."""
+
+        def canonical(value):
+            # arrays by dtype, shape and bytes; dicts and lists item by item
+            if isinstance(value, np.ndarray):
+                return (value.dtype.str, value.shape, value.tobytes())
+            if isinstance(value, dict):
+                return [(key, canonical(item)) for key, item in value.items()]
+            if isinstance(value, list):
+                return [canonical(item) for item in value]
+            if isinstance(value, Align.Alignment):
+                return (value.sequences, canonical(value.coordinates))
+            return value
+
+        for name, method in methods.items():
+            results = []
+            for mode in (self.loops, self.vectorized):
+                mode()
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    try:
+                        result = canonical(method(alignment))
+                    except Exception as exception:  # noqa: BLE001
+                        result = (type(exception), str(exception))
+                results.append((result, [str(w.message) for w in caught]))
+            with self.subTest(method=name):
+                self.assertEqual(results[0], results[1])
 
     def subprocess_peak_memory(self, setup, *expressions):
         """Return the peak memory of each expression, and its output.
@@ -4488,9 +4548,9 @@ weighted = Align.MultipleSeqAlignment(
         self.assertLess(peak, 1.25 * 1_000_000)
         (peak, size, count) = results[2]
         self.assertEqual(count, "101")
-        self.assertEqual(size, (200_000 + 100 * 150) * 8)
+        self.assertEqual(size, (200_000 + 100 * 150) * np.dtype(int).itemsize)
         # allow a few coordinate-sized arrays, as for the frequencies
-        self.assertLess(peak, 1.25 * size + 3 * 101 * 201 * 8)
+        self.assertLess(peak, 1.25 * size + 3 * 101 * 201 * np.dtype(int).itemsize)
         (peak, size, shape) = results[3]
         self.assertEqual(shape, "(4, 4)")
         self.assertLess(peak, 1_000_000)  # 8 bytes per cell would be 8 MB
@@ -4499,7 +4559,7 @@ weighted = Align.MultipleSeqAlignment(
         self.assertLess(peak, 4 * 100 * 2000)  # 8 bytes per cell would be 1.6 MB
         (peak, size, shape) = results[5]
         self.assertEqual(shape, "(20, 20)")
-        self.assertLess(peak, 4 * 30 * 2000)  # the weighted sums keep a byte per cell
+        self.assertLess(peak, 2 * 30 * 2000)  # less than a byte per cell
 
     def test_msa_substitutions_non_ascii_bytes(self):
         # Seq(b"\xe9A") is not text; the original loop raises on it
@@ -4575,6 +4635,164 @@ weighted = Align.MultipleSeqAlignment(
             self.assertEqual(list(frequencies), ["-"])
             self.assertEqual(frequencies["-"].shape, (0,))
             self.assertEqual(frequencies["-"].dtype, np.float64)
+
+    def test_strand_errors_in_row_order(self):
+        # Rows are reverse-complemented in order up to the first inconsistent
+        # row, so an error in an earlier row comes first, as in the loops.
+        alignment = Align.Alignment.__new__(Align.Alignment)
+        alignment.sequences = [b"ACGTAC", Seq("ACGTAC"), Seq("ACGTACGT")]
+        alignment.coordinates = np.array([[6, 3, 0], [0, 3, 6], [0, 3, 1]])
+        methods = {
+            "array": lambda a: a.__array__(),
+            "array_U": lambda a: a.__array__(dtype="U"),
+            "frequencies": lambda a: a.frequencies,
+            "substitutions": lambda a: a.substitutions,
+            "getitem_columns": lambda a: a[:, 1:3],
+            "getitem_rows": lambda a: a[1:, :],
+            "getitem_cell": lambda a: a[0, 1],
+            "length": lambda a: a.length,
+            "indices": lambda a: a.indices,
+        }
+        self.assertSameResults(alignment, methods)
+        with self.assertRaisesRegex(AttributeError, "'bytes' object"):
+            alignment.frequencies
+        with self.assertRaisesRegex(ValueError, "Inconsistent steps in row 2"):
+            alignment.length
+        alignment.sequences[0] = "ACGTAé"
+        self.assertSameResults(alignment, methods)
+
+    def test_float_and_huge_coordinates_take_the_loops(self):
+        # Coordinates that are not 32- or 64-bit integers fitting in an intp
+        # take the original loops, with their results and errors.
+        methods = {
+            "array": lambda a: a.__array__(),
+            "frequencies": lambda a: a.frequencies,
+            "substitutions": lambda a: a.substitutions,
+            "indices": lambda a: a.indices,
+            "inverse_indices": lambda a: a.inverse_indices,
+            "length": lambda a: a.length,
+            "getitem": lambda a: a[:, 1:-1],
+        }
+        alignment = Align.Alignment(
+            [Seq("ACGTACGT"), Seq("ACGTACGT")],
+            np.array([[0.0, 3.0, 5.0], [0.0, 3.0, 5.0]]),
+        )
+        self.assertSameResults(alignment, methods)
+        with self.assertRaisesRegex(TypeError, "cannot be interpreted as an integer"):
+            alignment.indices
+        with self.assertRaisesRegex(TypeError, "slice indices must be integers"):
+            alignment.frequencies
+        alignment = Align.Alignment.__new__(Align.Alignment)
+        alignment.sequences = [Seq("ACGT"), Seq("ACGT")]
+        alignment.coordinates = np.array(
+            [[2**63 + 5, 2**63 + 8], [0, 3]], dtype=np.uint64
+        )
+        self.assertSameResults(alignment, methods)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaises(OverflowError):
+                alignment.indices
+        for dtype in (np.int8, np.int16, np.uint16, object):
+            alignment = Align.Alignment(
+                [Seq("ACGTACGT"), Seq("ACGTAC")],
+                np.array([[0, 3, 5, 8], [0, 3, 3, 6]], dtype=dtype),
+            )
+            self.assertSameResults(alignment, methods)
+
+    def test_substitutions_mixed_letter_types(self):
+        # bytes give int letters and str gives str letters, which cannot be
+        # sorted; the error names them in the order of the loop's letter set.
+        alignment = Align.Alignment.__new__(Align.Alignment)
+        alignment.sequences = [b"ACGT", "ACGT", Seq("ACGT")]
+        alignment.coordinates = np.array([[0, 4]] * 3)
+        letters = set()
+        for sequence in alignment.sequences:
+            letters.update(set(sequence))
+        with self.assertRaises(TypeError) as expected:
+            sorted(letters)
+        with self.assertRaises(TypeError) as result:
+            alignment.substitutions
+        self.assertEqual(str(result.exception), str(expected.exception))
+
+    def test_frequencies_reads_tiled_on_reference(self):
+        # Most rows have no letters in most chunks of columns; they are
+        # added to the gap counts as a whole.
+        rng = np.random.default_rng(3)
+        dna = np.frombuffer(b"ACGT", np.uint8)
+        length = 5000
+        starts = np.sort(rng.integers(0, length - 150, 12))
+        points = np.unique(np.concatenate([[0, length], starts, starts + 150]))
+        coordinates = np.zeros((len(starts) + 1, len(points)), int)
+        coordinates[0] = points
+        for row, start in enumerate(starts):
+            coordinates[row + 1] = np.clip(points - start, 0, 150)
+        records = [SeqRecord(Seq(rng.choice(dna, length).tobytes()), id="ref")]
+        for row in range(len(starts)):
+            records.append(
+                SeqRecord(Seq(rng.choice(dna, 150).tobytes()), id=f"read{row}")
+            )
+        methods = {"frequencies": lambda a: a.frequencies}
+        original = Align._COLUMN_CHUNK
+        try:
+            for chunk in (1, 7, 512, original):
+                Align._COLUMN_CHUNK = chunk
+                alignment = Align.Alignment(records, coordinates)
+                self.assertSameResults(alignment, methods)
+                # reverse strand reads
+                flipped = coordinates.copy()
+                flipped[2::2] = 150 - flipped[2::2]
+                reads = [
+                    record.reverse_complement(id=True) if row % 2 else record
+                    for row, record in enumerate(records)
+                ]
+                self.assertSameResults(Align.Alignment(reads, flipped), methods)
+                # weights, which are added row by row
+                for row, record in enumerate(records):
+                    record.annotations["weight"] = [0.1, 1.0, 2.5, 1e-3][row % 4]
+                self.assertSameResults(alignment, methods)
+                for record in records:
+                    del record.annotations["weight"]
+        finally:
+            Align._COLUMN_CHUNK = original
+        self.vectorized()
+        frequencies = Align.Alignment(records, coordinates).frequencies
+        self.assertEqual(list(frequencies)[0], records[0].seq[0])
+        self.assertEqual(list(frequencies)[-1], "-")  # first gap is in row 1
+        # each column holds one letter or gap of each row
+        total = sum(frequencies.values())
+        self.assertTrue((total == len(records)).all())
+
+    def test_small_alignments_take_the_loops(self):
+        # Below the size limits the vectorised paths are not used.
+        self.tearDown()
+        alignment = Align.Alignment(
+            [Seq("ACGTACGT"), Seq("ACGTAC")], np.array([[0, 3, 5, 8], [0, 3, 3, 6]])
+        )
+        names = (
+            "_fast_frequencies",
+            "_fast_substitutions",
+            "_copy_row",
+            "_find_strands",
+        )
+        originals = {name: getattr(Align.Alignment, name) for name in names}
+
+        def fail(*args, **kwargs):
+            raise AssertionError("vectorised path used")
+
+        try:
+            for name in names:
+                setattr(Align.Alignment, name, staticmethod(fail))
+            alignment.__array__()
+            alignment.frequencies
+            alignment.substitutions
+            alignment.indices
+            alignment.inverse_indices
+            alignment.length
+            alignment[:, 1:-1]
+        finally:
+            for name, value in originals.items():
+                setattr(Align.Alignment, name, staticmethod(value))
+            self.setUp()
 
     def test_frequencies_own_their_data(self):
         aln = Align.Alignment(
