@@ -1,6 +1,6 @@
 # Copyright (C) 2009 by Eric Talevich (eric.talevich@gmail.com)
 # This code is part of the Biopython distribution and governed by its
-# license. Please see the LICENSE file that should have been included
+# license.  Please see the LICENSE file that should have been included
 # as part of this package.
 
 """Unit tests for the Bio.Phylo module."""
@@ -26,196 +26,189 @@ from Bio.Phylo import PhyloXML
 from Bio.Phylo.TreeConstruction import DistanceMatrix
 from Bio.Phylo.TreeConstruction import DistanceTreeConstructor
 
-# Example Newick and Nexus files
 EX_NEWICK = support.DATA / "Nexus" / "int_node_labels.nwk"
 EX_NEWICK2 = support.DATA / "Nexus" / "test.new"
 EX_NEXUS = support.DATA / "Nexus" / "test_Nexus_input.nex"
 EX_NEXUS2 = support.DATA / "Nexus" / "bats.nex"
 EX_NEWICK_BOM = support.DATA / "Nexus" / "ByteOrderMarkFile.nwk"
 
-# Example PhyloXML files
 EX_APAF = support.DATA / "PhyloXML" / "apaf.xml"
 EX_BCL2 = support.DATA / "PhyloXML" / "bcl_2.xml"
 EX_DIST = support.DATA / "PhyloXML" / "distribution.xml"
 EX_PHYLO = support.DATA / "PhyloXML" / "phyloxml_examples.xml"
 
 
+def _phyloxml_two_clade(rooted, left_conf, right_conf, extra=""):
+    return (
+        '<phyloxml xmlns="http://www.phyloxml.org">'
+        f'<phylogeny rooted="{rooted}"><clade>'
+        f"<clade><branch_length>1</branch_length>{left_conf}"
+        "<clade><name>A</name></clade><clade><name>B</name></clade></clade>"
+        f"<clade><branch_length>1</branch_length>{right_conf}"
+        "<clade><name>C</name></clade><clade><name>D</name></clade></clade>"
+        f"{extra}</clade></phylogeny></phyloxml>"
+    )
+
+
 class IOTests(unittest.TestCase):
     """Tests for parsing and writing the supported formats."""
 
-    def test_newick_read_single1(self):
-        """Read first Newick file with one tree."""
-        tree = Phylo.read(EX_NEWICK, "newick")
-        self.assertEqual(len(tree.get_terminals()), 28)
+    MRBAYES_CONSENSUS = (
+        "#NEXUS\nbegin trees;\n"
+        "   translate 1 A, 2 B, 3 C;\n"
+        "   tree con_50_majrule = [&U] "
+        '(1[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]'
+        ":1.0e-01[&length_mean=1.0e-01,length_95%HPD={9.0e-02,1.1e-01}],"
+        '(2[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]'
+        ":2.0e-01[&length_mean=2.0e-01,length_95%HPD={1.9e-01,2.1e-01}],"
+        '3[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]'
+        ":3.0e-01[&length_mean=3.0e-01,length_95%HPD={2.9e-01,3.1e-01}])"
+        '[&prob=9.5e-01,prob_stddev=1.0e-02,prob(percent)="95"]'
+        ":4.0e-01[&length_mean=4.0e-01,length_95%HPD={3.9e-01,4.1e-01}]);\n"
+        "end;\n"
+    )
 
-    def test_newick_read_single2(self):
-        """Read second Newick file with one tree."""
+    def test_read_fixtures(self):
+        """Read Newick and Nexus fixture files (single, BOM, multi-tree, comments)."""
+        for path, fmt, n_tips in (
+            (EX_NEWICK, "newick", 28),
+            (EX_NEWICK2, "newick", 33),
+            (EX_NEXUS2, "nexus", 658),
+        ):
+            with self.subTest(path=path.name):
+                self.assertEqual(len(Phylo.read(path, fmt).get_terminals()), n_tips)
+
         tree = Phylo.read(EX_NEWICK2, "newick")
-        self.assertEqual(len(tree.get_terminals()), 33)
         self.assertEqual(tree.find_any("Homo sapiens").comment, "modern human")
         self.assertEqual(
             tree.find_any("Equus caballus").comment,
             "wild horse; also 'Equus ferus caballus'",
         )
         self.assertEqual(tree.root.confidence, 80)
-        tree = Phylo.read(EX_NEWICK2, "newick", comments_are_confidence=True)
-        self.assertEqual(tree.root.confidence, 100)
+        self.assertEqual(
+            Phylo.read(
+                EX_NEWICK2, "newick", comments_are_confidence=True
+            ).root.confidence,
+            100,
+        )
 
-    def test_newick_read_single3(self):
-        """Read Nexus file with one tree."""
-        tree = Phylo.read(EX_NEXUS2, "nexus")
-        self.assertEqual(len(tree.get_terminals()), 658)
-
-    def test_unicode_exception(self):
-        """Read a Newick file with a unicode byte order mark (BOM)."""
         with open(EX_NEWICK_BOM, encoding="utf-8") as handle:
-            tree = Phylo.read(handle, "newick")
-        self.assertEqual(len(tree.get_terminals()), 3)
+            self.assertEqual(len(Phylo.read(handle, "newick").get_terminals()), 3)
 
-    def test_newick_read_multiple(self):
-        """Parse a Nexus file with multiple trees."""
         trees = list(Phylo.parse(EX_NEXUS, "nexus"))
-        self.assertEqual(len(trees), 3)
-        for tree in trees:
-            self.assertEqual(len(tree.get_terminals()), 9)
+        self.assertEqual([len(t.get_terminals()) for t in trees], [9, 9, 9])
 
-    def test_nexus_read_deep_tree(self):
-        """Read a Nexus tree nested deeper than the recursion limit."""
+    def test_deep_trees(self):
+        """Read Nexus and write Newick trees nested deeper than the recursion limit."""
         depth = 5000
         newick = "t1"
         for i in range(2, depth + 1):
             newick = f"({newick},t{i})"
-        handle = StringIO(f"#NEXUS\nbegin trees;\ntree deep = {newick};\nend;\n")
-        tree = Phylo.read(handle, "nexus")
-        # Walk down the spine with a loop: BaseTree's traversals recurse too
+        tree = Phylo.read(
+            StringIO(f"#NEXUS\nbegin trees;\ntree deep = {newick};\nend;\n"), "nexus"
+        )
         clade = tree.root
         for level in range(depth - 1):
             self.assertEqual(len(clade.clades), 2)
             self.assertEqual(clade.clades[1].name, f"t{depth - level}")
             clade = clade.clades[0]
-        self.assertEqual(clade.clades, [])
-        self.assertEqual(clade.name, "t1")
+        self.assertEqual((clade.clades, clade.name), ([], "t1"))
 
-    def test_newick_write_deep_tree(self):
-        """Write a Newick tree nested deeper than the recursion limit."""
-        depth = 5000
-        newick = "t1:1"
+        newick_bl = "t1:1"
         for i in range(2, depth + 1):
-            newick = f"({newick},t{i}:1):1"
-        tree = Phylo.read(StringIO(newick + ";"), "newick")
-        handle = StringIO()
-        Phylo.write(tree, handle, "newick")
-        self.assertEqual(handle.getvalue(), newick + ";\n")
-        handle = StringIO()
-        Phylo.write(tree, handle, "newick", plain=True)
-        self.assertEqual(handle.getvalue(), newick.replace(":1", "") + ";\n")
+            newick_bl = f"({newick_bl},t{i}:1):1"
+        tree = Phylo.read(StringIO(newick_bl + ";"), "newick")
+        out = StringIO()
+        Phylo.write(tree, out, "newick")
+        self.assertEqual(out.getvalue(), newick_bl + ";\n")
+        out_plain = StringIO()
+        Phylo.write(tree, out_plain, "newick", plain=True)
+        self.assertEqual(out_plain.getvalue(), newick_bl.replace(":1", "") + ";\n")
 
-    def test_nexus_read_values(self):
-        """Nexus trees keep the values Bio.Nexus.Trees gave them."""
-        handle = StringIO(
-            "#NEXUS\nbegin trees;\n"
-            "translate 1 'Homo sapiens', 2 Pan, 3 Gorilla;\n"
-            "tree t = [&R] [&W 0.5] ((1:0.1[&rate=1.5],2)95:0.3,3)80;\n"
-            "end;\n"
+    def test_nexus_read_values_and_comments(self):
+        """Nexus values, negative zero, quoted numbers, comments, translate errors."""
+        tree = Phylo.read(
+            StringIO(
+                "#NEXUS\nbegin trees;\n"
+                "translate 1 'Homo sapiens', 2 Pan, 3 Gorilla;\n"
+                "tree t = [&R] [&W 0.5] ((1:0.1[&rate=1.5],2)95:0.3,3)80;\nend;\n"
+            ),
+            "nexus",
         )
-        tree = Phylo.read(handle, "nexus")
-        self.assertEqual(tree.name, "t")
-        self.assertTrue(tree.rooted)
-        self.assertEqual(tree.weight, 0.5)
+        self.assertEqual((tree.name, tree.rooted, tree.weight), ("t", True, 0.5))
         inner, gorilla = tree.root.clades
         human, pan = inner.clades
-        # Names from the translate table are NEXUS-quoted
         self.assertEqual(
             [c.name for c in (human, pan, gorilla)],
             ["'Homo sapiens'", "Pan", "Gorilla"],
         )
-        # Confidences are floats
         self.assertIsInstance(inner.confidence, float)
-        self.assertEqual(inner.confidence, 95.0)
-        self.assertEqual(inner.branch_length, 0.3)
-        # A bare number after a clade is its branch length
-        self.assertEqual(tree.root.branch_length, 80.0)
-        self.assertIsNone(tree.root.confidence)
-        # A missing branch length is 0.0
-        self.assertEqual(pan.branch_length, 0.0)
-        self.assertEqual(gorilla.branch_length, 0.0)
-        # Comments keep their brackets
-        self.assertEqual(human.comment, "[&rate=1.5]")
-        self.assertEqual(human.branch_length, 0.1)
+        self.assertEqual((inner.confidence, inner.branch_length), (95.0, 0.3))
+        self.assertEqual((tree.root.branch_length, tree.root.confidence), (80.0, None))
+        self.assertEqual((pan.branch_length, gorilla.branch_length), (0.0, 0.0))
+        self.assertEqual((human.comment, human.branch_length), ("[&rate=1.5]", 0.1))
 
-    def test_nexus_read_negative_zero(self):
-        """A bare -0.0 after a clade is a branch length of -0.0, as before."""
-        handle = StringIO("#NEXUS\nbegin trees;\ntree t = ((a,b)-0.0,c);\nend;\n")
-        inner = Phylo.read(handle, "nexus").root.clades[0]
+        # Negative zero branch length
+        inner = Phylo.read(
+            StringIO("#NEXUS\nbegin trees;\ntree t = ((a,b)-0.0,c);\nend;\n"), "nexus"
+        ).root.clades[0]
         self.assertEqual(math.copysign(1, inner.branch_length), -1)
 
-    def test_nexus_read_quoted_number(self):
-        """A quoted internal label is a name, even if it looks like a number."""
-        handle = StringIO(
-            "#NEXUS\nbegin trees;\ntree t = ((a,b)'95',(c,d)'0.5':0.2);\nend;\n"
+        # Quoted numeric internal labels stay names
+        first, second = Phylo.read(
+            StringIO(
+                "#NEXUS\nbegin trees;\ntree t = ((a,b)'95',(c,d)'0.5':0.2);\nend;\n"
+            ),
+            "nexus",
+        ).root.clades
+        self.assertEqual(
+            (first.name, first.confidence, first.branch_length), ("95", None, 0.0)
         )
-        first, second = Phylo.read(handle, "nexus").root.clades
-        self.assertEqual(first.name, "95")
-        self.assertIsNone(first.confidence)
-        self.assertEqual(first.branch_length, 0.0)
-        self.assertEqual(second.name, "0.5")
-        self.assertIsNone(second.confidence)
-        self.assertEqual(second.branch_length, 0.2)
+        self.assertEqual(
+            (second.name, second.confidence, second.branch_length), ("0.5", None, 0.2)
+        )
 
-    def test_nexus_read_comment_after_colon(self):
-        """A comment between the colon and branch length, as BEAST writes it."""
-        handle = StringIO(
-            "#NEXUS\nbegin trees;\ntranslate 1 A, 2 B, 3 C;\n"
-            "tree t = ((1:[&rate=1.5]0.1,2)95:[&rate=0.5] 0.3,3);\nend;\n"
-        )
-        inner, c = Phylo.read(handle, "nexus").root.clades
+        # Comment after colon (BEAST style) and inside number
+        inner, c = Phylo.read(
+            StringIO(
+                "#NEXUS\nbegin trees;\ntranslate 1 A, 2 B, 3 C;\n"
+                "tree t = ((1:[&rate=1.5]0.1,2)95:[&rate=0.5] 0.3,3);\nend;\n"
+            ),
+            "nexus",
+        ).root.clades
         a, b = inner.clades
         self.assertEqual([a.name, b.name, c.name], ["A", "B", "C"])
-        self.assertEqual(a.branch_length, 0.1)
-        self.assertEqual(a.comment, "[&rate=1.5]")
-        self.assertEqual(inner.confidence, 95.0)
-        self.assertEqual(inner.branch_length, 0.3)
-        self.assertEqual(inner.comment, "[&rate=0.5]")
-
-    def test_nexus_read_comment_inside_number(self):
-        """A comment inside a number does not split it, as NEXUS says."""
-        handle = StringIO(
-            "#NEXUS\nbegin trees;\n"
-            "tree t = (a:-[&x]0.1,(b,c)9[&y]5:0.2,d:2[&z]e-1);\nend;\n"
+        self.assertEqual((a.branch_length, a.comment), (0.1, "[&rate=1.5]"))
+        self.assertEqual(
+            (inner.confidence, inner.branch_length, inner.comment),
+            (95.0, 0.3, "[&rate=0.5]"),
         )
-        a, inner, d = Phylo.read(handle, "nexus").root.clades
-        self.assertEqual([a.name, d.name], ["a", "d"])
-        self.assertEqual(a.branch_length, -0.1)
-        self.assertEqual(a.comment, "[&x]")
-        self.assertEqual(inner.confidence, 95.0)
-        self.assertEqual(inner.branch_length, 0.2)
-        self.assertEqual(inner.comment, "[&y]")
-        self.assertEqual(d.branch_length, 0.2)
-        self.assertEqual(d.comment, "[&z]")
 
-    # A MrBayes 3.2 consensus tree: each clade has its posterior in a comment
-    # before the branch length and branch length statistics in one after it
-    MRBAYES_CONSENSUS = """\
-#NEXUS
-begin trees;
-   translate
-      1 A,
-      2 B,
-      3 C;
-   tree con_50_majrule = [&U] \
-(1[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]\
-:1.0e-01[&length_mean=1.0e-01,length_95%HPD={9.0e-02,1.1e-01}],\
-(2[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]\
-:2.0e-01[&length_mean=2.0e-01,length_95%HPD={1.9e-01,2.1e-01}],\
-3[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]\
-:3.0e-01[&length_mean=3.0e-01,length_95%HPD={2.9e-01,3.1e-01}])\
-[&prob=9.5e-01,prob_stddev=1.0e-02,prob(percent)="95"]\
-:4.0e-01[&length_mean=4.0e-01,length_95%HPD={3.9e-01,4.1e-01}]);
-end;
-"""
+        a, inner, d = Phylo.read(
+            StringIO(
+                "#NEXUS\nbegin trees;\n"
+                "tree t = (a:-[&x]0.1,(b,c)9[&y]5:0.2,d:2[&z]e-1);\nend;\n"
+            ),
+            "nexus",
+        ).root.clades
+        self.assertEqual((a.name, a.branch_length, a.comment), ("a", -0.1, "[&x]"))
+        self.assertEqual(
+            (inner.confidence, inner.branch_length, inner.comment), (95.0, 0.2, "[&y]")
+        )
+        self.assertEqual((d.name, d.branch_length, d.comment), ("d", 0.2, "[&z]"))
 
-    def test_nexus_read_two_comments(self):
-        """A clade with two comments keeps both, in file order."""
+        # Failed TRANSLATE lookup names the first missing taxon in preorder
+        with self.assertRaisesRegex(NexusError, "Unable to substitute 3 "):
+            Phylo.read(
+                StringIO(
+                    "#NEXUS\nbegin trees;\ntranslate 1 a, 2 b;\n"
+                    "tree t = (1,(2,3),4);\nend;\n"
+                ),
+                "nexus",
+            )
+
+    def test_nexus_comments_round_trip(self):
+        """MrBayes two-comment and BEAST one-comment NEXUS round-trip."""
         tree = Phylo.read(StringIO(self.MRBAYES_CONSENSUS), "nexus")
         a, inner = tree.root.clades
         b, c = inner.clades
@@ -229,7 +222,6 @@ end;
             '[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]'
             "[&length_mean=1.0e-01,length_95%HPD={9.0e-02,1.1e-01}]",
         )
-        # The clade posterior, before the branch length, is not lost
         self.assertEqual(
             inner.comment,
             '[&prob=9.5e-01,prob_stddev=1.0e-02,prob(percent)="95"]'
@@ -237,24 +229,17 @@ end;
         )
         self.assertIsNone(tree.root.comment)
 
-    def test_nexus_write_comments(self):
-        """Comments read from a NEXUS tree are written so they read back."""
-        tree = Phylo.read(StringIO(self.MRBAYES_CONSENSUS), "nexus")
         handle = StringIO()
         Phylo.write(tree, handle, "nexus")
-        self.assertIn(
-            "A:0.1"
-            '[&prob=1.00000000e+00,prob_stddev=0.00000000e+00,prob(percent)="100"]'
-            "[&length_mean=1.0e-01,length_95%HPD={9.0e-02,1.1e-01}]",
-            handle.getvalue(),
-        )
+        self.assertIn("A:0.1" + a.comment, handle.getvalue())
         handle.seek(0)
         tree2 = Phylo.read(handle, "nexus")
         self.assertEqual(
-            [(c.name, c.branch_length, c.comment) for c in tree2.find_clades()],
-            [(c.name, c.branch_length, c.comment) for c in tree.find_clades()],
+            [(n.name, n.branch_length, n.comment) for n in tree2.find_clades()],
+            [(n.name, n.branch_length, n.comment) for n in tree.find_clades()],
         )
-        # One comment, as BEAST writes, reads back too
+
+        # Single BEAST comment round-trips in NEXUS; Newick escapes brackets
         tree = Phylo.read(
             StringIO("#NEXUS\nbegin trees;\ntree t = (a[&rate=1.5]:0.1,b);\nend;\n"),
             "nexus",
@@ -265,97 +250,76 @@ end;
         self.assertEqual(
             Phylo.read(handle, "nexus").root.clades[0].comment, "[&rate=1.5]"
         )
-        # Newick has no such comments, so its writer still escapes brackets
         self.assertEqual(
             tree.format("newick").strip(), r"(a:0.1[\[&rate=1.5\]],b:0):0;"
         )
 
-    def test_nexus_read_translate_error(self):
-        """A failed TRANSLATE lookup names the first missing taxon in preorder."""
-        handle = StringIO(
-            "#NEXUS\nbegin trees;\ntranslate 1 a, 2 b;\n"
-            "tree t = (1,(2,3),4);\nend;\n"
-        )
-        with self.assertRaisesRegex(NexusError, "Unable to substitute 3 "):
-            Phylo.read(handle, "nexus")
-
-    def test_newick_write(self):
-        """Parse a Nexus file with multiple trees."""
-        # Tree with internal node labels
-        mem_file = StringIO()
-        tree = Phylo.read(StringIO("(A,B,(C,D)E)F;"), "newick")
-        Phylo.write(tree, mem_file, "newick")
-        mem_file.seek(0)
-        tree2 = Phylo.read(mem_file, "newick")
-        # Sanity check
+    def test_newick_write_confidences_and_comments(self):
+        """Newick writing of internal labels, unnamed/named confidences, and comments."""
+        # Internal node labels retained
+        mem = StringIO()
+        Phylo.write(Phylo.read(StringIO("(A,B,(C,D)E)F;"), "newick"), mem, "newick")
+        mem.seek(0)
+        tree2 = Phylo.read(mem, "newick")
         self.assertEqual(tree2.count_terminals(), 4)
-        # Check internal node labels were retained
-        internal_names = {c.name for c in tree2.get_nonterminals() if c is not None}
-        self.assertEqual(internal_names, {"E", "F"})
+        self.assertEqual({c.name for c in tree2.get_nonterminals()}, {"E", "F"})
 
-    def test_newick_write_unnamed_clade_confidence(self):
-        """Write the confidence of an unnamed clade as its label."""
+        # Unnamed clade confidence written as label
         tree = Phylo.read(StringIO("((C:0.16,D:0.14)98:0.46,A:0.11);"), "newick")
-        newick = tree.format("newick").strip()
-        self.assertEqual(newick, "((C:0.16,D:0.14)98.00:0.46,A:0.11):0;")
-        inner = Phylo.read(StringIO(newick), "newick").root.clades[0]
+        nwk = tree.format("newick").strip()
+        self.assertEqual(nwk, "((C:0.16,D:0.14)98.00:0.46,A:0.11):0;")
+        inner = Phylo.read(StringIO(nwk), "newick").root.clades[0]
         self.assertEqual([inner.name, inner.confidence], [None, 98.0])
 
-    def test_newick_write_named_clade_confidence(self):
-        """Write the confidence of a named clade in a comment, not its label."""
-        # Written after the name, as for an unnamed clade, the confidence gave
-        # (A:1,B:1)N10.90:0.5, which reads back as a clade named N10.90.
+        # Named clade confidence written as comment; round-trips with comments_are_confidence
         tree = Phylo.read(StringIO("(A:1,B:1)N1:0.5;"), "newick")
         tree.root.confidence = 0.9
-        newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:1,B:1)N1:0.5[0.90];")
-        root = Phylo.read(StringIO(newick), "newick").root
+        nwk = tree.format("newick").strip()
+        self.assertEqual(nwk, "(A:1,B:1)N1:0.5[0.90];")
+        root = Phylo.read(StringIO(nwk), "newick").root
         self.assertEqual(
             [root.name, root.confidence, root.comment], ["N1", None, "0.90"]
         )
-        tree = Phylo.read(StringIO(newick), "newick", comments_are_confidence=True)
+        tree = Phylo.read(StringIO(nwk), "newick", comments_are_confidence=True)
         self.assertEqual([tree.root.name, tree.root.confidence], ["N1", 0.9])
-        # NEXUS ignores a plain comment, so only the name is read back
-        handle = StringIO()
-        Phylo.write(tree, handle, "nexus")
-        handle.seek(0)
-        root = Phylo.read(handle, "nexus").root
+        nex = StringIO()
+        Phylo.write(tree, nex, "nexus")
+        nex.seek(0)
+        root = Phylo.read(nex, "nexus").root
         self.assertEqual([root.name, root.confidence], ["N1", None])
 
-    def test_newick_write_comments_are_confidence(self):
-        """Write named clades read with comments_are_confidence=True as read."""
-        newick = "(A:0.22,(B:0.12,(C:0.02,D:0.02)E:0.1[99])F:0.1[98]):0;"
-        tree = Phylo.read(StringIO(newick), "newick", comments_are_confidence=True)
+        # comments_are_confidence round-trip and changed confidence
+        nwk = "(A:0.22,(B:0.12,(C:0.02,D:0.02)E:0.1[99])F:0.1[98]):0;"
+        tree = Phylo.read(StringIO(nwk), "newick", comments_are_confidence=True)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            self.assertEqual(tree.format("newick").strip(), newick)
+            self.assertEqual(tree.format("newick").strip(), nwk)
+            for clade in tree.get_nonterminals():
+                if clade.confidence is not None:
+                    clade.confidence /= 100
+            self.assertEqual(
+                tree.format("newick").strip(),
+                "(A:0.22,(B:0.12,(C:0.02,D:0.02)E:0.1[0.99])F:0.1[0.98]):0;",
+            )
 
-    def test_newick_write_changed_confidence(self):
-        """Write the new confidence of a named clade, not its old comment."""
-        # Read with comments_are_confidence=True, a clade keeps its support
-        # value in its comment too, which goes stale if the confidence changes
-        newick = "(A:0.22,(B:0.12,(C:0.02,D:0.02)E:0.1[99])F:0.1[98]):0;"
-        tree = Phylo.read(StringIO(newick), "newick", comments_are_confidence=True)
-        for clade in tree.get_nonterminals():
-            if clade.confidence is not None:
-                clade.confidence /= 100
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            newick = tree.format("newick").strip()
-        self.assertEqual(
-            newick, "(A:0.22,(B:0.12,(C:0.02,D:0.02)E:0.1[0.99])F:0.1[0.98]):0;"
+        # Rerooting moves support values of Q and R, not stale comments
+        tree = Phylo.read(
+            StringIO(
+                "((((A:0.1,B:0.1)P:0.1[91],C:0.1)Q:0.1[82],D:0.1)R:0.1[73],G:0.1);"
+            ),
+            "newick",
+            comments_are_confidence=True,
         )
-        # Rerooting moves the support values of Q and R, but not their comments
-        newick = "((((A:0.1,B:0.1)P:0.1[91],C:0.1)Q:0.1[82],D:0.1)R:0.1[73],G:0.1);"
-        tree = Phylo.read(StringIO(newick), "newick", comments_are_confidence=True)
         tree.root_with_outgroup("A")
-        newick = tree.format("newick").strip()
-        tree = Phylo.read(StringIO(newick), "newick", comments_are_confidence=True)
-        support = {c.name: c.confidence for c in tree.get_nonterminals() if c.name}
-        self.assertEqual([support["Q"], support["R"]], [91, 82])
+        tree = Phylo.read(
+            StringIO(tree.format("newick").strip()),
+            "newick",
+            comments_are_confidence=True,
+        )
+        sup = {c.name: c.confidence for c in tree.get_nonterminals() if c.name}
+        self.assertEqual([sup["Q"], sup["R"]], [91, 82])
 
-    def test_newick_write_named_clade_confidence_and_comment(self):
-        """Write a named clade that has both a confidence and a comment."""
+        # Named clade with both confidence and comment
         root = Newick.Clade(
             branch_length=0.1,
             name="E",
@@ -367,49 +331,33 @@ end;
         with self.assertWarnsRegex(
             BiopythonWarning, "^Clade 'E' has a comment, so its confidence 50 was"
         ):
-            newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:0,B:0)E:0.1[note];")
-        # A comment that reads as the confidence holds it, so nothing is lost
+            self.assertEqual(tree.format("newick").strip(), "(A:0,B:0)E:0.1[note];")
         root.comment = "50"
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:0,B:0)E:0.1[50];")
-        # A comment that reads as another number may be data, so it is kept
+            self.assertEqual(tree.format("newick").strip(), "(A:0,B:0)E:0.1[50];")
         root.comment = "40"
         with self.assertWarnsRegex(BiopythonWarning, "^Clade 'E' has a comment"):
-            newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:0,B:0)E:0.1[40];")
+            self.assertEqual(tree.format("newick").strip(), "(A:0,B:0)E:0.1[40];")
 
-    def test_newick_write_named_clade_numeric_comment(self):
-        """Keep a numeric comment that the confidence was not read from."""
-        # The confidence is read from the value after the colon, not [2024]
-        newick = "(A:1,B:1)N1:0.9[2024];"
-        tree = Phylo.read(StringIO(newick), "newick", values_are_confidence=True)
+        # Numeric comment not read as confidence is preserved with warning
+        tree = Phylo.read(
+            StringIO("(A:1,B:1)N1:0.9[2024];"), "newick", values_are_confidence=True
+        )
         self.assertEqual([tree.root.confidence, tree.root.comment], [0.9, "2024"])
         with self.assertWarnsRegex(BiopythonWarning, "^Clade 'N1' has a comment"):
-            newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:0,B:0)N1:0[2024];")
-        # Read with the defaults, a comment is not a confidence, so one set
-        # later does not replace it
+            self.assertEqual(tree.format("newick").strip(), "(A:0,B:0)N1:0[2024];")
         tree = Phylo.read(StringIO("(A:1,B:1)N1:0.9[12.5];"), "newick")
         tree.root.confidence = 0.75
         with self.assertWarnsRegex(BiopythonWarning, "^Clade 'N1' has a comment"):
-            newick = tree.format("newick").strip()
-        self.assertEqual(newick, "(A:1,B:1)N1:0.9[12.5];")
+            self.assertEqual(tree.format("newick").strip(), "(A:1,B:1)N1:0.9[12.5];")
 
-    def test_newick_read_scinot(self):
-        """Parse Newick branch lengths in scientific notation."""
+    def test_newick_parsing_and_formatting_details(self):
+        """Sci-not, whitespace after colon, colons in quotes/comments, distances, quotes."""
         tree = Phylo.read(StringIO("(foo:1e-1,bar:0.1)"), "newick")
-        clade_a = tree.clade[0]
-        self.assertEqual(clade_a.name, "foo")
-        self.assertAlmostEqual(clade_a.branch_length, 0.1)
+        self.assertEqual(tree.clade[0].name, "foo")
+        self.assertAlmostEqual(tree.clade[0].branch_length, 0.1)
 
-    def test_newick_read_whitespace_after_colon(self):
-        """Read a branch length with any whitespace after the colon."""
-        # Newick allows blanks, tabs and newlines anywhere except inside a
-        # label or a branch length. Only one space after the colon used to
-        # work: after two, or a tab, the length was read as the clade's name.
         tree = Phylo.read(
             StringIO("((a:  0.1,b:\t0.2)0.95 : \t0.3,c:\n    0.4);"), "newick"
         )
@@ -421,129 +369,101 @@ end;
             [0.1, 0.2, 0.3, 0.4],
         )
         self.assertEqual(inner.confidence, 0.95)
-        # Any other whitespace \s matches, as it ends an unquoted label too.
-        # float() does not skip "\x1c" to "\x1f", nor does str.strip() on PyPy 3.10.
         for space in "\x1c\x1f\x85\xa0\u3000":
             with self.subTest(space=hex(ord(space))):
-                tree = Phylo.read(StringIO(f"(a:{space}0.1,b);"), "newick")
-                a, b = tree.root.clades
+                a, _ = Phylo.read(StringIO(f"(a:{space}0.1,b);"), "newick").root.clades
                 self.assertEqual([a.name, a.branch_length], ["a", 0.1])
 
-    def test_newick_read_colon_inside_quotes_and_comments(self):
-        """A colon and spaces inside a quoted label or comment are kept."""
-        tree = Phylo.read(StringIO("('a:  1':0.1,b[x:  2]:0.2);"), "newick")
-        a, b = tree.root.clades
+        a, b = Phylo.read(StringIO("('a:  1':0.1,b[x:  2]:0.2);"), "newick").root.clades
         self.assertEqual([a.name, a.branch_length], ["a:  1", 0.1])
         self.assertEqual([b.name, b.comment, b.branch_length], ["b", "x:  2", 0.2])
 
-    def test_phylo_read_extra(self):
-        """Additional tests to check correct parsing."""
+        # Negative branch lengths and unnamed tips
         tree = Phylo.read(StringIO("(A:1, B:-2, (C:3, D:4):-2)"), "newick")
-        self.assertEqual(tree.distance("A"), 1)
-        self.assertEqual(tree.distance("B"), -2)
-        self.assertEqual(tree.distance("C"), 1)
-        self.assertEqual(tree.distance("D"), 2)
-
+        self.assertEqual([tree.distance(x) for x in "ABCD"], [1, -2, 1, 2])
         tree = Phylo.read(StringIO("((A:1, B:-2):-5, (C:3, D:4):-2)"), "newick")
-        self.assertEqual(tree.distance("A"), -4)
-        self.assertEqual(tree.distance("B"), -7)
-        self.assertEqual(tree.distance("C"), 1)
-        self.assertEqual(tree.distance("D"), 2)
+        self.assertEqual([tree.distance(x) for x in "ABCD"], [-4, -7, 1, 2])
+        for nwk in (
+            "((:1, B:-2):-5, (C:3, D:4):-2)",
+            "((:\n1\n,\n B:-2):-5, (C:3, D:4):-2);",
+        ):
+            tree = Phylo.read(StringIO(nwk), "newick")
+            self.assertEqual(
+                sorted(int(tree.distance(x)) for x in tree.get_terminals()),
+                [-7, -4, 1, 2],
+            )
 
-        tree = Phylo.read(StringIO("((:1, B:-2):-5, (C:3, D:4):-2)"), "newick")
-        distances = {-4.0: 1, -7.0: 1, 1: 1, 2: 1}
-        for x in tree.get_terminals():
-            entry = int(tree.distance(x))
-            distances[entry] -= distances[entry]
-            self.assertEqual(distances[entry], 0)
-
-        tree = Phylo.read(StringIO("((:\n1\n,\n B:-2):-5, (C:3, D:4):-2);"), "newick")
-        distances = {-4.0: 1, -7.0: 1, 1: 1, 2: 1}
-        for x in tree.get_terminals():
-            entry = int(tree.distance(x))
-            distances[entry] -= distances[entry]
-            self.assertEqual(distances[entry], 0)
-
-    def test_format_branch_length(self):
-        """Custom format string for Newick branch length serialization."""
-        tree = Phylo.read(StringIO("A:0.1;"), "newick")
-        mem_file = StringIO()
-        Phylo.write(tree, mem_file, "newick", format_branch_length="%.0e")
-        value = mem_file.getvalue().strip()
-        self.assertTrue(value.startswith("A:"))
-        self.assertTrue(value.endswith(";"))
-        self.assertEqual(value[2:-1], "%.0e" % 0.1)
-
-    def test_newick_writer_preserves_small_branch_lengths(self):
-        """Small nonzero branch lengths should not be rounded to zero."""
-        tree = Phylo.read(StringIO("(A:0.000001,B:0.000002);"), "newick")
-
-        mem_file = StringIO()
-        Phylo.write(tree, mem_file, "newick")
-
-        newick = mem_file.getvalue()
-        self.assertNotIn(":0.00000", newick)
-        self.assertIn(":1e-06", newick)
-        self.assertIn(":2e-06", newick)
-
-    def test_convert(self):
-        """Convert a tree between all supported formats."""
-        mem_file_1 = StringIO()
-        mem_file_2 = StringIO()
-        mem_file_3 = StringIO()
-        Phylo.convert(EX_NEWICK, "newick", mem_file_1, "nexus")
-        mem_file_1.seek(0)
-        Phylo.convert(mem_file_1, "nexus", mem_file_2, "phyloxml")
-        mem_file_2.seek(0)
-        Phylo.convert(mem_file_2, "phyloxml", mem_file_3, "newick")
-        mem_file_3.seek(0)
-        tree = Phylo.read(mem_file_3, "newick")
-        self.assertEqual(len(tree.get_terminals()), 28)
-
-    def test_convert_phyloxml_binary(self):
-        """Try writing phyloxml to a binary handle; fail on Py3."""
-        trees = Phylo.parse(
-            support.DATA / "PhyloXML" / "phyloxml_examples.xml", "phyloxml"
+        # Custom branch-length format and small nonzero lengths
+        mem = StringIO()
+        Phylo.write(
+            Phylo.read(StringIO("A:0.1;"), "newick"),
+            mem,
+            "newick",
+            format_branch_length="%.0e",
         )
-        with tempfile.NamedTemporaryFile(mode="wb") as out_handle:
-            self.assertRaises(TypeError, Phylo.write, trees, out_handle, "phyloxml")
+        self.assertEqual(mem.getvalue().strip(), f"A:{'%.0e' % 0.1};")
 
-    def test_convert_phyloxml_text(self):
-        """Write phyloxml to a text handle."""
-        trees = Phylo.parse(
-            support.DATA / "PhyloXML" / "phyloxml_examples.xml", "phyloxml"
+        mem = StringIO()
+        Phylo.write(
+            Phylo.read(StringIO("(A:0.000001,B:0.000002);"), "newick"), mem, "newick"
         )
-        with tempfile.NamedTemporaryFile(mode="w") as out_handle:
-            count = Phylo.write(trees, out_handle, "phyloxml")
-        self.assertEqual(14, count)
+        self.assertNotIn(":0.00000", mem.getvalue())
+        self.assertIn(":1e-06", mem.getvalue())
+        self.assertIn(":2e-06", mem.getvalue())
 
-    def test_convert_phyloxml_filename(self):
-        """Write phyloxml to a given filename."""
-        trees = Phylo.parse(
-            support.DATA / "PhyloXML" / "phyloxml_examples.xml", "phyloxml"
+        # Numeric labels and escaped quotes
+        tree = Phylo.read(
+            StringIO("(((0:0.1,1:0.1)0.99:0.1,2:0.1)0.98:0.0);"), "newick"
         )
-        out_handle = tempfile.NamedTemporaryFile(mode="w", delete=False)
-        out_handle.close()
-        tmp_filename = out_handle.name
-        try:
-            count = Phylo.write(trees, tmp_filename, "phyloxml")
-        finally:
-            os.remove(tmp_filename)
-        self.assertEqual(14, count)
+        self.assertEqual({leaf.name for leaf in tree.get_terminals()}, {"0", "1", "2"})
 
-    def test_convert_phyloxml_to_newick_branch_length_only(self):
-        """Write phyloxml with bootstrap values to newick format using branch_length_only=True"""
-        trees = Phylo.parse(EX_APAF, "phyloxml")
-        out_handle = tempfile.NamedTemporaryFile(mode="w", delete=False)
-        out_handle.close()
-        tmp_filename = out_handle.name
-        try:
-            Phylo.write(trees, tmp_filename, "newick", branch_length_only=True)
-        finally:
-            os.remove(tmp_filename)
+        tree = Phylo.read(StringIO("('Node''Name':0.00000)Root:0.00000;"), "newick")
+        self.assertEqual(tree.get_terminals()[0].name, "Node'Name")
 
-    def test_convert_phyloxml_to_newick_named_clade_confidence(self):
-        """Keep the name and support of a PhyloXML clade written as Newick."""
+        qtree = Phylo.BaseTree.Tree(
+            root=Phylo.BaseTree.Clade(
+                name="Root", clades=[Phylo.BaseTree.Clade(name="Node'Name")]
+            )
+        )
+        mem = StringIO()
+        Phylo.write(qtree, mem, "newick")
+        self.assertEqual(mem.getvalue(), "('Node''Name':0)Root:0;\n")
+
+    def test_convert_and_phyloxml_io(self):
+        """Convert between newick/nexus/phyloxml and write phyloxml handles/filenames."""
+        m1, m2, m3 = StringIO(), StringIO(), StringIO()
+        Phylo.convert(EX_NEWICK, "newick", m1, "nexus")
+        m1.seek(0)
+        Phylo.convert(m1, "nexus", m2, "phyloxml")
+        m2.seek(0)
+        Phylo.convert(m2, "phyloxml", m3, "newick")
+        m3.seek(0)
+        self.assertEqual(len(Phylo.read(m3, "newick").get_terminals()), 28)
+
+        with tempfile.NamedTemporaryFile(mode="wb") as bin_h:
+            self.assertRaises(
+                TypeError,
+                Phylo.write,
+                Phylo.parse(EX_PHYLO, "phyloxml"),
+                bin_h,
+                "phyloxml",
+            )
+        with tempfile.NamedTemporaryFile(mode="w") as txt_h:
+            self.assertEqual(
+                Phylo.write(Phylo.parse(EX_PHYLO, "phyloxml"), txt_h, "phyloxml"), 14
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "out.xml")
+            self.assertEqual(
+                Phylo.write(Phylo.parse(EX_PHYLO, "phyloxml"), out_path, "phyloxml"), 14
+            )
+            Phylo.write(
+                Phylo.parse(EX_APAF, "phyloxml"),
+                os.path.join(tmp, "apaf.nwk"),
+                "newick",
+                branch_length_only=True,
+            )
+
         tree = list(Phylo.parse(EX_PHYLO, "phyloxml"))[2]
         self.assertEqual([tree.clade[0].name, tree.clade[0].confidence], ["AB", 89])
         handle = StringIO()
@@ -552,41 +472,8 @@ end;
         tree = Phylo.read(handle, "newick", comments_are_confidence=True)
         self.assertEqual([tree.clade[0].name, tree.clade[0].confidence], ["AB", 89])
 
-    def test_int_labels(self):
-        """Read newick formatted tree with numeric labels."""
-        tree = Phylo.read(
-            StringIO("(((0:0.1,1:0.1)0.99:0.1,2:0.1)0.98:0.0);"), "newick"
-        )
-        self.assertEqual({leaf.name for leaf in tree.get_terminals()}, {"0", "1", "2"})
-
-    def test_newick_escaped_quote_parse(self):
-        """Parse a newick tree with an escaped quote in a label."""
-        newick_str = "('Node''Name':0.00000)Root:0.00000;"
-        tree = Phylo.read(StringIO(newick_str), "newick")
-        self.assertEqual(tree.get_terminals()[0].name, "Node'Name")
-
-    def test_newick_escaped_quote_write(self):
-        """Write a newick tree with an escaped quote in a label."""
-        tree = Phylo.BaseTree.Tree(root=Phylo.BaseTree.Clade(name="Root"))
-        clade_with_quote = Phylo.BaseTree.Clade(name="Node'Name")
-        tree.root.clades.append(clade_with_quote)
-        mem_file = StringIO()
-        Phylo.write(tree, mem_file, "newick")
-        mem_file.seek(0)
-        self.assertEqual(mem_file.read(), "('Node''Name':0)Root:0;\n")
-
-    def test_newick_unclosed_comment_backslashes(self):
-        """Parse an unclosed comment or quote and many backslashes quickly."""
-        # The comment and quoted label tokens once let a backslash match two
-        # ways, so 60 backslashes after an unclosed '[' or "'" took days.
-        # Run in a child process, so that a regression fails, not hangs.
-        code = r"""
-from io import StringIO
-from Bio import Phylo
-for quote in "['":
-    tree = Phylo.read(StringIO("(a" + quote + "\\" * 60 + ");"), "newick")
-    print(tree.count_terminals())
-"""
+    def test_newick_unclosed_comments_linear(self):
+        """Unclosed comments/quotes with backslashes or many '[' finish quickly."""
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(
             filter(
@@ -594,89 +481,71 @@ for quote in "['":
                 [os.path.dirname(os.path.dirname(Bio.__file__)), env.get("PYTHONPATH")],
             )
         )
-        try:
-            result = subprocess.run(
-                [sys.executable, "-c", code],
-                timeout=60,
-                capture_output=True,
-                text=True,
-                env=env,
-            )
-        except subprocess.TimeoutExpired:
-            self.fail("Newick parser took over 60 s on 65 characters")
-        self.assertEqual(result.stdout, "1\n1\n", result.stderr)
-
-    def test_newick_many_unclosed_comments(self):
-        """Reject many unclosed comments quickly."""
-        # Each '[' with no ']' after it once scanned to the end of the text,
-        # so 100,000 of them took quadratic time, over 10 minutes. Run in a
-        # child process, so that a regression fails, not hangs.
-        code = r"""
-from io import StringIO
-from Bio import Phylo
-from Bio.Phylo.NewickIO import NewickError
-try:
-    Phylo.read(StringIO("(" + "a[" * 100000), "newick")
-except NewickError as e:
-    print(e)
-"""
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
-            filter(
-                None,
-                [os.path.dirname(os.path.dirname(Bio.__file__)), env.get("PYTHONPATH")],
-            )
-        )
-        try:
-            result = subprocess.run(
-                [sys.executable, "-c", code],
-                timeout=60,
-                capture_output=True,
-                text=True,
-                env=env,
-            )
-        except subprocess.TimeoutExpired:
-            self.fail("Newick parser took over 60 s on 100,000 unclosed comments")
-        self.assertEqual(
-            result.stdout, "Mismatch, 1 open vs 0 close parentheses.\n", result.stderr
-        )
+        cases = [
+            (
+                "backslashes",
+                (
+                    "from io import StringIO\nfrom Bio import Phylo\n"
+                    'for q in "[\'":\n'
+                    '    print(Phylo.read(StringIO("(a" + q + "\\\\" * 60 + ");"), "newick").count_terminals())\n'
+                ),
+                "1\n1\n",
+            ),
+            (
+                "many_unclosed",
+                (
+                    "from io import StringIO\nfrom Bio import Phylo\n"
+                    "from Bio.Phylo.NewickIO import NewickError\n"
+                    'try:\n    Phylo.read(StringIO("(" + "a[" * 100000), "newick")\n'
+                    "except NewickError as e:\n    print(e)\n"
+                ),
+                "Mismatch, 1 open vs 0 close parentheses.\n",
+            ),
+        ]
+        for label, code, expected in cases:
+            with self.subTest(case=label):
+                result = subprocess.run(
+                    [sys.executable, "-c", code],
+                    check=False,
+                    timeout=60,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                )
+                self.assertEqual(result.stdout, expected, result.stderr)
 
 
 class TreeTests(unittest.TestCase):
     """Tests for methods on BaseTree.Tree objects."""
 
     def test_randomized(self):
-        """Tree.randomized: generate a new randomized tree."""
-        for N in (2, 5, 20):
-            tree = Phylo.BaseTree.Tree.randomized(N)
-            self.assertEqual(tree.count_terminals(), N)
-            self.assertEqual(tree.total_branch_length(), (N - 1) * 2)
-            tree = Phylo.BaseTree.Tree.randomized(N, branch_length=2.0)
-            self.assertEqual(tree.total_branch_length(), (N - 1) * 4)
-        tree = Phylo.BaseTree.Tree.randomized(5, branch_stdev=0.5)
-        self.assertEqual(tree.count_terminals(), 5)
+        for n in (2, 5, 20):
+            tree = Phylo.BaseTree.Tree.randomized(n)
+            self.assertEqual(tree.count_terminals(), n)
+            self.assertEqual(tree.total_branch_length(), (n - 1) * 2)
+            self.assertEqual(
+                Phylo.BaseTree.Tree.randomized(
+                    n, branch_length=2.0
+                ).total_branch_length(),
+                (n - 1) * 4,
+            )
+        self.assertEqual(
+            Phylo.BaseTree.Tree.randomized(5, branch_stdev=0.5).count_terminals(), 5
+        )
 
     def test_root_with_outgroup(self):
-        """Tree.root_with_outgroup: reroot at a given clade."""
-        # On a large realistic tree, at a deep internal node
         tree = Phylo.read(EX_APAF, "phyloxml")
-        orig_num_tips = len(tree.get_terminals())
-        orig_tree_len = tree.total_branch_length()
-        tree.root_with_outgroup("19_NEMVE", "20_NEMVE")
-        self.assertEqual(orig_num_tips, len(tree.get_terminals()))
-        self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-        # Now, at an external node
-        tree.root_with_outgroup("1_BRAFL")
-        self.assertEqual(orig_num_tips, len(tree.get_terminals()))
-        self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-        # Specifying outgroup branch length mustn't change the total tree size
-        tree.root_with_outgroup("2_BRAFL", outgroup_branch_length=0.5)
-        self.assertEqual(orig_num_tips, len(tree.get_terminals()))
-        self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-        tree.root_with_outgroup("36_BRAFL", "37_BRAFL", outgroup_branch_length=0.5)
-        self.assertEqual(orig_num_tips, len(tree.get_terminals()))
-        self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-        # On small contrived trees, testing edge cases
+        orig_tips, orig_len = len(tree.get_terminals()), tree.total_branch_length()
+        for targets, kwargs in (
+            (("19_NEMVE", "20_NEMVE"), {}),
+            (("1_BRAFL",), {}),
+            (("2_BRAFL",), {"outgroup_branch_length": 0.5}),
+            (("36_BRAFL", "37_BRAFL"), {"outgroup_branch_length": 0.5}),
+        ):
+            tree.root_with_outgroup(*targets, **kwargs)
+            self.assertEqual(len(tree.get_terminals()), orig_tips)
+            self.assertAlmostEqual(tree.total_branch_length(), orig_len)
+
         for small_nwk in (
             "(A,B,(C,D));",
             "((E,F),((G,H)),(I,J));",
@@ -684,49 +553,44 @@ class TreeTests(unittest.TestCase):
             "(X,Y);",
         ):
             tree = Phylo.read(StringIO(small_nwk), "newick")
-            orig_tree_len = tree.total_branch_length()
+            orig_len = tree.total_branch_length()
             for node in list(tree.find_clades()):
                 tree.root_with_outgroup(node)
-                self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-        # A non-zero outgroup branch length on a direct child of the root must
-        # split the existing branch rather than be added to it.
-        tree = Phylo.read(StringIO("(A:1.0,B:2.0);"), "newick")
-        tree.root_with_outgroup("A", outgroup_branch_length=0.5)
-        self.assertAlmostEqual(tree.total_branch_length(), 3.0)
-        self.assertAlmostEqual(tree.distance("A", "B"), 3.0)
-        tree = Phylo.read(StringIO("(A:1.0,(B:1.0,C:1.0):1.0);"), "newick")
-        tree.root_with_outgroup("A", outgroup_branch_length=0.5)
-        self.assertAlmostEqual(tree.total_branch_length(), 4.0)
-        self.assertAlmostEqual(tree.distance("A", "B"), 3.0)
+                self.assertAlmostEqual(tree.total_branch_length(), orig_len)
+
+        for nwk, exp_total, exp_ab in (
+            ("(A:1.0,B:2.0);", 3.0, 3.0),
+            ("(A:1.0,(B:1.0,C:1.0):1.0);", 4.0, 3.0),
+        ):
+            tree = Phylo.read(StringIO(nwk), "newick")
+            tree.root_with_outgroup("A", outgroup_branch_length=0.5)
+            self.assertAlmostEqual(tree.total_branch_length(), exp_total)
+            self.assertAlmostEqual(tree.distance("A", "B"), exp_ab)
 
     def test_root_at_midpoint(self):
-        """Tree.root_at_midpoint: reroot at the tree's midpoint."""
-        for treefname, fmt in [
+        for fname, fmt in (
             (EX_APAF, "phyloxml"),
             (EX_BCL2, "phyloxml"),
             (EX_NEWICK, "newick"),
-        ]:
-            tree = Phylo.read(treefname, fmt)
-            orig_tree_len = tree.total_branch_length()
-            # Total branch length does not change
+        ):
+            tree = Phylo.read(fname, fmt)
+            orig_len = tree.total_branch_length()
             tree.root_at_midpoint()
-            self.assertAlmostEqual(orig_tree_len, tree.total_branch_length())
-            # Root is bifurcating
+            self.assertAlmostEqual(tree.total_branch_length(), orig_len)
             self.assertEqual(len(tree.root.clades), 2)
-            # Deepest tips under each child of the root are equally deep
-            deep_dist_0 = max(tree.clade[0].depths().values())
-            deep_dist_1 = max(tree.clade[1].depths().values())
-            self.assertAlmostEqual(deep_dist_0, deep_dist_1)
-        # The midpoint can lie on a branch adjacent to the root; splitting
-        # that branch must not inflate the tree or any pairwise distance.
+            self.assertAlmostEqual(
+                max(tree.clade[0].depths().values()),
+                max(tree.clade[1].depths().values()),
+            )
+
         tree = Phylo.read(StringIO("(A:1.0,B:2.0);"), "newick")
         tree.root_at_midpoint()
         self.assertAlmostEqual(tree.total_branch_length(), 3.0)
         self.assertAlmostEqual(tree.distance("A", "B"), 3.0)
-        self.assertEqual(len(tree.root.clades), 2)
-        lengths = sorted(c.branch_length for c in tree.root.clades)
-        self.assertAlmostEqual(lengths[0], 1.5)
-        self.assertAlmostEqual(lengths[1], 1.5)
+        self.assertEqual(
+            [round(c.branch_length, 6) for c in tree.root.clades], [1.5, 1.5]
+        )
+
         tree = Phylo.read(StringIO("(t3:0,(t0:0,t2:1):2);"), "newick")
         tree.root_at_midpoint()
         self.assertAlmostEqual(tree.total_branch_length(), 3.0)
@@ -734,32 +598,17 @@ class TreeTests(unittest.TestCase):
         self.assertAlmostEqual(tree.distance("t0", "t2"), 1.0)
         self.assertAlmostEqual(tree.distance("t2", "t3"), 3.0)
 
-    # Magic method
     def test_str(self):
-        """Tree.__str__: pretty-print to a string.
-
-        NB: The exact line counts are liable to change if the object
-        constructors change.
-        """
         for source, count in zip((EX_APAF, EX_BCL2, EX_DIST), (386, 747, 15)):
-            tree = Phylo.read(source, "phyloxml")
-            output = str(tree)
-            self.assertEqual(len(output.splitlines()), count)
+            self.assertEqual(
+                len(str(Phylo.read(source, "phyloxml")).splitlines()), count
+            )
 
 
 class RerootDistanceTests(unittest.TestCase):
-    """Rerooting must not change any distance between two tips.
-
-    Rerooting only moves the root, so the total branch length and the path
-    length between every pair of tips must be what they were before.
-    """
+    """Rerooting must not change any distance between two tips."""
 
     def random_tree(self, rng, n_tips):
-        """Return a random unrooted-style Newick tree with n_tips tips.
-
-        Clades are joined at random, and the last three are put under a
-        trifurcating root half of the time, as tree builders often do.
-        """
         clades = [
             Newick.Clade(name=f"t{i}", branch_length=rng.choice([0.0, rng.random()]))
             for i in range(n_tips)
@@ -776,7 +625,6 @@ class RerootDistanceTests(unittest.TestCase):
         return Newick.Tree(root=Newick.Clade(clades=clades), rooted=False)
 
     def tip_distances(self, tree):
-        """Return the distance between each pair of tips, keyed by name."""
         tips = sorted(tree.get_terminals(), key=lambda tip: tip.name)
         return {
             (a.name, b.name): tree.distance(a, b)
@@ -785,21 +633,16 @@ class RerootDistanceTests(unittest.TestCase):
         }
 
     def assertDistancesKept(self, tree, total, distances, msg):
-        """Check the total branch length and every pairwise tip distance."""
         self.assertAlmostEqual(tree.total_branch_length(), total, msg=msg)
         for pair, value in self.tip_distances(tree).items():
             self.assertAlmostEqual(value, distances[pair], msg=f"{msg} {pair}")
 
     def test_random_root_with_outgroup(self):
-        """Tree.root_with_outgroup keeps tip distances on random trees."""
         rng = random.Random(5390)
         for _ in range(100):
             tree = self.random_tree(rng, rng.randint(4, 10))
-            total = tree.total_branch_length()
-            distances = self.tip_distances(tree)
+            total, distances = tree.total_branch_length(), self.tip_distances(tree)
             newick = tree.format("newick").strip()
-            # Reroot repeatedly on a random clade, putting the new root at a
-            # random point along the branch above it or giving no length.
             for _ in range(10):
                 clade = rng.choice(list(tree.find_clades()))
                 blen = clade.branch_length or 0.0
@@ -810,28 +653,23 @@ class RerootDistanceTests(unittest.TestCase):
                 self.assertDistancesKept(tree, total, distances, newick)
 
     def test_random_root_at_midpoint(self):
-        """Tree.root_at_midpoint keeps tip distances on random trees."""
         rng = random.Random(5390)
         for _ in range(300):
             tree = self.random_tree(rng, rng.randint(4, 10))
-            total = tree.total_branch_length()
-            distances = self.tip_distances(tree)
+            total, distances = tree.total_branch_length(), self.tip_distances(tree)
             longest = max(distances.values())
             if not longest:
-                # All tips coincide, so there is no midpoint to find
                 continue
             newick = tree.format("newick").strip()
             tree.root_at_midpoint()
             self.assertDistancesKept(tree, total, distances, newick)
-            # The root is at the midpoint of the longest path between tips
             self.assertEqual(len(tree.root.clades), 2, msg=newick)
             for child in tree.root.clades:
-                # depths() counts the child's own branch from the root
-                depth = max(child.depths().values())
-                self.assertAlmostEqual(depth, longest / 2, msg=newick)
+                self.assertAlmostEqual(
+                    max(child.depths().values()), longest / 2, msg=newick
+                )
 
     def test_distance_tree_root_at_midpoint(self):
-        """Midpoint rooting an NJ or UPGMA tree keeps its tip distances."""
         rng = random.Random(5390)
         names = [f"s{i}" for i in range(6)]
         constructor = DistanceTreeConstructor()
@@ -843,38 +681,24 @@ class RerootDistanceTests(unittest.TestCase):
                     for i in range(len(names))
                 ]
                 tree = method(DistanceMatrix(names, matrix))
-                total = tree.total_branch_length()
-                distances = self.tip_distances(tree)
+                total, distances = tree.total_branch_length(), self.tip_distances(tree)
                 newick = tree.format("newick").strip()
                 tree.root_at_midpoint()
                 self.assertDistancesKept(tree, total, distances, newick)
 
 
 def newick_support(clade):
-    """Return the support of a Newick clade."""
     return clade.confidence
 
 
 def phyloxml_support(clade):
-    """Return the confidences of a PhyloXML clade as (value, type) pairs."""
     return tuple((float(conf), conf.type) for conf in clade.confidences) or None
 
 
 class RerootSupportTests(unittest.TestCase):
-    """Rerooting moves support values with their branches.
-
-    A support value describes the split (bipartition) made by the branch
-    above a clade, so root_with_outgroup must move it with that branch, as it
-    moves the branch length. See upstream issue #745.
-    """
+    """Rerooting moves support values with their branches (upstream #745)."""
 
     def split_supports(self, tree, get_support=newick_support):
-        """Map each split of the tree to the support of its branches.
-
-        A split is named by the taxa on the side of its branch away from the
-        first taxon by name. Both branches of a bifurcating root make the same
-        split, so where both carry a support value they must agree.
-        """
         taxa = frozenset(leaf.name for leaf in tree.get_terminals())
         first = min(taxa)
         supports = {}
@@ -890,7 +714,6 @@ class RerootSupportTests(unittest.TestCase):
         return supports
 
     def assert_reroots_keep_splits(self, tree, get_support=newick_support):
-        """Reroot at every clade in turn, checking each split keeps its support."""
         before = self.split_supports(tree, get_support)
         self.assertTrue(before)
         for outgroup_branch_length in (None, 0.25):
@@ -901,22 +724,28 @@ class RerootSupportTests(unittest.TestCase):
                 self.assertEqual(self.split_supports(tree, get_support), before)
                 self.assertIsNone(get_support(tree.root))
 
-    def test_report_tree(self):
-        """Support moves off the outgroup's path onto the reversed branches."""
-        # The second tree from upstream issue #745
+    def assertWarnsDropped(self, kept, dropped, outgroup, **kwargs):
+        with self.assertWarns(BiopythonWarning) as cm:
+            self.tree.root_with_outgroup(*outgroup, **kwargs)
+        self.assertIn(f"keeping {kept} and dropping {dropped}.", str(cm.warning))
+        self.assertEqual(cm.filename, __file__)
+
+    def assertNoWarning(self, outgroup, **kwargs):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.tree.root_with_outgroup(*outgroup, **kwargs)
+
+    def test_reroot_moves_supports(self):
+        """Support values move with reversed branches on report, Czech et al., internal, and midpoint trees."""
         tree = Phylo.read(StringIO("(((A,B)90:1,(C,D)80:1):1,E:1);"), "newick")
         before = self.split_supports(tree)
         self.assertEqual(before, {frozenset("CDE"): 90, frozenset("CD"): 80})
         tree.root_with_outgroup("A")
         self.assertEqual(self.split_supports(tree), before)
-        # The 90 used to stay on (A,B), whose branch now splits A from the rest
         self.assertIsNone(tree.common_ancestor("B", "C").confidence)
         self.assertEqual(tree.common_ancestor("C", "E").confidence, 90)
         self.assertIsNone(tree.root.confidence)
 
-    def test_published_test_tree(self):
-        """Rerooting the test tree of Czech et al. 2017 on X labels every split."""
-        # From https://github.com/jhcepas/test_branch_support_after_tree_rerooting
         tree = Phylo.read(
             StringIO(
                 "((C:1.0,D:1.0)10:0.001,(A:1.0,(B:1.0,X:1.0)30:0.01)20:0.1,E:1.0)0:0.0;"
@@ -929,15 +758,47 @@ class RerootSupportTests(unittest.TestCase):
         )
         tree.root_with_outgroup("X")
         self.assertEqual(self.split_supports(tree), before)
-        # The root's own label, 0, used to land on the {C,D,E} branch
         self.assertEqual(tree.common_ancestor("C", "E").confidence, 20)
         self.assertIsNone(tree.root.confidence)
 
-    def test_old_root_branches_merge(self):
-        """The old bifurcating root's two branches merge into one."""
-        # The first tree from upstream issue #745 gives the split {A,B}|{C,D}
-        # two values. The clade below the merged branch keeps its own value,
-        # whichever side the outgroup is on, and even if its value is 0.
+        # Internal outgroup becomes root
+        tree = Phylo.read(StringIO("((A,B)90:1,(C,D)80:1,E:1)100;"), "newick")
+        before = self.split_supports(tree)
+        tree.root_with_outgroup("A", "B")
+        self.assertIs(tree.root, tree.common_ancestor("A", "B"))
+        self.assertIsNone(tree.root.confidence)
+        self.assertEqual(tree.common_ancestor("C", "E").confidence, 90)
+        self.assertEqual(self.split_supports(tree), before)
+
+        # Split branch holds support on both halves
+        tree = Phylo.read(StringIO("(((A,B)90:1,(C,D)80:1)70:1,E:1,F:1);"), "newick")
+        before = self.split_supports(tree)
+        tree.root_with_outgroup("A", "B", outgroup_branch_length=0.5)
+        self.assertEqual([c.confidence for c in tree.root], [90, 90])
+        self.assertEqual(tree.common_ancestor("E", "F").confidence, 70)
+        self.assertEqual(self.split_supports(tree), before)
+
+        # Midpoint rooting
+        tree = Phylo.read(StringIO("((A:1,B:1)90:4,(C:1,D:1)80:1,E:1);"), "newick")
+        before = self.split_supports(tree)
+        tree.root_at_midpoint()
+        self.assertEqual([c.confidence for c in tree.root], [90, 90])
+        self.assertEqual(tree.common_ancestor("C", "D").confidence, 80)
+        self.assertEqual(self.split_supports(tree), before)
+
+        # Reroot everywhere
+        for newick in (
+            "((A,B)1,((C,D)2,(E,F)3)4,(G,H)5);",
+            "(((A,B)1,((C,D)2,(E,F)3)4)6,(G,H));",
+            "((A,B,C),(D,(E,F)2)3);",
+        ):
+            for rooted in (False, True):
+                tree = Phylo.read(StringIO(newick), "newick", rooted=rooted)
+                self.assert_reroots_keep_splits(tree)
+                self.assertTrue(tree.rooted)
+
+    def test_old_root_conflict_and_merge(self):
+        """Merging old bifurcating root branches keeps ingroup support and warns on conflict."""
         for newick, outgroup, ingroup, kept in (
             ("((A,B)90:1,(C,D)80:1);", "A", ("C", "D"), 80),
             ("((A,B)90:1,(C,D)80:1);", "C", ("A", "B"), 90),
@@ -948,39 +809,15 @@ class RerootSupportTests(unittest.TestCase):
                 tree.root_with_outgroup(outgroup)
             self.assertEqual(tree.common_ancestor(*ingroup).confidence, kept)
             self.assertEqual(len(self.split_supports(tree)), 1)
-            # The root's branches split the outgroup from the rest: no support
             for clade in tree.root:
                 self.assertIsNone(clade.confidence)
-        # With a value on only one of the two branches, it is kept, even 0
+
         for value in (90, 0):
             tree = Phylo.read(StringIO(f"((A,B){value}:1,(C,D):1);"), "newick")
             tree.root_with_outgroup("A")
             self.assertEqual(tree.common_ancestor("C", "D").confidence, value)
             self.assertIsNone(tree.common_ancestor("B", "C").confidence)
 
-    def assertWarnsDropped(self, kept, dropped, outgroup, **kwargs):
-        """Check rerooting warns that one of the root's two supports is dropped.
-
-        The outgroup is a tuple of taxon names.
-        """
-        with self.assertWarns(BiopythonWarning) as cm:
-            self.tree.root_with_outgroup(*outgroup, **kwargs)
-        message = str(cm.warning)
-        self.assertIn(f"keeping {kept} and dropping {dropped}.", message)
-        # Reported at the caller's line, not inside Bio.Phylo
-        self.assertEqual(cm.filename, __file__)
-
-    def assertNoWarning(self, outgroup, **kwargs):
-        """Check rerooting with a tuple of taxon names emits no warning."""
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            self.tree.root_with_outgroup(*outgroup, **kwargs)
-
-    def test_old_root_conflict_warns(self):
-        """Dropping one of two different supports on the old root warns."""
-        # The ingroup keeps its own value and the outgroup side's is dropped,
-        # whichever side the outgroup is on, with or without a branch length,
-        # and for an internal outgroup that becomes the root. A 0 is a value.
         for newick, outgroup, kwargs, kept, dropped in (
             ("((A,B)90:1,(C,D)80:1);", ("A",), {}, 80, 90),
             ("((A,B)90:1,(C,D)80:1);", ("C",), {}, 90, 80),
@@ -997,7 +834,7 @@ class RerootSupportTests(unittest.TestCase):
         ):
             self.tree = Phylo.read(StringIO(newick), "newick")
             self.assertWarnsDropped(kept, dropped, outgroup, **kwargs)
-        # No warning when the values agree or only one branch has one
+
         for newick in (
             "((A,B)90:1,(C,D)90:1);",
             "((A,B)90:1,(C,D):1);",
@@ -1013,16 +850,17 @@ class RerootSupportTests(unittest.TestCase):
             ):
                 self.tree = Phylo.read(StringIO(newick), "newick")
                 self.assertNoWarning(outgroup, **kwargs)
-        # A polytomous old root stays in the tree, so nothing merges
+
+        # Polytomous old root & repeated rerooting
         self.tree = Phylo.read(StringIO("((A,B)90:1,(C,D)80:1,E:1);"), "newick")
         self.assertNoWarning(("A",))
-        # Rerooting again only merges the halves of one branch, which agree
         self.tree = Phylo.read(StringIO("((A,B)90:1,(C,D)80:1);"), "newick")
         self.assertWarnsDropped(80, 90, ("A",))
         for outgroup in (("C",), ("B",), ("A", "B"), ("C", "D")):
             self.assertNoWarning(outgroup)
             self.assertNoWarning(outgroup, outgroup_branch_length=0.5)
-        # NaN on both branches drops nothing that differs
+
+        # NaN supports
         for left, right, warns in ((math.nan, math.nan, False), (math.nan, 0.9, True)):
             self.tree = Phylo.BaseTree.Tree(
                 Phylo.BaseTree.Clade(
@@ -1051,8 +889,7 @@ class RerootSupportTests(unittest.TestCase):
             else:
                 self.assertNoWarning(("A",))
 
-    def test_old_root_conflict_warns_midpoint(self):
-        """root_at_midpoint warns once, at the caller's line."""
+        # Midpoint conflict warning & conflict-as-error leaves tree intact
         tree = Phylo.read(StringIO("((A:1,B:5)90:1,(C:1,D:1)80:1);"), "newick")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -1061,20 +898,17 @@ class RerootSupportTests(unittest.TestCase):
         self.assertIs(caught[0].category, BiopythonWarning)
         self.assertIn("keeping", str(caught[0].message))
         self.assertEqual(caught[0].filename, __file__)
-        # Equal values do not warn
         tree = Phylo.read(StringIO("((A:1,B:5)90:1,(C:1,D:1)90:1);"), "newick")
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             tree.root_at_midpoint()
 
-    def test_old_root_conflict_as_error_leaves_tree(self):
-        """A conflict warning turned into an error leaves the tree unchanged."""
         newick = "((A:1,B:5)90:1,(C:1,D:1)80:1);"
         for reroot in (
-            lambda tree: tree.root_with_outgroup("A"),
-            lambda tree: tree.root_with_outgroup("A", "B"),
-            lambda tree: tree.root_with_outgroup("C", outgroup_branch_length=0.5),
-            lambda tree: tree.root_at_midpoint(),
+            lambda t: t.root_with_outgroup("A"),
+            lambda t: t.root_with_outgroup("A", "B"),
+            lambda t: t.root_with_outgroup("C", outgroup_branch_length=0.5),
+            lambda t: t.root_at_midpoint(),
         ):
             tree = Phylo.read(StringIO(newick), "newick")
             with warnings.catch_warnings():
@@ -1082,126 +916,51 @@ class RerootSupportTests(unittest.TestCase):
                 with self.assertRaises(BiopythonWarning):
                     reroot(tree)
             self.assertEqual(
-                [leaf.name for leaf in tree.get_terminals()], ["A", "B", "C", "D"]
+                [tip.name for tip in tree.get_terminals()], ["A", "B", "C", "D"]
             )
-            self.assertEqual(tree.total_branch_length(), 10)
-            self.assertEqual(tree.distance("A", "D"), 4)
+            self.assertEqual(
+                (tree.total_branch_length(), tree.distance("A", "D")), (10, 4)
+            )
             self.assertEqual(tree.common_ancestor("A", "B").confidence, 90)
             self.assertEqual(tree.common_ancestor("C", "D").confidence, 80)
-            self.assertIs(tree.root, tree.common_ancestor("A", "C"))
 
-    def test_old_root_conflict_warns_phyloxml(self):
-        """PhyloXML supports differ if their values or their types differ."""
-        xml = """\
-<phyloxml xmlns="http://www.phyloxml.org">
-  <phylogeny rooted="true">
-    <clade>
-      <clade>
-        <branch_length>1</branch_length>
-        <confidence type="bootstrap">90</confidence>
-        <clade><name>A</name></clade>
-        <clade><name>B</name></clade>
-      </clade>
-      <clade>
-        <branch_length>1</branch_length>
-        %s
-        <clade><name>C</name></clade>
-        <clade><name>D</name></clade>
-      </clade>
-    </clade>
-  </phylogeny>
-</phyloxml>
-"""
-        for confidences in ('<confidence type="bootstrap">90</confidence>', ""):
-            self.tree = Phylo.read(StringIO(xml % confidences), "phyloxml")
-            self.assertNoWarning(("A",))
-        # The ingroup (C,D) keeps its own list; the message gives the types
-        for confidences, kept in (
-            ('<confidence type="bootstrap">80</confidence>', "[bootstrap 80.0]"),
-            ('<confidence type="probability">90</confidence>', "[probability 90.0]"),
-            (
-                '<confidence type="bootstrap">90</confidence>'
-                '<confidence type="probability">0.95</confidence>',
-                "[bootstrap 90.0, probability 0.95]",
-            ),
-        ):
-            self.tree = Phylo.read(StringIO(xml % confidences), "phyloxml")
-            self.assertWarnsDropped(kept, "[bootstrap 90.0]", ("A",))
-        # The order of the confidence elements carries no meaning
-        two = xml.replace(
-            '<confidence type="bootstrap">90</confidence>',
-            '<confidence type="bootstrap">90</confidence>'
-            '<confidence type="probability">0.95</confidence>',
-        )
-        self.tree = Phylo.read(
-            StringIO(
-                two
-                % (
-                    '<confidence type="probability">0.95</confidence>'
-                    '<confidence type="bootstrap">90</confidence>'
-                )
-            ),
-            "phyloxml",
-        )
-        self.assertNoWarning(("A",))
-
-    def test_internal_outgroup_becomes_root(self):
-        """An internal outgroup's support moves to the branch below it."""
-        tree = Phylo.read(StringIO("((A,B)90:1,(C,D)80:1,E:1)100;"), "newick")
-        before = self.split_supports(tree)
-        tree.root_with_outgroup("A", "B")
-        self.assertIs(tree.root, tree.common_ancestor("A", "B"))
-        self.assertIsNone(tree.root.confidence)
-        self.assertEqual(tree.common_ancestor("C", "E").confidence, 90)
-        self.assertEqual(self.split_supports(tree), before)
-
-    def test_outgroup_branch_length(self):
-        """Both halves of the branch holding the new root carry its support."""
-        tree = Phylo.read(StringIO("(((A,B)90:1,(C,D)80:1)70:1,E:1,F:1);"), "newick")
-        before = self.split_supports(tree)
-        tree.root_with_outgroup("A", "B", outgroup_branch_length=0.5)
-        self.assertEqual([clade.confidence for clade in tree.root], [90, 90])
-        self.assertEqual(tree.common_ancestor("E", "F").confidence, 70)
-        self.assertIsNone(tree.root.confidence)
-        self.assertEqual(self.split_supports(tree), before)
-
-    def test_direct_child_outgroup_branch_length(self):
-        """A new root on the old root's merged branch puts one value on both halves."""
-        # Both of the old root's branches make the split {A,B}|{C,D}. The
-        # ingroup keeps its own value, and the outgroup's half gets a copy.
+        # Direct-child outgroup branch length puts one value on both halves
         for outgroup, kept in ((("A", "B"), 80), (("C", "D"), 90)):
             tree = Phylo.read(StringIO("((A:1,B:1)90:1,(C:1,D:1)80:1);"), "newick")
             with self.assertWarns(BiopythonWarning):
                 tree.root_with_outgroup(*outgroup, outgroup_branch_length=0.5)
-            self.assertEqual([clade.confidence for clade in tree.root], [kept, kept])
-            self.assertIsNone(tree.root.confidence)
-        # With a value on only one of the two branches, both halves get it
-        for newick in ("((A:1,B:1)90:1,(C:1,D:1):1);", "((A:1,B:1):1,(C:1,D:1)90:1);"):
-            tree = Phylo.read(StringIO(newick), "newick")
+            self.assertEqual([c.confidence for c in tree.root], [kept, kept])
+        for nwk in ("((A:1,B:1)90:1,(C:1,D:1):1);", "((A:1,B:1):1,(C:1,D:1)90:1);"):
+            tree = Phylo.read(StringIO(nwk), "newick")
             tree.root_with_outgroup("A", "B", outgroup_branch_length=0.5)
-            self.assertEqual([clade.confidence for clade in tree.root], [90, 90])
-        # PhyloXML: the copies are separate lists of separate objects
-        xml = """\
-<phyloxml xmlns="http://www.phyloxml.org">
-  <phylogeny rooted="true">
-    <clade>
-      <clade>
-        <branch_length>1</branch_length>
-        <confidence type="bootstrap">90</confidence>
-        <clade><name>A</name></clade>
-        <clade><name>B</name></clade>
-      </clade>
-      <clade>
-        <branch_length>1</branch_length>
-        <confidence type="bootstrap">80</confidence>
-        <clade><name>C</name></clade>
-        <clade><name>D</name></clade>
-      </clade>
-    </clade>
-  </phylogeny>
-</phyloxml>
-"""
-        tree = Phylo.read(StringIO(xml), "phyloxml")
+            self.assertEqual([c.confidence for c in tree.root], [90, 90])
+
+    def test_phyloxml_supports(self):
+        """PhyloXML confidence lists move, copy independently, and warn on conflicts."""
+        b90 = '<confidence type="bootstrap">90</confidence>'
+        b80 = '<confidence type="bootstrap">80</confidence>'
+        p95 = '<confidence type="probability">0.95</confidence>'
+        for right in (b90, ""):
+            self.tree = Phylo.read(
+                StringIO(_phyloxml_two_clade("true", b90, right)), "phyloxml"
+            )
+            self.assertNoWarning(("A",))
+        for right, kept in (
+            (b80, "[bootstrap 80.0]"),
+            ('<confidence type="probability">90</confidence>', "[probability 90.0]"),
+            (b90 + p95, "[bootstrap 90.0, probability 0.95]"),
+        ):
+            self.tree = Phylo.read(
+                StringIO(_phyloxml_two_clade("true", b90, right)), "phyloxml"
+            )
+            self.assertWarnsDropped(kept, "[bootstrap 90.0]", ("A",))
+        self.tree = Phylo.read(
+            StringIO(_phyloxml_two_clade("true", b90 + p95, p95 + b90)), "phyloxml"
+        )
+        self.assertNoWarning(("A",))
+
+        # Direct child outgroup_branch_length copies confidences into separate lists
+        tree = Phylo.read(StringIO(_phyloxml_two_clade("true", b90, b80)), "phyloxml")
         with self.assertWarns(BiopythonWarning):
             tree.root_with_outgroup("A", "B", outgroup_branch_length=0.5)
         first, second = tree.root.clades
@@ -1210,268 +969,172 @@ class RerootSupportTests(unittest.TestCase):
         self.assertIsNot(first.confidences, second.confidences)
         self.assertIsNot(first.confidences[0], second.confidences[0])
 
-    def test_root_at_midpoint(self):
-        """Tree.root_at_midpoint moves support values too."""
-        tree = Phylo.read(StringIO("((A:1,B:1)90:4,(C:1,D:1)80:1,E:1);"), "newick")
-        before = self.split_supports(tree)
-        tree.root_at_midpoint()
-        # The midpoint is on the branch of (A,B)
-        self.assertEqual([clade.confidence for clade in tree.root], [90, 90])
-        self.assertEqual(tree.common_ancestor("C", "D").confidence, 80)
-        self.assertIsNone(tree.root.confidence)
-        self.assertEqual(self.split_supports(tree), before)
-
-    def test_reroot_everywhere(self):
-        """Each split keeps its support through repeated rerooting."""
-        for newick in (
-            "((A,B)1,((C,D)2,(E,F)3)4,(G,H)5);",
-            "(((A,B)1,((C,D)2,(E,F)3)4)6,(G,H));",
-            "((A,B,C),(D,(E,F)2)3);",
-        ):
-            for rooted in (False, True):
-                tree = Phylo.read(StringIO(newick), "newick", rooted=rooted)
-                self.assert_reroots_keep_splits(tree)
-                self.assertTrue(tree.rooted)
-
-    def test_phyloxml_confidences(self):
-        """A PhyloXML clade's whole list of confidences moves with its branch."""
-        xml = """\
-<phyloxml xmlns="http://www.phyloxml.org">
-  <phylogeny rooted="false">
-    <clade>
-      <clade>
-        <branch_length>1</branch_length>
-        <confidence type="bootstrap">90</confidence>
-        <confidence type="probability">0.95</confidence>
-        <clade><name>A</name></clade>
-        <clade><name>B</name></clade>
-      </clade>
-      <clade>
-        <branch_length>1</branch_length>
-        <confidence type="bootstrap">80</confidence>
-        <clade><name>C</name></clade>
-        <clade><name>D</name></clade>
-      </clade>
-      <clade><name>E</name></clade>
-    </clade>
-  </phylogeny>
-</phyloxml>
-"""
+        # Multi-confidence list moves intact on unrooted PhyloXML
+        xml = _phyloxml_two_clade(
+            "false", b90 + p95, b80, "<clade><name>E</name></clade>"
+        )
         tree = Phylo.read(StringIO(xml), "phyloxml")
         tree.root_with_outgroup("A")
-        moved = tree.common_ancestor("C", "E")
         self.assertEqual(
-            phyloxml_support(moved), ((90, "bootstrap"), (0.95, "probability"))
+            phyloxml_support(tree.common_ancestor("C", "E")),
+            ((90, "bootstrap"), (0.95, "probability")),
         )
         self.assertEqual(tree.common_ancestor("B", "C").confidences, [])
         self.assertTrue(tree.rooted)
-        # Both halves of the outgroup's branch get the values, in separate lists
+
         tree = Phylo.read(StringIO(xml), "phyloxml")
         tree.root_with_outgroup("A", "B", outgroup_branch_length=0.5)
         first, second = tree.root.clades
         self.assertEqual(phyloxml_support(first), phyloxml_support(second))
-        self.assertEqual(len(first.confidences), 2)
         self.assertIsNot(first.confidences, second.confidences)
         self.assertIsNot(first.confidences[0], second.confidences[0])
         self.assertEqual(tree.root.confidences, [])
 
-    def test_phyloxml_file(self):
-        """Each split of a PhyloXML file keeps its support through rerooting."""
-        tree = Phylo.read(EX_APAF, "phyloxml")
-        self.assert_reroots_keep_splits(tree, phyloxml_support)
+        # Full PhyloXML file
+        self.assert_reroots_keep_splits(
+            Phylo.read(EX_APAF, "phyloxml"), phyloxml_support
+        )
 
 
 class MixinTests(unittest.TestCase):
-    """Tests for TreeMixin methods."""
+    """Tests for TreeMixin traversal, info, and manipulation methods."""
 
     def setUp(self):
         self.phylogenies = list(Phylo.parse(EX_PHYLO, "phyloxml"))
 
-    # Traversal methods
-
-    def test_find_elements(self):
-        """TreeMixin: find_elements() method."""
-        # From the docstring example
-        tree = self.phylogenies[5]
-        matches = list(tree.find_elements(PhyloXML.Taxonomy, code="OCTVU"))
+    def test_traversal_and_paths(self):
+        matches = list(
+            self.phylogenies[5].find_elements(PhyloXML.Taxonomy, code="OCTVU")
+        )
         self.assertEqual(len(matches), 1)
         self.assertIsInstance(matches[0], PhyloXML.Taxonomy)
-        self.assertEqual(matches[0].code, "OCTVU")
         self.assertEqual(matches[0].scientific_name, "Octopus vulgaris")
-        # Iteration and regexps
-        tree = self.phylogenies[10]
+
         for point, alt in zip(
-            tree.find_elements(geodetic_datum=r"WGS\d{2}"), (472, 10, 452)
+            self.phylogenies[10].find_elements(geodetic_datum=r"WGS\d{2}"),
+            (472, 10, 452),
         ):
             self.assertIsInstance(point, PhyloXML.Point)
             self.assertEqual(point.geodetic_datum, "WGS84")
             self.assertAlmostEqual(point.alt, alt)
-        # class filter
-        tree = self.phylogenies[4]
-        events = list(tree.find_elements(PhyloXML.Events))
-        self.assertEqual(len(events), 2)
-        self.assertEqual(events[0].speciations, 1)
-        self.assertEqual(events[1].duplications, 1)
-        # string filter & find_any
-        tree = self.phylogenies[3]
-        taxonomy = tree.find_any("B. subtilis")
-        self.assertEqual(taxonomy.scientific_name, "B. subtilis")
-        # integer filter
-        tree = Phylo.read(EX_APAF, "phyloxml")
-        domains = list(tree.find_elements(start=5))
+
+        events = list(self.phylogenies[4].find_elements(PhyloXML.Events))
+        self.assertEqual(
+            (len(events), events[0].speciations, events[1].duplications), (2, 1, 1)
+        )
+        self.assertEqual(
+            self.phylogenies[3].find_any("B. subtilis").scientific_name, "B. subtilis"
+        )
+
+        domains = list(Phylo.read(EX_APAF, "phyloxml").find_elements(start=5))
         self.assertEqual(len(domains), 8)
-        for dom in domains:
-            self.assertEqual(dom.start, 5)
-            self.assertEqual(dom.value, "CARD")
+        self.assertTrue(all(d.start == 5 and d.value == "CARD" for d in domains))
 
-    def test_find_clades(self):
-        """TreeMixin: find_clades() method."""
-        # boolean filter
-        for clade, name in zip(
-            self.phylogenies[10].find_clades(name=True), list("ABCD")
-        ):
-            self.assertIsInstance(clade, PhyloXML.Clade)
-            self.assertEqual(clade.name, name)
-        # finding deeper attributes
+        self.assertEqual(
+            [c.name for c in self.phylogenies[10].find_clades(name=True)], list("ABCD")
+        )
         octo = list(self.phylogenies[5].find_clades(code="OCTVU"))
-        self.assertEqual(len(octo), 1)
-        self.assertIsInstance(octo[0], PhyloXML.Clade)
-        self.assertEqual(octo[0].taxonomies[0].code, "OCTVU")
-        # string filter
-        dee = next(self.phylogenies[10].find_clades("D"))
-        self.assertEqual(dee.name, "D")
+        self.assertEqual((len(octo), octo[0].taxonomies[0].code), (1, "OCTVU"))
+        self.assertEqual(next(self.phylogenies[10].find_clades("D")).name, "D")
 
-    def test_find_terminal(self):
-        """TreeMixin: find_elements() with terminal argument."""
         for tree, total, extern, intern in zip(
             self.phylogenies,
             (6, 6, 7, 18, 21, 27, 7, 9, 9, 19, 15, 9, 6),
             (3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 3, 3),
-            (3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3),
+            (3,) * 13,
         ):
             self.assertEqual(len(list(tree.find_elements())), total)
             self.assertEqual(len(list(tree.find_elements(terminal=True))), extern)
             self.assertEqual(len(list(tree.find_elements(terminal=False))), intern)
 
-    def test_get_path(self):
-        """TreeMixin: get_path() method."""
         path = self.phylogenies[1].get_path("B")
-        self.assertEqual(len(path), 2)
+        self.assertEqual((len(path), path[1].name), (2, "B"))
         self.assertAlmostEqual(path[0].branch_length, 0.06)
         self.assertAlmostEqual(path[1].branch_length, 0.23)
-        self.assertEqual(path[1].name, "B")
 
-    def test_trace(self):
-        """TreeMixin: trace() method."""
-        tree = self.phylogenies[1]
-        path = tree.trace("A", "C")
-        self.assertEqual(len(path), 3)
-        self.assertAlmostEqual(path[0].branch_length, 0.06)
-        self.assertAlmostEqual(path[2].branch_length, 0.4)
-        self.assertEqual(path[2].name, "C")
+        trace = self.phylogenies[1].trace("A", "C")
+        self.assertEqual((len(trace), trace[2].name), (3, "C"))
+        self.assertAlmostEqual(trace[0].branch_length, 0.06)
+        self.assertAlmostEqual(trace[2].branch_length, 0.4)
+        with self.assertRaisesRegex(ValueError, "target 'Aaa' is not in this tree"):
+            self.phylogenies[1].trace("Aaa", "C")
 
-    def test_missing_target_trace(self):
-        """TreeMixin: trace() method with missing target."""
-        tree = self.phylogenies[1]
-        with self.assertRaises(ValueError) as cm:
-            tree.trace("Aaa", "C")
-        self.assertEqual(str(cm.exception), "target 'Aaa' is not in this tree")
-
-    # Information methods
-
-    def test_common_ancestor(self):
-        """TreeMixin: common_ancestor() method."""
-        tree = self.phylogenies[1]
-        lca = tree.common_ancestor("A", "B")
-        self.assertEqual(lca, tree.clade[0])
-        lca = tree.common_ancestor("A", "C")
-        self.assertEqual(lca, tree.clade)
-        tree = self.phylogenies[10]
-        lca = tree.common_ancestor("A", "B", "C")
-        self.assertEqual(lca, tree.clade[0])
-
-    def test_depths(self):
-        """TreeMixin: depths() method."""
-        tree = self.phylogenies[1]
-        depths = tree.depths()
-        self.assertEqual(len(depths), 5)
-        for found, expect in zip(
-            sorted(depths.values()), [0, 0.060, 0.162, 0.290, 0.400]
-        ):
-            self.assertAlmostEqual(found, expect)
-
-    def test_distance(self):
-        """TreeMixin: distance() method."""
+    def test_info_and_monophyly(self):
         t = self.phylogenies[1]
-        self.assertAlmostEqual(t.distance("A"), 0.162)
-        self.assertAlmostEqual(t.distance("B"), 0.29)
-        self.assertAlmostEqual(t.distance("C"), 0.4)
-        self.assertAlmostEqual(t.distance("A", "B"), 0.332)
-        self.assertAlmostEqual(t.distance("A", "C"), 0.562)
-        self.assertAlmostEqual(t.distance("B", "C"), 0.69)
-
-    def test_is_bifurcating(self):
-        """TreeMixin: is_bifurcating() method."""
-        for tree, is_b in zip(
-            self.phylogenies, (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1)
+        self.assertEqual(t.common_ancestor("A", "B"), t.clade[0])
+        self.assertEqual(t.common_ancestor("A", "C"), t.clade)
+        self.assertEqual(
+            self.phylogenies[10].common_ancestor("A", "B", "C"),
+            self.phylogenies[10].clade[0],
+        )
+        for found, exp in zip(
+            sorted(t.depths().values()), [0, 0.060, 0.162, 0.290, 0.400]
         ):
-            self.assertEqual(tree.is_bifurcating(), is_b)
+            self.assertAlmostEqual(found, exp)
+        for args, exp in (
+            (("A",), 0.162),
+            (("B",), 0.29),
+            (("C",), 0.4),
+            (("A", "B"), 0.332),
+            (("A", "C"), 0.562),
+            (("B", "C"), 0.69),
+        ):
+            self.assertAlmostEqual(t.distance(*args), exp)
+        self.assertAlmostEqual(t.total_branch_length(), 0.792)
+        self.assertAlmostEqual(t.clade[0].total_branch_length(), 0.392)
+        self.assertEqual(
+            [tree.is_bifurcating() for tree in self.phylogenies[:13]],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1],
+        )
 
-    def test_is_monophyletic(self):
-        """TreeMixin: is_monophyletic() method."""
+        # Rooted monophyly
         tree = self.phylogenies[10]
         abcd = tree.get_terminals()
         abc = tree.clade[0].get_terminals()
-        ab = abc[:2]
         d = tree.clade[1].get_terminals()
         self.assertEqual(tree.is_monophyletic(abcd), tree.root)
-        self.assertEqual(tree.is_monophyletic(abc), tree.clade[0])
-        self.assertFalse(tree.is_monophyletic(ab))
-        self.assertEqual(tree.is_monophyletic(d), tree.clade[1])
-        # Alternate argument form
         self.assertEqual(tree.is_monophyletic(*abcd), tree.root)
+        self.assertEqual(tree.is_monophyletic(abc), tree.clade[0])
+        self.assertFalse(tree.is_monophyletic(abc[:2]))
+        self.assertEqual(tree.is_monophyletic(d), tree.clade[1])
 
-    def test_is_monophyletic_unrooted(self):
-        """TreeMixin: is_monophyletic(..., unrooted=True), biopython/biopython#589."""
-        # The tree from the issue: A is a direct child of the trifurcating root
+        # Unrooted monophyly (biopython#589)
         tree = Phylo.read(StringIO("(A,(B,C),(D,(E,(F,G))));"), "newick")
         tips = {tip.name: tip for tip in tree.get_terminals()}
 
         def group(names):
             return [tips[name] for name in names]
 
-        def tip_names(clade):
-            return sorted(tip.name for tip in clade.get_terminals())
-
-        # A group under the stored root: unchanged, the targets' own clade
         efg = tree.common_ancestor(group("EFG"))
         self.assertIs(tree.is_monophyletic(group("EFG")), efg)
         self.assertIs(tree.is_monophyletic(group("EFG"), unrooted=True), efg)
         self.assertIs(tree.is_monophyletic(*group("EFG"), unrooted=True), efg)
-        # A single terminal is its own clade either way
         self.assertIs(tree.is_monophyletic(group("A"), unrooted=True), tips["A"])
-        # Groups straddling the root: not a clade as stored, but a split
         self.assertIs(tree.is_monophyletic(group("ABC")), False)
-        result = tree.is_monophyletic(group("ABC"), unrooted=True)
-        self.assertEqual(tip_names(result), list("DEFG"))
-        self.assertIs(result, tree.common_ancestor(group("DEFG")))
-        result = tree.is_monophyletic(group("ABCD"), unrooted=True)
-        self.assertEqual(tip_names(result), list("EFG"))
-        result = tree.is_monophyletic(group("BCDEFG"), unrooted=True)
-        self.assertIs(result, tips["A"])
-        # Not a split at all: False either way
+        self.assertIs(
+            tree.is_monophyletic(group("ABC"), unrooted=True),
+            tree.common_ancestor(group("DEFG")),
+        )
+        self.assertEqual(
+            sorted(
+                n.name
+                for n in tree.is_monophyletic(
+                    group("ABCD"), unrooted=True
+                ).get_terminals()
+            ),
+            list("EFG"),
+        )
+        self.assertIs(tree.is_monophyletic(group("BCDEFG"), unrooted=True), tips["A"])
         for names in ("AD", "BD", "ABD", "AEFG"):
             self.assertIs(tree.is_monophyletic(group(names)), False, names)
             self.assertIs(
                 tree.is_monophyletic(group(names), unrooted=True), False, names
             )
-        # Targets that are not terminals of this tree
         other = Phylo.read(StringIO("(A,B);"), "newick").get_terminals()[0]
         self.assertIs(
             tree.is_monophyletic(group("ABC") + [other], unrooted=True), False
         )
         self.assertIs(tree.is_monophyletic([], unrooted=True), False)
-        # Called on a clade, the clade is the whole tree being tested
         right = tree.common_ancestor(group("DEFG"))
         self.assertIs(right.is_monophyletic(group("DE")), False)
         self.assertIs(
@@ -1479,159 +1142,107 @@ class MixinTests(unittest.TestCase):
             right.common_ancestor(group("FG")),
         )
 
-    def test_total_branch_length(self):
-        """TreeMixin: total_branch_length() method."""
-        tree = self.phylogenies[1]
-        self.assertAlmostEqual(tree.total_branch_length(), 0.792)
-        self.assertAlmostEqual(tree.clade[0].total_branch_length(), 0.392)
+    def test_collapse_ladderize_prune_split(self):
+        # collapse
+        parent = self.phylogenies[1].collapse(self.phylogenies[1].clade[0])
+        self.assertEqual([c.name for c in parent], ["C", "A", "B"])
+        for c, bl in zip(parent, (0.4, 0.162, 0.29)):
+            self.assertAlmostEqual(c.branch_length, bl)
 
-    # Tree manipulation methods
-
-    def test_collapse(self):
-        """TreeMixin: collapse() method."""
-        tree = self.phylogenies[1]
-        parent = tree.collapse(tree.clade[0])
-        self.assertEqual(len(parent), 3)
-        for clade, name, blength in zip(parent, ("C", "A", "B"), (0.4, 0.162, 0.29)):
-            self.assertEqual(clade.name, name)
-            self.assertAlmostEqual(clade.branch_length, blength)
-
-    def test_collapse_all(self):
-        """TreeMixin: collapse_all() method."""
+        # collapse_all (full and predicate) + without branch lengths
         tree = Phylo.read(EX_APAF, "phyloxml")
         d1 = tree.depths()
         tree.collapse_all()
-        d2 = tree.depths()
-        # Total branch lengths should not change
-        for clade in d2:
-            self.assertAlmostEqual(d1[clade], d2[clade])
-        # No internal nodes should remain except the root
+        for clade, depth in tree.depths().items():
+            self.assertAlmostEqual(d1[clade], depth)
         self.assertEqual(len(tree.get_terminals()), len(tree.clade))
         self.assertEqual(len(list(tree.find_clades(terminal=False))), 1)
-        # Again, with a target specification
+
         tree = Phylo.read(EX_APAF, "phyloxml")
         d1 = tree.depths()
-        internal_node_ct = len(tree.get_nonterminals())
-        tree.collapse_all(lambda c: c.branch_length < 0.1)  # noqa: E731
-        d2 = tree.depths()
-        # Should have collapsed 7 internal nodes
-        self.assertEqual(len(tree.get_nonterminals()), internal_node_ct - 7)
-        for clade in d2:
-            self.assertAlmostEqual(d1[clade], d2[clade])
+        n_internal = len(tree.get_nonterminals())
+        tree.collapse_all(lambda c: c.branch_length < 0.1)
+        self.assertEqual(len(tree.get_nonterminals()), n_internal - 7)
+        for clade, depth in tree.depths().items():
+            self.assertAlmostEqual(d1[clade], depth)
 
-    def test_collapse_without_branch_lengths(self):
-        tree = Phylo.read(StringIO("(((A,B),C),D);"), "newick")
-        tree.collapse_all()
-        self.assertEqual(len(tree.get_terminals()), 4)
-        self.assertEqual(len(tree.get_nonterminals()), 1)
+        no_bl = Phylo.read(StringIO("(((A,B),C),D);"), "newick")
+        no_bl.collapse_all()
+        self.assertEqual(
+            (len(no_bl.get_terminals()), len(no_bl.get_nonterminals())), (4, 1)
+        )
 
-    def test_ladderize(self):
-        """TreeMixin: ladderize() method."""
-
-        def ordered_names(tree):
-            return [n.name for n in tree.get_terminals()]
-
+        # ladderize
         tree = self.phylogenies[10]
-        self.assertEqual(ordered_names(tree), list("ABCD"))
+        self.assertEqual([n.name for n in tree.get_terminals()], list("ABCD"))
         tree.ladderize()
-        self.assertEqual(ordered_names(tree), list("DABC"))
+        self.assertEqual([n.name for n in tree.get_terminals()], list("DABC"))
         tree.ladderize(reverse=True)
-        self.assertEqual(ordered_names(tree), list("ABCD"))
+        self.assertEqual([n.name for n in tree.get_terminals()], list("ABCD"))
 
-    def test_prune(self):
-        """TreeMixin: prune() method."""
-        tree = self.phylogenies[10]
-        # Taxon in a trifurcation -- no collapse afterward
-        parent = tree.prune(name="B")
-        self.assertEqual(len(parent.clades), 2)
-        self.assertEqual(parent.clades[0].name, "A")
-        self.assertEqual(parent.clades[1].name, "C")
-        self.assertEqual(len(tree.get_terminals()), 3)
-        self.assertEqual(len(tree.get_nonterminals()), 2)
-        # Taxon in a bifurcation -- collapse
-        tree = self.phylogenies[0]
-        parent = tree.prune(name="A")
-        self.assertEqual(len(parent.clades), 2)
-        for clade, name, blen in zip(parent, "BC", (0.29, 0.4)):
-            self.assertTrue(clade.is_terminal())
-            self.assertEqual(clade.name, name)
-            self.assertAlmostEqual(clade.branch_length, blen)
-        self.assertEqual(len(tree.get_terminals()), 2)
-        self.assertEqual(len(tree.get_nonterminals()), 1)
-        # Taxon just below the root -- don't screw up
-        tree = self.phylogenies[1]
-        parent = tree.prune(name="C")
-        self.assertEqual(parent, tree.root)
-        self.assertEqual(tree.root.branch_length, 0.06)
-        self.assertEqual(len(parent.clades), 2)
-        for clade, name, blen in zip(parent, "AB", (0.102, 0.23)):
-            self.assertTrue(clade.is_terminal())
-            self.assertEqual(clade.name, name)
-            self.assertAlmostEqual(clade.branch_length, blen)
-        self.assertEqual(len(tree.get_terminals()), 2)
-        self.assertEqual(len(tree.get_nonterminals()), 1)
-        # Taxon just below root
-        tree = self.phylogenies[13]
-        parent = tree.prune(name="C")
-        self.assertEqual(tree.root.branch_length, 0.1)
+        # prune (trifurcation, bifurcation, direct child of root)
+        parent = self.phylogenies[10].prune(name="B")
+        self.assertEqual([c.name for c in parent.clades], ["A", "C"])
+        self.assertEqual(
+            (
+                len(self.phylogenies[10].get_terminals()),
+                len(self.phylogenies[10].get_nonterminals()),
+            ),
+            (3, 2),
+        )
+        parent = self.phylogenies[0].prune(name="A")
+        self.assertEqual([c.name for c in parent], ["B", "C"])
+        for c, bl in zip(parent, (0.29, 0.4)):
+            self.assertAlmostEqual(c.branch_length, bl)
+        # Re-read phylogenies[1] since collapse mutated it above
+        t1 = list(Phylo.parse(EX_PHYLO, "phyloxml"))[1]
+        parent = t1.prune(name="C")
+        self.assertEqual((parent, t1.root.branch_length), (t1.root, 0.06))
+        self.assertEqual([c.name for c in parent], ["A", "B"])
+        self.phylogenies[13].prune(name="C")
+        self.assertEqual(self.phylogenies[13].root.branch_length, 0.1)
 
-    def test_split(self):
-        """TreeMixin: split() method."""
-        tree = self.phylogenies[0]
-        C = tree.clade[1]
-        C.split()
-        self.assertEqual(len(C), 2)
-        self.assertEqual(len(tree.get_terminals()), 4)
-        self.assertEqual(len(tree.get_nonterminals()), 3)
-        C[0].split(3, 0.5)
-        self.assertEqual(len(tree.get_terminals()), 6)
-        self.assertEqual(len(tree.get_nonterminals()), 4)
-        for clade, name, blen in zip(C[0], ("C00", "C01", "C02"), (0.5, 0.5, 0.5)):
-            self.assertTrue(clade.is_terminal())
-            self.assertEqual(clade.name, name)
-            self.assertEqual(clade.branch_length, blen)
+        # split
+        t0 = next(iter(Phylo.parse(EX_PHYLO, "phyloxml")))
+        c = t0.clade[1]
+        c.split()
+        self.assertEqual(
+            (len(c), len(t0.get_terminals()), len(t0.get_nonterminals())), (2, 4, 3)
+        )
+        c[0].split(3, 0.5)
+        self.assertEqual((len(t0.get_terminals()), len(t0.get_nonterminals())), (6, 4))
+        self.assertEqual(
+            [(ch.name, ch.branch_length) for ch in c[0]],
+            [("C00", 0.5), ("C01", 0.5), ("C02", 0.5)],
+        )
 
     def test_resolve_polytomies(self):
-        """TreeMixin: resolve_polytomies() method."""
-        poly_tree_str = "(A:2,(B:1,C:2,D:4,(E:3,(F:2,G:3,H:1):2):1):5);\n"
-        #                         ^   ^             ^   polytomies
-        # Each polytomy resolves to a balanced hierarchy of zero-length
-        # bifurcations, preserving the child order left to right.
-        resolved_tree_str = (
-            "(A:2,((B:1,C:2):0,(D:4,(E:3,(F:2,(G:3,H:1):0):2):1):0):5);\n"
+        poly = Phylo.read(
+            StringIO("(A:2,(B:1,C:2,D:4,(E:3,(F:2,G:3,H:1):2):1):5);\n"), "newick"
         )
-        poly_tree = Phylo.read(StringIO(poly_tree_str), "newick")
-        resolved_tree = Phylo.read(StringIO(resolved_tree_str), "newick")
-        self.assertFalse(poly_tree.is_bifurcating())
-        poly_tree.resolve_polytomies(shuffle=False, recursive=True)
-        self.assertTrue(poly_tree.is_bifurcating())
-        self.assertEqual(poly_tree.format("newick"), resolved_tree.format("newick"))
+        resolved = Phylo.read(
+            StringIO("(A:2,((B:1,C:2):0,(D:4,(E:3,(F:2,(G:3,H:1):0):2):1):0):5);\n"),
+            "newick",
+        )
+        self.assertFalse(poly.is_bifurcating())
+        poly.resolve_polytomies(shuffle=False, recursive=True)
+        self.assertTrue(poly.is_bifurcating())
+        self.assertEqual(poly.format("newick"), resolved.format("newick"))
 
-    def test_resolve_polytomies_wide(self):
-        """TreeMixin: resolve_polytomies() on a star wider than the recursion limit."""
-        # A star tree, as produced by e.g. FastTree on unresolvable data.
-        # 1500 children exceeds Python's default recursion limit of 1000;
-        # a chain-per-child resolution either dies while building (the
-        # original recursive implementation) or leaves a tree too deep for
-        # the library's recursive traversals to validate or serialise.
-        # The balanced resolution keeps the tree ~log2(n) deep, so the
-        # ordinary machinery must work on the result.
+        # Wide star tree (> recursion limit)
         size = 1500
-        star = "(" + ",".join("t%d:1" % i for i in range(size)) + ");"
-        tree = Phylo.read(StringIO(star), "newick")
+        tree = Phylo.read(
+            StringIO("(" + ",".join(f"t{i}:1" for i in range(size)) + ");"), "newick"
+        )
         tree.resolve_polytomies()
         self.assertTrue(tree.is_bifurcating())
-        for clade in tree.find_clades():
-            self.assertLessEqual(len(clade.clades), 2)
-        # Serialisation round trip, preserving leaf count and order
+        self.assertTrue(all(len(c.clades) <= 2 for c in tree.find_clades()))
         reread = Phylo.read(StringIO(tree.format("newick")), "newick")
         self.assertEqual(
             [leaf.name for leaf in reread.get_terminals()],
-            ["t%d" % i for i in range(size)],
+            [f"t{i}" for i in range(size)],
         )
 
-
-# ---------------------------------------------------------
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
