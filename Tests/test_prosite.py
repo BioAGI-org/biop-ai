@@ -5,6 +5,7 @@
 
 """Tests for Bio.ExPASy.Prosite module."""
 
+import re
 import unittest
 from io import StringIO
 
@@ -34,12 +35,12 @@ PROSITE_FIXTURES = [
             "cc_site": [],
         },
         {
-            "dr_positive": (1689, ("P13368", "7LESS_DROME"), ("Q9GT24", "ZYG1_CAEEL")),
-            "dr_false_neg": (324, ("P51566", "AFC1_ARATH"), ("Q19238", "YS3J_CAEEL")),
-            "dr_false_pos": (83, ("Q7G9P4", "ALDO3_ARATH"), ("Q9PIN2", "ZUPT_CAMJE")),
-            "dr_potential": (30, ("Q02066", "AAIP_WHEAT"), ("P34633", "YOO1_CAEEL")),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (331, "1A9U", "4ERK"),
+            "dr_positive": 1689,
+            "dr_false_neg": 324,
+            "dr_false_pos": 83,
+            "dr_potential": 30,
+            "dr_unknown": 0,
+            "pdb_structs": 331,
         },
     ),
     (
@@ -63,12 +64,12 @@ PROSITE_FIXTURES = [
             "cc_site": [(8, "active_site")],
         },
         {
-            "dr_positive": (9, ("P00885", "ALKD_PSEPU"), ("Q00384", "ALKH_ZYMMO")),
-            "dr_false_neg": (1, ("P50846", "ALKH_BACSU"), ("P50846", "ALKH_BACSU")),
-            "dr_false_pos": (3, ("Q9WV82", "TLR4_CRIGR"), ("Q9QX05", "TLR4_RAT")),
-            "dr_potential": (0, None, None),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (6, "1EUA", "1VHC"),
+            "dr_positive": 9,
+            "dr_false_neg": 1,
+            "dr_false_pos": 3,
+            "dr_potential": 0,
+            "dr_unknown": 0,
+            "pdb_structs": 6,
         },
     ),
     (
@@ -92,12 +93,12 @@ PROSITE_FIXTURES = [
             "cc_site": [(7, "pyridoxal_phosphate")],
         },
         {
-            "dr_positive": (77, ("Q6FDC1", "SDHD_ACIAD"), ("P36007", "YKV8_YEAST")),
-            "dr_false_neg": (4, ("Q63IF8", "SDHD_BURPS"), ("O59791", "YCNE_SCHPO")),
-            "dr_false_pos": (20, ("Q08043", "ACTN3_HUMAN"), ("Q46XK7", "RS20_RALEJ")),
-            "dr_potential": (1, ("P31212", "THD1_SOLTU"), ("P31212", "THD1_SOLTU")),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (10, "1E5X", "2C2G"),
+            "dr_positive": 77,
+            "dr_false_neg": 4,
+            "dr_false_pos": 20,
+            "dr_potential": 1,
+            "dr_unknown": 0,
+            "pdb_structs": 10,
         },
     ),
     (
@@ -121,12 +122,12 @@ PROSITE_FIXTURES = [
             "cc_site": [],
         },
         {
-            "dr_positive": (295, ("O96019", "ACL6A_HUMAN"), ("Q09849", "YAE9_SCHPO")),
-            "dr_false_neg": (22, ("P30169", "ACT7_SOLTU"), ("Q6C982", "ARP6_YARLI")),
-            "dr_false_pos": (0, None, None),
-            "dr_potential": (26, ("P30170", "ACT10_SOLTU"), ("Q11212", "ACT_SPOLI")),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (60, "1ALM", "2BTF"),
+            "dr_positive": 295,
+            "dr_false_neg": 22,
+            "dr_false_pos": 0,
+            "dr_potential": 26,
+            "dr_unknown": 0,
+            "pdb_structs": 60,
         },
     ),
     (
@@ -150,12 +151,12 @@ PROSITE_FIXTURES = [
             "cc_site": [(6, "active_site")],
         },
         {
-            "dr_positive": (127, ("Q8RFC2", "HUTH1_FUSNN"), ("Q43210", "PALY_WHEAT")),
-            "dr_false_neg": (2, ("Q8EKJ4", "HUTH_SHEON"), ("Q73Q56", "HUTH_TREDE")),
-            "dr_false_pos": (0, None, None),
-            "dr_potential": (4, ("P07218", "PAL1_PHAVU"), ("P45735", "PALY_VITVI")),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (6, "1B8F", "1Y2M"),
+            "dr_positive": 127,
+            "dr_false_neg": 2,
+            "dr_false_pos": 0,
+            "dr_potential": 4,
+            "dr_unknown": 0,
+            "pdb_structs": 6,
         },
     ),
     (
@@ -179,12 +180,12 @@ PROSITE_FIXTURES = [
             "cc_site": [(3, "chelates_zinc")],
         },
         {
-            "dr_positive": (62, ("P31178", "GLE_CHLRE"), ("P50282", "MMP9_RAT")),
-            "dr_false_neg": (59, ("Q9R158", "AD26A_MOUSE"), ("P55032", "MMP7_FELCA")),
-            "dr_false_pos": (1, ("Q9YC75", "RGYR2_AERPE"), ("Q9YC75", "RGYR2_AERPE")),
-            "dr_potential": (0, None, None),
-            "dr_unknown": (0, None, None),
-            "pdb_structs": (8, "1CK7", "1UC1"),
+            "dr_positive": 62,
+            "dr_false_neg": 59,
+            "dr_false_pos": 1,
+            "dr_potential": 0,
+            "dr_unknown": 0,
+            "pdb_structs": 8,
         },
     ),
 ]
@@ -193,18 +194,33 @@ PROSITE_FIXTURES = [
 class TestPrositeRead(unittest.TestCase):
     def test_read_fixtures(self):
         """Parse all Prosite fixture files and verify fields and cross-references."""
-        for filename, expected_fields, expected_lists in PROSITE_FIXTURES:
+        for filename, expected_fields, expected_counts in PROSITE_FIXTURES:
             with self.subTest(filename=filename):
                 with open(support.DATA / "Prosite" / filename) as handle:
                     record = Prosite.read(handle)
+                # Read the flat fixture independently of the parser's list builder.
+                text = (support.DATA / "Prosite" / filename).read_text()
+                refs = re.findall(r"(\w+), +(\w+) *, +([TFNP?]);", text)
+                for flag, attr in (
+                    ("T", "dr_positive"),
+                    ("F", "dr_false_pos"),
+                    ("N", "dr_false_neg"),
+                    ("P", "dr_potential"),
+                    ("?", "dr_unknown"),
+                ):
+                    expected = [(acc, name) for acc, name, kind in refs if kind == flag]
+                    self.assertEqual(getattr(record, attr), expected, attr)
+                structures = [
+                    code
+                    for line in text.splitlines()
+                    if line.startswith("3D   ")
+                    for code in re.findall(r"(\w+);", line)
+                ]
+                self.assertEqual(record.pdb_structs, structures)
                 for attr, expected in expected_fields.items():
                     self.assertEqual(getattr(record, attr), expected)
-                for attr, (count, first, last) in expected_lists.items():
-                    values = getattr(record, attr)
-                    self.assertEqual(len(values), count)
-                    if count:
-                        self.assertEqual(values[0], first)
-                        self.assertEqual(values[-1], last)
+                for attr, count in expected_counts.items():
+                    self.assertEqual(len(getattr(record, attr)), count, attr)
 
 
 class TestPrositeErrors(unittest.TestCase):
