@@ -4302,6 +4302,10 @@ class TestAlignmentVectorizedPaths(unittest.TestCase):
         def canonical(value):
             # arrays by dtype, shape and bytes; dicts and lists item by item
             if isinstance(value, np.ndarray):
+                if value.dtype == object:
+                    # the bytes of an object array are pointers, which
+                    # differ between equal values on PyPy
+                    return (value.dtype.str, value.shape, value.tolist())
                 return (value.dtype.str, value.shape, value.tobytes())
             if isinstance(value, dict):
                 return [(key, canonical(item)) for key, item in value.items()]
