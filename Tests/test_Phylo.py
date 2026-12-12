@@ -916,7 +916,7 @@ class RerootSupportTests(unittest.TestCase):
                 with self.assertRaises(BiopythonWarning):
                     reroot(tree)
             self.assertEqual(
-                [l.name for l in tree.get_terminals()], ["A", "B", "C", "D"]
+                [tip.name for tip in tree.get_terminals()], ["A", "B", "C", "D"]
             )
             self.assertEqual(
                 (tree.total_branch_length(), tree.distance("A", "D")), (10, 4)
@@ -1101,7 +1101,10 @@ class MixinTests(unittest.TestCase):
         # Unrooted monophyly (biopython#589)
         tree = Phylo.read(StringIO("(A,(B,C),(D,(E,(F,G))));"), "newick")
         tips = {tip.name: tip for tip in tree.get_terminals()}
-        group = lambda names: [tips[n] for n in names]
+
+        def group(names):
+            return [tips[name] for name in names]
+
         efg = tree.common_ancestor(group("EFG"))
         self.assertIs(tree.is_monophyletic(group("EFG")), efg)
         self.assertIs(tree.is_monophyletic(group("EFG"), unrooted=True), efg)
