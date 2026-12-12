@@ -1829,6 +1829,7 @@ class Alignment:
         rows = range(n)
         if (
             coordinates.size > _SMALL_COORDINATES
+            and len(sequences) == n
             and _vectorizable(coordinates)
             and _forward_steps(steps)
         ):

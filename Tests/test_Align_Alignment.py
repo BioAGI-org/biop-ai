@@ -4703,6 +4703,15 @@ weighted = Align.MultipleSeqAlignment(
             )
             self.assertSameResults(alignment, methods)
 
+    def test_more_coordinate_rows_than_sequences(self):
+        # The fast path of __array__ must not leave rows of np.empty unset.
+        alignment = Align.Alignment(
+            [Seq("ACGT" * 30), Seq("TTGA" * 30)],
+            np.array([list(range(0, 120, 10)) + [120]] * 6),
+        )
+        with self.assertRaises(IndexError):
+            np.array(alignment)
+
     def test_substitutions_mixed_letter_types(self):
         # bytes give int letters and str gives str letters, which cannot be
         # sorted; the error names them in the order of the loop's letter set.
