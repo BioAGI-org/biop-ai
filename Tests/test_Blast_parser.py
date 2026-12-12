@@ -14,6 +14,7 @@ import unittest
 import urllib.request
 import warnings
 from unittest import mock
+from xml.etree import ElementTree
 
 import numpy as np
 import support
@@ -493,6 +494,18 @@ class TestBlastParser(unittest.TestCase):
                     self.assertEqual(sorted(records.param), param_keys)
                     parsed = list(records)
 
+                # A parser error can survive a round trip. Check each hit directly
+                # against the original XML, including hits beyond the sample.
+                xml = ElementTree.parse(path)
+                tag = "Hsp_score" if fmt == "XML" else "{*}score"
+                expected_scores = [
+                    [float(node.text) for node in hit.iterfind(f".//{tag}")]
+                    for hit in xml.iterfind(".//{*}Hit")
+                ]
+                self.assertEqual(
+                    [[hsp.score for hsp in hit] for rec in parsed for hit in rec],
+                    expected_scores,
+                )
                 self.assertEqual([len(r) for r in parsed], hits_per_rec)
                 self.assertEqual([sum(len(h) for h in r) for r in parsed], hsps_per_rec)
                 for idx, rec in enumerate(parsed, 1):
