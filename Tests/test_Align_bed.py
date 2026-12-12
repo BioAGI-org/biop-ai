@@ -121,19 +121,32 @@ class TestAlign_dna_rna(unittest.TestCase):
         self.assertEqual(original_data, stream.getvalue())
 
 
-class TestAlign_dna(unittest.TestCase):
-    def check_reading(self, dataset, expected_count, first_expected, last_expected):
-        path = support.DATA / "Blat" / f"psl_{dataset}.bed"
-        with Align.parse(path, "bed") as alignments:
-            records = list(alignments)
-        self.assertEqual(len(records), expected_count)
-        first = records[0]
-        self.assertEqual((first.target.id, first.query.id, first.score), first_expected)
-        last = records[-1]
-        self.assertEqual((last.target.id, last.query.id), last_expected)
-        for rec in records:
-            self.assertEqual(len(rec), 2)
-            self.assertLess(rec.coordinates[0, 0], rec.coordinates[0, -1])
+class _BlatBedTests(unittest.TestCase):
+    def check_blocks(self, path, records):
+        """Compare all mapped blocks with the BED12 source, including reverse hits."""
+        for row, (line, record) in enumerate(
+            zip(path.read_text().splitlines(), records, strict=True), start=1
+        ):
+            with self.subTest(row=row):
+                fields = line.split("\t")
+                start, end = map(int, fields[1:3])
+                sizes = [int(x) for x in fields[10].rstrip(",").split(",")]
+                offsets = [int(x) for x in fields[11].rstrip(",").split(",")]
+                blocks = [
+                    [start + offset, start + offset + size]
+                    for offset, size in zip(offsets, sizes, strict=True)
+                ]
+                self.assertEqual(len(record), 2)
+                self.assertEqual(record.aligned[0].tolist(), blocks)
+                self.assertEqual(record.query.id, fields[3])
+                self.assertEqual(record.target.id, fields[0])
+                self.assertEqual(record.score, float(fields[4]))
+                length = sum(sizes)
+                bounds = [0, length] if fields[5] == "+" else [length, 0]
+                self.assertEqual(record.coordinates[1, [0, -1]].tolist(), bounds)
+                counts = record.counts()
+                self.assertEqual(counts.aligned, length)
+                self.assertEqual(counts.gaps, end - start - length)
 
     def check_writing(self, dataset, expected_count):
         path = support.DATA / "Blat" / f"psl_{dataset}.bed"
@@ -144,6 +157,19 @@ class TestAlign_dna(unittest.TestCase):
             n = Align.write(alignments, stream, "bed")
         self.assertEqual(n, expected_count)
         self.assertEqual(original_data, stream.getvalue())
+
+
+class TestAlign_dna(_BlatBedTests):
+    def check_reading(self, dataset, expected_count, first_expected, last_expected):
+        path = support.DATA / "Blat" / f"psl_{dataset}.bed"
+        with Align.parse(path, "bed") as alignments:
+            records = list(alignments)
+        self.check_blocks(path, records)
+        self.assertEqual(len(records), expected_count)
+        first = records[0]
+        self.assertEqual((first.target.id, first.query.id, first.score), first_expected)
+        last = records[-1]
+        self.assertEqual((last.target.id, last.query.id), last_expected)
 
     def test_reading_psl_34_001(self):
         """Test parsing psl_34_001.bed."""
@@ -186,22 +212,13 @@ class TestAlign_dna(unittest.TestCase):
         self.check_writing("34_005", 22)
 
 
-class TestAlign_dnax_prot(unittest.TestCase):
-    def check_writing(self, dataset, expected_count):
-        path = support.DATA / "Blat" / f"psl_{dataset}.bed"
-        with open(path) as stream:
-            original_data = stream.read()
-        stream = StringIO()
-        with Align.parse(path, "bed") as alignments:
-            n = Align.write(alignments, stream, "bed")
-        self.assertEqual(n, expected_count)
-        self.assertEqual(original_data, stream.getvalue())
-
+class TestAlign_dnax_prot(_BlatBedTests):
     def test_reading_psl_35_001(self):
         """Test parsing psl_35_001.bed."""
         path = support.DATA / "Blat" / "psl_35_001.bed"
         with Align.parse(path, "bed") as alignments:
             records = list(alignments)
+        self.check_blocks(path, records)
         self.assertEqual(len(records), 8)
         self.assertEqual(
             (records[0].target.id, records[0].query.id, records[0].score),
@@ -221,6 +238,7 @@ class TestAlign_dnax_prot(unittest.TestCase):
         path = support.DATA / "Blat" / "psl_35_002.bed"
         with Align.parse(path, "bed") as alignments:
             records = list(alignments)
+        self.check_blocks(path, records)
         self.assertEqual(len(records), 3)
         self.assertEqual(
             (records[0].target.id, records[0].query.id, records[0].score),
