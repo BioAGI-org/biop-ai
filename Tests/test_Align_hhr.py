@@ -5,6 +5,7 @@
 """Tests for Bio.Align.hhr module."""
 
 import io
+import json
 import unittest
 from tempfile import NamedTemporaryFile
 from typing import ClassVar
@@ -119,6 +120,23 @@ class _HhrTestMixin:
         return parsed
 
 
+class TestConfidence(unittest.TestCase):
+    def test_confidence_tracks(self):
+        """Check every confidence character, including padding and missing data."""
+        directory = support.DATA / "HHsuite"
+        with open(directory / "confidence.json") as handle:
+            tracks = json.load(handle)
+        for filename, expected in tracks.items():
+            with Align.parse(directory / filename, "hhr") as alignments:
+                # Only the first hit is complete in the truncated file.
+                for hit, confidence in enumerate(expected, start=1):
+                    with self.subTest(filename=filename, hit=hit):
+                        alignment = next(alignments)
+                        self.assertEqual(
+                            alignment.column_annotations["Confidence"], confidence
+                        )
+
+
 class Align_hhr_2uvo_hhblits(_HhrTestMixin, unittest.TestCase):
     path = support.DATA / "HHsuite" / "2uvo_hhblits.hhr"
     METADATA: ClassVar[dict] = {
@@ -201,7 +219,6 @@ class Align_hhr_2uvo_hhblits(_HhrTestMixin, unittest.TestCase):
             "ERCGEQGSNMECPNNLCCSQYGYCGMGGDYCGKGCQNGACWTSKRCGSQAGGATCTNNQCCSQYGYCGFGAEYCGAGCQGGPCRADIKCGSQAGGKLCPNNLCCSQWGFCGLGSEFCGGGCQSGACSTDKPCGKDAGGRVCTNNYCCSKWGSCGIGPGYCGAGCQSGGCDG",
         )
         self.assertEqual(first[0], first[1])
-        self.assertTrue(first.column_annotations["Confidence"].startswith("7999999999"))
         self.assertTrue(
             first.target.letter_annotations["ss_dssp"].startswith("CBCBGGGTTBBCGGG")
         )
