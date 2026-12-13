@@ -4,6 +4,7 @@
 
 """Tests for Array in the Bio.Align.substitution_matrices module."""
 
+import math
 import os
 import pathlib
 import pickle
@@ -213,11 +214,9 @@ class TestScoringMatrices(unittest.TestCase):
 
         self.assertEqual(observed.alphabet, protein_alphabet)
         self.assertEqual(observed.shape, (20, 20))
-        self.assertAlmostEqual(observed["A", "A"], 706)
-        self.assertAlmostEqual(observed["C", "C"], 279)
-        self.assertAlmostEqual(observed["A", "T"], 37)
-        self.assertAlmostEqual(observed["A", "Q"], 0)
-        self.assertAlmostEqual(observed["Y", "Y"], 352)
+        # Preserve the complete original counts as an independent reference.
+        counts = np.loadtxt(support.DATA / "Align" / "cow_pig_counts.txt")
+        np.testing.assert_array_equal(np.asarray(observed), counts)
 
         # Convert observed frequencies to probabilities
         observed[:, :] /= observed.sum()
@@ -253,10 +252,15 @@ class TestScoringMatrices(unittest.TestCase):
         self.assertEqual(scores.shape, (20, 20))
         self.assertTrue(np.allclose(scores, scores.transpose()))
         self.assertTrue(np.all(np.diag(scores) > 0))
-        self.assertAlmostEqual(scores["A", "A"], 3.537772309)
-        self.assertAlmostEqual(scores["A", "C"], -5.430607826)
-        self.assertAlmostEqual(scores["Y", "V"], -5.651805492)
-        self.assertAlmostEqual(scores["Y", "Y"], 4.795691579)
+        # Use plain row totals to check the entire log-odds matrix, including
+        # off-diagonal pairs that would pass a symmetry check alone.
+        symmetric = counts + counts.T
+        totals = symmetric.sum(axis=1)
+        total = totals.sum()
+        for i, a in enumerate(protein_alphabet):
+            for j, b in enumerate(protein_alphabet):
+                ratio = symmetric[i, j] * total / (totals[i] * totals[j])
+                self.assertAlmostEqual(scores[a, b], math.log2(ratio), msg=(a, b))
 
     def test_ident(self):
         """Test calculating the +6/-1 matrix as an approximation of BLOSUM62."""
