@@ -265,8 +265,13 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         blocks = _PslBlocks(
             alignment, coordinates, target, query, dnax, self.mask, self.wildcard
         )
-        qStarts = np.array(blocks.qStarts)
-        qStart, qEnd = qStarts[0], blocks.qEnd
+        if bigbed._is_point(coordinates):
+            # Keep one query start for the zero-width BED block.
+            qStart = qEnd = coordinates[1, 0]
+            qStarts = np.array([qStart])
+        else:
+            qStarts = np.array(blocks.qStarts)
+            qStart, qEnd = qStarts[0], blocks.qEnd
         oStrand = "+"
         if strand == "-":
             if blocks.dnax:
