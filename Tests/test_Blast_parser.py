@@ -472,8 +472,36 @@ class TestBlastParser(unittest.TestCase):
         ),
     )
 
-    def test_parse_and_write_all_programs(self):
-        """Test parsing and lossless round-trip writing across all BLAST programs and XML/XML2."""
+    @staticmethod
+    def _xml_scores(source, fmt):
+        """Read scores by hit directly from XML, independently of Bio.Blast."""
+        prefix = "Hsp_" if fmt == "XML" else "{*}"
+        xml = ElementTree.parse(source)
+        return [
+            [
+                (
+                    float(hsp.findtext(prefix + "score")),
+                    float(hsp.findtext(prefix + "bit-score")),
+                    float(hsp.findtext(prefix + "evalue")),
+                    int(hsp.findtext(prefix + "identity")),
+                )
+                for hsp in hit.iterfind(".//{*}Hsp")
+            ]
+            for hit in xml.iterfind(".//{*}Hit")
+        ]
+
+    @staticmethod
+    def _scores(hsp):
+        annotations = hsp.annotations
+        return (
+            hsp.score,
+            annotations["bit score"],
+            annotations["evalue"],
+            annotations["identity"],
+        )
+
+    def test_parse_all_programs(self):
+        """Check each parsed hit against its source XML or XML2 file."""
         for (
             filename,
             fmt,
@@ -494,17 +522,13 @@ class TestBlastParser(unittest.TestCase):
                     self.assertEqual(sorted(records.param), param_keys)
                     parsed = list(records)
 
-                # A parser error can survive a round trip. Check each hit directly
-                # against the original XML, including hits beyond the sample.
-                xml = ElementTree.parse(path)
-                tag = "Hsp_score" if fmt == "XML" else "{*}score"
-                expected_scores = [
-                    [float(node.text) for node in hit.iterfind(f".//{tag}")]
-                    for hit in xml.iterfind(".//{*}Hit")
-                ]
                 self.assertEqual(
-                    [[hsp.score for hsp in hit] for rec in parsed for hit in rec],
-                    expected_scores,
+                    [
+                        [self._scores(hsp) for hsp in hit]
+                        for rec in parsed
+                        for hit in rec
+                    ],
+                    self._xml_scores(path, fmt),
                 )
                 self.assertEqual([len(r) for r in parsed], hits_per_rec)
                 self.assertEqual([sum(len(h) for h in r) for r in parsed], hsps_per_rec)
@@ -524,39 +548,51 @@ class TestBlastParser(unittest.TestCase):
                         self.assertEqual(single.query.id, parsed[0].query.id)
 
                 if sample is not None:
-                    (
-                        rec_idx,
-                        tid,
-                        tlen,
-                        n_targets,
-                        n_hsps,
-                        score,
-                        bit_score,
-                        identity,
-                        coords,
-                    ) = sample
-                    hit = parsed[rec_idx][0]
-                    self.assertEqual(hit.num, 1)
-                    self.assertEqual(hit.target.id, tid)
-                    self.assertEqual(len(hit.target.seq), tlen)
-                    if n_targets is not None:
-                        self.assertEqual(len(hit.targets), n_targets)
-                    self.assertEqual(len(hit), n_hsps)
-                    hsp = hit[0]
-                    self.assertEqual(hsp.num, 1)
-                    self.assertAlmostEqual(hsp.score, score)
-                    self.assertAlmostEqual(
-                        hsp.annotations["bit score"], bit_score, places=3
-                    )
-                    self.assertEqual(hsp.annotations["identity"], identity)
-                    self.assertTrue(np.array_equal(hsp.coordinates, np.array(coords)))
+                    self._check_sample(parsed, sample)
 
-                # Round-trip through Blast.write and verify every record, hit, and HSP.
+    def _check_sample(self, parsed, sample):
+        (
+            rec_idx,
+            tid,
+            tlen,
+            n_targets,
+            n_hsps,
+            score,
+            bit_score,
+            identity,
+            coords,
+        ) = sample
+        hit = parsed[rec_idx][0]
+        self.assertEqual(hit.num, 1)
+        self.assertEqual(hit.target.id, tid)
+        self.assertEqual(len(hit.target.seq), tlen)
+        if n_targets is not None:
+            self.assertEqual(len(hit.targets), n_targets)
+        self.assertEqual(len(hit), n_hsps)
+        hsp = hit[0]
+        self.assertEqual(hsp.num, 1)
+        self.assertAlmostEqual(hsp.score, score)
+        self.assertAlmostEqual(hsp.annotations["bit score"], bit_score, places=3)
+        self.assertEqual(hsp.annotations["identity"], identity)
+        np.testing.assert_array_equal(hsp.coordinates, coords)
+
+    def test_write_all_programs(self):
+        """Check emitted XML directly and round-trip the records through Bio.Blast."""
+        for filename, fmt, program, version, db, *_ in self.FILES:
+            with self.subTest(filename=filename):
+                path = support.DATA / "Blast" / filename
+                # Keep the expected records independent of any writer mutations.
+                with Blast.parse(path) as records:
+                    parsed = list(records)
                 with Blast.parse(path) as records:
                     records = records[:]
                 stream = io.BytesIO()
                 n = Blast.write(records, stream, fmt)
                 self.assertEqual(n, len(parsed))
+                stream.seek(0)
+                self.assertEqual(
+                    self._xml_scores(stream, fmt), self._xml_scores(path, fmt)
+                )
                 stream.seek(0)
                 with Blast.parse(stream) as reparsed:
                     self.assertEqual(reparsed.program, program)
@@ -565,27 +601,28 @@ class TestBlastParser(unittest.TestCase):
                     reparsed_list = list(reparsed)
                 self.assertEqual(len(reparsed_list), len(parsed))
                 for orig_r, copy_r in zip(parsed, reparsed_list):
-                    if orig_r.query is None:
-                        self.assertIsNone(copy_r.query)
-                    else:
-                        self.assertEqual(copy_r.query.id, orig_r.query.id)
-                    self.assertEqual(len(copy_r), len(orig_r))
-                    for orig_h, copy_h in zip(orig_r, copy_r):
-                        self.assertEqual(copy_h.target.id, orig_h.target.id)
-                        self.assertEqual(len(copy_h), len(orig_h))
-                        for orig_s, copy_s in zip(orig_h, copy_h):
-                            self.assertAlmostEqual(copy_s.score, orig_s.score, places=4)
-                            self.assertTrue(
-                                np.array_equal(copy_s.coordinates, orig_s.coordinates)
-                            )
-                            self.assertEqual(
-                                [f.qualifiers for f in copy_s.query.features],
-                                [f.qualifiers for f in orig_s.query.features],
-                            )
-                            self.assertEqual(
-                                [f.qualifiers for f in copy_s.target.features],
-                                [f.qualifiers for f in orig_s.target.features],
-                            )
+                    self._check_record(orig_r, copy_r)
+
+    def _check_record(self, orig_r, copy_r):
+        if orig_r.query is None:
+            self.assertIsNone(copy_r.query)
+        else:
+            self.assertEqual(copy_r.query.id, orig_r.query.id)
+        self.assertEqual(len(copy_r), len(orig_r))
+        for orig_h, copy_h in zip(orig_r, copy_r):
+            self.assertEqual(copy_h.target.id, orig_h.target.id)
+            self.assertEqual(len(copy_h), len(orig_h))
+            for orig_s, copy_s in zip(orig_h, copy_h):
+                self.assertEqual(self._scores(copy_s), self._scores(orig_s))
+                np.testing.assert_array_equal(copy_s.coordinates, orig_s.coordinates)
+                self.assertEqual(
+                    [f.qualifiers for f in copy_s.query.features],
+                    [f.qualifiers for f in orig_s.query.features],
+                )
+                self.assertEqual(
+                    [f.qualifiers for f in copy_s.target.features],
+                    [f.qualifiers for f in orig_s.target.features],
+                )
 
     def test_stream_mode_and_list_access(self):
         """Test binary-mode enforcement, indexing, slicing, and string formatting."""
