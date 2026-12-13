@@ -256,6 +256,23 @@ class TestSwissProt(unittest.TestCase):
                 self.assertEqual(record.data_class, data_class)
                 self.assertEqual(record.sequence_length, seq_len)
                 self.assertEqual(len(record.sequence), seq_len)
+                # Secondary accessions and references must retain their file order.
+                lines = (support.DATA / "SwissProt" / filename).read_text().splitlines()
+                accessions = [
+                    token.rstrip(";")
+                    for line in lines
+                    if line.startswith("AC   ")
+                    for token in line.split()[1:]
+                ]
+                self.assertEqual(record.accessions, accessions)
+                self.assertEqual(
+                    [ref.number for ref in record.references],
+                    [
+                        int(line.split()[1].strip("[]"))
+                        for line in lines
+                        if line.startswith("RN   ")
+                    ],
+                )
                 self.assertEqual(record.accessions[0], primary_acc)
                 self.assertEqual(len(record.accessions), n_acc)
                 self.assertEqual(len(record.references), n_refs)
