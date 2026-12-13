@@ -402,87 +402,55 @@ Pairwise sequence aligner with parameters
 <PairwiseAlignments object (2 alignments; score=1) at {hex(id(alignments))}>""",
         )
         self.assertEqual(len(alignments), 2)
-        alignment = alignments[0]
-        self.assertAlmostEqual(alignment.score, 1.0)
+        self.check_tied_alignments(alignments, start=0, end=3)
+        reverse = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 ||--| 5
-query             0 GA--T 3
-""",
+            repr(reverse),
+            f"<PairwiseAlignments object (2 alignments; score=1) at {hex(id(reverse))}>",
         )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned, np.array([[[0, 2], [4, 5]], [[0, 2], [2, 3]]])
-            )
+        self.assertEqual(len(reverse), 2)
+        self.check_tied_alignments(reverse, start=3, end=0)
+
+    def check_tied_alignments(self, alignments, start, end):
+        """Resolve the same two deleted letters as one long gap or two short gaps."""
+        cases = (
+            ("||--|", "GA--T", [[0, 2], [4, 5]], [[0, 2], [2, 3]], 1, 1),
+            (
+                "|-|-|",
+                "G-A-T",
+                [[0, 1], [2, 3], [4, 5]],
+                [[0, 1], [1, 2], [2, 3]],
+                2,
+                0,
+            ),
         )
-        counts = alignment.counts()
-        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
-        alignment = alignments[1]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 |-|-| 5
-query             0 G-A-T 3
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned,
-                np.array([[[0, 1], [2, 3], [4, 5]], [[0, 1], [1, 2], [2, 3]]]),
-            )
-        )
-        counts = alignment.counts()
-        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
-        alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
-        self.assertEqual(
-            repr(alignments),
-            f"""\
-<PairwiseAlignments object (2 alignments; score=1) at {hex(id(alignments))}>""",
-        )
-        self.assertEqual(len(alignments), 2)
-        alignment = alignments[0]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 ||--| 5
-query             3 GA--T 0
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned, np.array([[[0, 2], [4, 5]], [[3, 1], [1, 0]]])
-            )
-        )
-        counts = alignment.counts()
-        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
-        alignment = alignments[1]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 |-|-| 5
-query             3 G-A-T 0
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned,
-                np.array([[[0, 1], [2, 3], [4, 5]], [[3, 2], [2, 1], [1, 0]]]),
-            )
-        )
-        counts = alignment.counts()
-        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
+        for index, (
+            pattern,
+            query,
+            target_blocks,
+            query_blocks,
+            opens,
+            extensions,
+        ) in enumerate(cases):
+            with self.subTest(start=start, index=index):
+                alignment = alignments[index]
+                self.assertAlmostEqual(alignment.score, 1.0)
+                self.assertEqual(alignment.shape, (2, 5))
+                self.assertEqual(
+                    str(alignment),
+                    "target            0 GAACT 5\n"
+                    f"                  0 {pattern} 5\n"
+                    f"query             {start} {query} {end}\n",
+                )
+                if start > end:
+                    query_blocks = start - np.array(query_blocks)
+                np.testing.assert_array_equal(
+                    alignment.aligned, [target_blocks, query_blocks]
+                )
+                counts = alignment.counts()
+                _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
+                self.assertEqual(counts.open_internal_deletions, opens)
+                self.assertEqual(counts.extend_internal_deletions, extensions)
 
     def test_align_affine1_score(self):
         seq1 = "CC"
