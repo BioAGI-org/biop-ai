@@ -6,6 +6,7 @@
 """Tests for SearchIO FastaIO parsers."""
 
 import os
+import re
 import tempfile
 import unittest
 from io import StringIO
@@ -315,6 +316,7 @@ class FastaM10Cases(unittest.TestCase):
             with self.subTest(filename=filename, q_idx=q_idx):
                 qresults = list(parse(get_file(filename), FMT))
                 self.assertEqual(n_qr, len(qresults))
+                self.check_scores(filename, qresults)
                 for qr in qresults:
                     for hit in qr:
                         self.assertEqual(qr.id, hit.query_id)
@@ -347,6 +349,26 @@ class FastaM10Cases(unittest.TestCase):
                             "similarity" in hsp.aln_annotation,
                         ),
                     )
+
+    def check_scores(self, filename, qresults):
+        """Compare all score pairs, grouping repeated hits on opposite strands."""
+        expected = {}
+        for line in get_file(filename).read_text().splitlines():
+            if line.startswith(">>>"):
+                query_id = line[3:].split(",")[0]
+            elif line.startswith(">>"):
+                hit_id = line[2:].split()[0]
+            elif re.match(r"; \w+_bits:", line):
+                bits = float(line.split()[-1])
+            elif re.match(r"; \w+_expect:", line):
+                pair = (bits, float(line.split()[-1]))
+                expected.setdefault((query_id, hit_id), []).append(pair)
+        actual = {
+            (query.id, hit.id): [(hsp.bitscore, hsp.evalue) for hsp in hit]
+            for query in qresults
+            for hit in query
+        }
+        self.assertEqual(actual, expected)
 
     def test_detailed_scores_and_sequences(self):
         """Test detailed FASTA score fields, sequences, and al_cons similarity."""
