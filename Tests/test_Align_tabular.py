@@ -37,15 +37,26 @@ class _FastaTabularMixin:
         alignments,
         expected_metadata,
         expected_query_id,
-        expected_count,
-        representatives,
+        path,
         matrix=None,
     ):
         for key, value in expected_metadata.items():
             self.assertEqual(alignments.metadata[key], value)
 
-        parsed = []
-        for alignment in alignments:
+        rows = [
+            line.split("\t")
+            for line in path.read_text().splitlines()
+            if not line.startswith("#")
+        ]
+        self.assertEqual(len(rows), 12)
+        parsed = list(alignments)
+        for alignment, fields in zip(parsed, rows, strict=True):
+            self.assertEqual(alignment.target.id, fields[1])
+            self.assertEqual(alignment.annotations["% identity"], float(fields[2]))
+            self.assertEqual(alignment.annotations["mismatches"], int(fields[4]))
+            self.assertEqual(alignment.annotations["gap opens"], int(fields[5]))
+            self.assertEqual(alignment.annotations["evalue"], float(fields[10]))
+            self.assertEqual(alignment.annotations["bit score"], float(fields[11]))
             self.assertEqual(len(alignment), 2)
             self.assertEqual(alignment.sequences[1].id, expected_query_id)
             self.assertIn(alignment.sequences[0].id, self.targets)
@@ -61,31 +72,13 @@ class _FastaTabularMixin:
             self.assertEqual(alignment.shape[0], 2)
             self.assertGreaterEqual(alignment.shape[1], aligned_t)
 
-            parsed.append(alignment)
-
-        self.assertEqual(len(parsed), expected_count)
-
-        for idx, spec in representatives.items():
+        for idx, spec in self.COMMON_REPS.items():
             alignment = parsed[idx]
             self.assertEqual(alignment.sequences[0].id, spec["target_id"])
             self.assertEqual(alignment.shape, spec["shape"])
             self.assertTrue(
                 np.array_equal(alignment.coordinates, np.array(spec["coordinates"]))
             )
-            self.assertAlmostEqual(
-                alignment.annotations["% identity"], spec["pct_identity"]
-            )
-            self.assertEqual(alignment.annotations["mismatches"], spec["mismatches"])
-            self.assertEqual(alignment.annotations["gap opens"], spec["gap_opens"])
-            self.assertAlmostEqual(
-                alignment.annotations["evalue"],
-                spec["evalue"],
-                delta=max(abs(spec["evalue"]) * 1e-6, 1e-300),
-            )
-            self.assertAlmostEqual(
-                alignment.annotations["bit score"], spec["bit_score"]
-            )
-
             if "raw_str_prefix" in spec:
                 self.assertTrue(str(alignment).startswith(spec["raw_str_prefix"]))
 
@@ -124,9 +117,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
             "target_id": "sp|P09488|GSTM1_HUMAN",
             "shape": (2, 218),
             "coordinates": [[0, 218], [0, 218]],
-            "pct_identity": 77.98,
-            "mismatches": 48,
-            "gap_opens": 0,
             "raw_str_prefix": (
                 "sp|P09488         0 "
                 "????????????????????????????????????????????????????????????\n"
@@ -150,9 +140,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 [5, 33, 33, 46, 48, 58, 59, 62, 62, 101, 102, 125, 127, 142, 144, 218],
                 [3, 31, 40, 53, 53, 63, 63, 66, 67, 106, 106, 129, 129, 144, 144, 218],
             ],
-            "pct_identity": 29.76,
-            "mismatches": 144,
-            "gap_opens": 18,
             "counts_aligned": 205,
             "counts_identities": 61,
             "counts_mismatches": 144,
@@ -166,9 +153,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 [27, 47, 50, 58, 58, 68, 68, 73, 73, 82, 82, 88],
                 [128, 148, 148, 156, 157, 167, 168, 173, 175, 184, 187, 193],
             ],
-            "pct_identity": 31.03,
-            "mismatches": 40,
-            "gap_opens": 10,
             "counts_aligned": 58,
             "counts_identities": 18,
             "counts_mismatches": 40,
@@ -182,9 +166,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 [11, 25, 27, 67, 69, 82],
                 [57, 71, 71, 111, 111, 124],
             ],
-            "pct_identity": 19.40,
-            "mismatches": 54,
-            "gap_opens": 4,
             "counts_aligned": 67,
             "counts_identities": 13,
             "counts_mismatches": 54,
@@ -192,12 +173,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
             "counts_positives": 25,
         },
     }
-
-    def _reps_with_scores(self, scores):
-        return {
-            idx: {**self.COMMON_REPS[idx], "evalue": ev, "bit_score": bs}
-            for idx, (ev, bs) in scores.items()
-        }
 
     def test_m8CB(self):
         # fasta36 -q -m 8CB seq/mgstm1.aa seq/prot_test.lseg
@@ -208,9 +183,6 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
             "Version": "36.3.8h May, 2020",
             "Database": "seq/prot_test.lseg",
         }
-        reps = self._reps_with_scores(
-            {0: (6.1e-78, 275.6), 1: (3.1e-13, 60.7), 6: (2.7, 16.4), 11: (6.3, 14.9)}
-        )
 
         # Test context manager, re-iteration, stream closing, and file-like streams
         with Align.parse(path, "tabular") as alignments:
@@ -218,8 +190,7 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 alignments,
                 metadata,
                 "sp|P10649|GSTM1_MOUSE",
-                12,
-                reps,
+                path,
                 substitution_matrix,
             )
             alignments = iter(alignments)
@@ -227,8 +198,7 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 alignments,
                 metadata,
                 "sp|P10649|GSTM1_MOUSE",
-                12,
-                reps,
+                path,
                 substitution_matrix,
             )
         with self.assertRaises(AttributeError):
@@ -249,8 +219,7 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 alignments,
                 metadata,
                 "sp|P10649|GSTM1_MOUSE",
-                12,
-                reps,
+                path,
                 substitution_matrix,
             )
 
@@ -263,16 +232,12 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
             "Version": "36.3.8h May, 2020",
             "Database": "seq/prot_test.lseg",
         }
-        reps = self._reps_with_scores(
-            {0: (7.6e-83, 291.9), 1: (4.4e-14, 63.5), 6: (2.7, 16.5), 11: (6.4, 14.9)}
-        )
         with Align.parse(path, "tabular") as alignments:
             self.check_fasta_alignments(
                 alignments,
                 metadata,
                 "sp|P10649|GSTM1_MOUSE",
-                12,
-                reps,
+                path,
                 substitution_matrix,
             )
 
@@ -291,9 +256,6 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
             "target_id": "pGT875",
             "shape": (2, 657),
             "coordinates": [[37, 694], [0, 657]],
-            "pct_identity": 100.00,
-            "mismatches": 0,
-            "gap_opens": 0,
             "counts_aligned": 657,
             "counts_identities": 657,
             "counts_mismatches": 0,
@@ -304,9 +266,6 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
             "target_id": "OCDHPR",
             "shape": (2, 12),
             "coordinates": [[1499, 1511], [316, 304]],
-            "pct_identity": 100.00,
-            "mismatches": 0,
-            "gap_opens": 0,
             "aligned_target": "CCATGACCTGGT",
             "aligned_query": "CCATGACCTGGT",
             "counts_aligned": 12,
@@ -322,21 +281,12 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
                 [280, 304, 304, 312, 312, 351],
                 [378, 354, 353, 345, 343, 304],
             ],
-            "pct_identity": 59.15,
-            "mismatches": 29,
-            "gap_opens": 3,
             "counts_aligned": 71,
             "counts_identities": 42,
             "counts_mismatches": 29,
             "counts_gaps": 3,
         },
     }
-
-    def _reps_with_scores(self, scores):
-        return {
-            idx: {**self.COMMON_REPS[idx], "evalue": ev, "bit_score": bs}
-            for idx, (ev, bs) in scores.items()
-        }
 
     def test_m8CB(self):
         # fasta36 -m 8CB seq/mgstm1.nt seq/gst.nlib
@@ -347,11 +297,8 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
             "Version": "36.3.8h May, 2020",
             "Database": "seq/gst.nlib",
         }
-        reps = self._reps_with_scores(
-            {0: (3.6e-194, 666.0), 6: (0.071, 27.2), 11: (0.56, 24.2)}
-        )
         with Align.parse(path, "tabular") as alignments:
-            self.check_fasta_alignments(alignments, metadata, "pGT875", 12, reps)
+            self.check_fasta_alignments(alignments, metadata, "pGT875", path)
 
     def test_m8CC(self):
         # fasta36 -m 8CC seq/mgstm1.nt seq/gst.nlib
@@ -362,11 +309,8 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
             "Version": "36.3.8h May, 2020",
             "Database": "seq/gst.nlib",
         }
-        reps = self._reps_with_scores(
-            {0: (4.6e-191, 655.6), 6: (0.09, 26.8), 11: (0.68, 23.9)}
-        )
         with Align.parse(path, "tabular") as alignments:
-            self.check_fasta_alignments(alignments, metadata, "pGT875", 12, reps)
+            self.check_fasta_alignments(alignments, metadata, "pGT875", path)
 
         # BTOP (m8CB) and CIGAR (m8CC) must yield identical IDs and coordinates
         with (
