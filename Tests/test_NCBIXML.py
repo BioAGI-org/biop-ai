@@ -11,6 +11,7 @@ import sys
 import unittest
 import warnings
 from unittest import mock
+from xml.etree import ElementTree
 
 import support
 
@@ -460,6 +461,23 @@ class TestNCBIXML(unittest.TestCase):
                     [sum(len(a.hsps) for a in r.alignments) for r in records],
                     hsps_per_rec,
                 )
+                # Small nonzero E-values must remain distinguishable from zero.
+                xml = ElementTree.parse(path)
+                for tag, attr in (("score", "score"), ("evalue", "expect")):
+                    elements = xml.iterfind(
+                        f".//Hsp_{tag}"
+                        if xml.getroot().tag == "BlastOutput"
+                        else f".//{{*}}{tag}"
+                    )
+                    actual = [
+                        getattr(hsp, attr)
+                        for record in records
+                        for hit in record.alignments
+                        for hsp in hit.hsps
+                    ]
+                    self.assertEqual(
+                        actual, [float(node.text) for node in elements], attr
+                    )
                 for r in records:
                     self.assertEqual(len(r.descriptions), len(r.alignments))
 
@@ -486,7 +504,7 @@ class TestNCBIXML(unittest.TestCase):
                     self.assertEqual(len(aln.hsps), n_hsps)
                     hsp = aln.hsps[0]
                     self.assertEqual(hsp.score, score)
-                    self.assertAlmostEqual(hsp.expect, expect)
+                    self.assertEqual(hsp.expect, expect)
                     self.assertEqual(hsp.query[:25], q_pre)
                     self.assertEqual(hsp.sbjct[:25], s_pre)
 
