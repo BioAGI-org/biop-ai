@@ -277,6 +277,24 @@ class TestAlign_searching(align_tests_common.BigBedSearchTestsMixin, unittest.Te
         super().test_search_chromosome()
 
 
+class TestPointRecords(unittest.TestCase):
+    def test_round_trip(self):
+        """Keep zero-width records between ordinary hits and at chromosome start."""
+        path = support.DATA / "Blat" / "bigbedtest.psl.bb"
+        hits = align_tests_common.check_binary_roundtrip(path, "bigpsl", list)
+        self.assertEqual(
+            [hit.query.id for hit in hits], [f"name{i}" for i in range(1, 9)]
+        )
+        for index, position in ((3, 50), (6, 220), (7, 0)):
+            with self.subTest(index=index):
+                hit = hits[index]
+                self.assertEqual(
+                    hit.coordinates.tolist(), [[position, position], [0, 0]]
+                )
+                self.assertEqual(len(hit.query), 0)
+                self.assertEqual(hit.matches, 0)
+
+
 class TestAlign_bad_block_sizes(unittest.TestCase):
     def test_negative_block_size(self):
         """Test that a negative block size raises ValueError."""
