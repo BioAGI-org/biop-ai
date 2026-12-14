@@ -8,6 +8,7 @@
 """Methods for parsing codeml results files."""
 
 import re
+from collections import deque
 
 line_floats_re = re.compile(r"-?(?<!\d)\d+\.\d+")
 # A line of numbers only, such as the SEs, which can include nan or inf
@@ -140,6 +141,8 @@ def parse_nssites(lines, results, multi_models, num_genes):
             ns_sites[model_num] = parse_model(
                 block_lines, {"description": model_res.group(2)}
             )
+        if not ns_sites:
+            raise ValueError("Invalid results file: expected Model blocks")
     # Only add the ns_sites dict to the results if we really have results.
     # Model M0 is added by default in some cases, so if it exists, make sure
     # it's not empty.
@@ -204,7 +207,7 @@ def _parse_parameter_line(line, line_floats, parameters):
     if line_floats and (branch_res := _BRANCH_RE.match(line)):
         params = line.split()[1:]
         parameters.setdefault("branches", {})[branch_res.group(1)] = dict(
-            zip(_BRANCH_COLS, (float(val) for val in params))
+            zip(_BRANCH_COLS, map(float, params), strict=True)
         )
         return
     if model_params := _MODEL_PARAMS_RE.findall(line):
@@ -223,7 +226,7 @@ def parse_model(lines, results):
     parameters = {}
     param_list_flag = False
     SEs_flag = False
-    pending_tree = None
+    tree_labels = deque()
     num_params = None
     for line in lines:
         line_floats = _extract_floats(line)
@@ -257,10 +260,10 @@ def parse_model(lines, results):
             results["tree length"] = line_floats[0]
         elif _TREE_RE.match(line) is not None:
             if ":" in line or "#" in line:
-                results[pending_tree or "tree"] = stripped
-                pending_tree = None
+                key = tree_labels.popleft() if tree_labels else "tree"
+                results[key] = stripped
         elif (tree_key := _match_tree_header(line)) is not None:
-            pending_tree = tree_key
+            tree_labels.append(tree_key)
         else:
             _parse_parameter_line(line, line_floats, parameters)
     if parameters:

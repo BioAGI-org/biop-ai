@@ -18,6 +18,8 @@ import math
 import random
 import re
 import warnings
+from functools import reduce
+from operator import add
 
 from Bio import BiopythonWarning
 from Bio import File
@@ -211,7 +213,7 @@ class StepMatrix:
 
     def sum(self):
         """Calculate the associations, makes matrix of associations."""
-        return sum(self.data.values())
+        return reduce(add, self.data.values())
 
     def transformation(self):
         """Calculate the transformation matrix.
