@@ -11,6 +11,7 @@ import sys
 import unittest
 import warnings
 from io import BytesIO
+from xml.etree import ElementTree
 
 import support
 from search_tests_common import run_python
@@ -804,6 +805,20 @@ class BlastXmlCases(unittest.TestCase):
             with self.subTest(filename=filename):
                 qresults = list(parse(get_file(filename), FMT))
                 self.assertEqual(len(qresults), n_qresults)
+                xml = ElementTree.parse(get_file(filename))
+                for result in qresults:
+                    self.assertEqual(result.target, xml.findtext("BlastOutput_db"))
+                hsps = (hsp for result in qresults for hit in result for hsp in hit)
+                for hsp, node in zip(hsps, xml.iter("Hsp"), strict=True):
+                    self.assertEqual(hsp.evalue, float(node.findtext("Hsp_evalue")))
+                    self.assertEqual(str(hsp.query.seq), node.findtext("Hsp_qseq"))
+                    self.assertEqual(str(hsp.hit.seq), node.findtext("Hsp_hseq"))
+                    self.assertEqual(
+                        hsp.aln_annotation["similarity"], node.findtext("Hsp_midline")
+                    )
+                    positive = node.findtext("Hsp_positive")
+                    if positive is not None:
+                        self.assertEqual(hsp.pos_num, int(positive))
                 q0 = qresults[0]
                 self.assertEqual(q0.program, program)
                 self.assertEqual(q0.version, version)
@@ -836,7 +851,7 @@ class BlastXmlCases(unittest.TestCase):
                     hsp = hit.hsps[0]
                     self.assertAlmostEqual(hsp.bitscore, bitscore)
                     self.assertEqual(hsp.bitscore_raw, raw)
-                    self.assertAlmostEqual(hsp.evalue, evalue)
+                    self.assertEqual(hsp.evalue, evalue)
                     self.assertEqual(hsp.query_range, q_range)
                     self.assertEqual(hsp.hit_range, h_range)
                     self.assertEqual(hsp.query_frame, q_frame)
@@ -845,6 +860,22 @@ class BlastXmlCases(unittest.TestCase):
                     self.assertEqual(hsp.gap_num, gaps)
                     self.assertEqual(hsp.aln_span, span)
                     self.assertEqual(len(hsp.aln_annotation["similarity"]), span)
+
+    def test_alternative_hit_descriptions(self):
+        """A multi-query file can list multiple identifiers for a hit."""
+        results = list(parse(get_file("xml_2226_tblastx_004.xml"), FMT))
+        result = results[1]
+        self.assertEqual(result.param_matrix, "BLOSUM62")
+        self.assertEqual(result.param_filter, "L;")
+        self.assertEqual(result.stat_eff_space, 0)
+        hit = result[0]
+        alternative = "gi|116616412|gb|EF059095.1|"
+        self.assertIs(result[alternative], hit)
+        self.assertEqual(hit.id_all[1], alternative)
+        self.assertEqual(
+            hit.description_all[1],
+            "Synthetic construct Saccharomyces cerevisiae clone FLH203015.01X MON2, complete sequence",
+        )
 
     def test_blastn_header_params_and_stats(self):
         """Test BlastOutput header, parameters, and statistics on xml_2212L_blastn_001.xml."""
@@ -980,6 +1011,7 @@ class BlastXmlErrorTests(unittest.TestCase):
         # (about 4 s for 40,000 digits), so parse it in a child process.
         code = f"""\
 from io import BytesIO
+from xml.etree import ElementTree
 from Bio.SearchIO import parse
 data = {template!r} % ("1" * 300_000)
 print(len(next(parse(BytesIO(data.encode()), "blast-xml")).version))

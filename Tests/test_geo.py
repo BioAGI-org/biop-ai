@@ -5,6 +5,7 @@
 
 """Tests the basic functionality of the GEO parsers."""
 
+import re
 import unittest
 from io import StringIO
 
@@ -352,7 +353,21 @@ class TestGeo(unittest.TestCase):
                 with open(path, encoding="latin") as handle:
                     records = list(Geo.parse(handle))
                 self.assertEqual(len(records), len(expected_records))
-                for record, expected in zip(records, expected_records):
+                sections = re.split(r"(?m)^\^", path.read_text(encoding="latin"))[1:]
+                for record, expected, section in zip(
+                    records, expected_records, sections, strict=True
+                ):
+                    definitions = re.findall(r"(?m)^#([^=]+)=(.*)$", section)
+                    self.assertEqual(
+                        record.col_defs,
+                        {key.strip(): value.strip() for key, value in definitions},
+                    )
+                    rows = [
+                        line.split("\t")
+                        for line in section.splitlines()[1:]
+                        if line and line[0] not in "!#"
+                    ]
+                    self.assertEqual(record.table_rows, rows)
                     (
                         entity_type,
                         entity_id,

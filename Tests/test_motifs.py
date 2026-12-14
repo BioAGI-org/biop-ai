@@ -1087,6 +1087,19 @@ class TestJASPAR(unittest.TestCase):
                 float(motif.relative_entropy.sum()), re_sum, places=3
             )
         self.assertEqual(record[0][1:-1].consensus, "AAAG")
+        # The first matrix has six observations per column and uniform background.
+        first = record[0]
+        pwm, pssm = first.pwm, first.pssm
+        for base, row in {
+            "A": [0, 5, 6, 5, 1, 0],
+            "C": [1, 1, 0, 0, 0, 4],
+            "G": [5, 0, 0, 0, 3, 0],
+            "T": [0, 0, 0, 1, 2, 2],
+        }.items():
+            self.assertEqual(first.counts[base], row)
+            np.testing.assert_allclose(pwm[base], np.array(row) / 6)
+            scores = [math.log2(4 * n / 6) if n else -math.inf for n in row]
+            np.testing.assert_allclose(pssm[base], scores)
 
     def test_pfm_four_rows_lines_without_numbers(self):
         """Lines with no numbers are not counted as rows (issue #422)."""
@@ -1410,9 +1423,28 @@ class TestMEME(unittest.TestCase):
             self.assertEqual(record[name], motif)
             self.assertEqual(motif.length, length)
             self.assertEqual(motif.consensus, cons)
-            self.assertAlmostEqual(motif.evalue, evalue)
+            self.assertEqual(motif.evalue, evalue)
             self.assertEqual(len(motif.alignment.sequences), 7)
         self.assertEqual(record[1][1::2].consensus, "TAACGTT")
+        self.assertEqual(record[0].background, dict.fromkeys("ACGT", 0.25))
+        self.assertEqual(record[0].degenerate_consensus, "GSKGCATGTGAAA")
+        self.assertEqual(record[1].degenerate_consensus, "TTGACWCYTGCYCNG")
+        sites = [
+            (site.sequence_name, site.strand, site.start, str(site), site.pvalue)
+            for site in record[0].alignment.sequences
+        ]
+        self.assertEqual(
+            sites,
+            [
+                ("INO1", "+", 620, "GCGGCATGTGAAA", 1.21e-8),
+                ("FAS1", "-", 94, "GCGGCATGTGAAG", 1.87e-8),
+                ("ACC1", "-", 82, "GGGCCATGTGAAG", 6.62e-8),
+                ("CHO2", "-", 353, "GCGGCATGAGAAA", 1.05e-7),
+                ("CHO1", "-", 639, "GGTCCATGTGAAA", 1.69e-7),
+                ("FAS2", "-", 566, "GTAGCATGTGAAA", 5.62e-7),
+                ("OPI3", "+", 585, "AGTGCATGTGGAA", 1.08e-6),
+            ],
+        )
 
     def test_meme_parser_2(self):
         """Parsing motifs/meme.adh.classic.oops.xml file."""
@@ -1549,7 +1581,7 @@ class TestMEME(unittest.TestCase):
             self.assertEqual(motif.name, name)
             self.assertEqual(motif.length, length)
             self.assertEqual(motif.consensus, cons)
-            self.assertAlmostEqual(motif.evalue, evalue)
+            self.assertEqual(motif.evalue, evalue)
             self.assertEqual(motif.num_occurrences, nsites)
 
     def test_minimal_meme_no_background_parser(self):

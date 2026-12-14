@@ -461,25 +461,7 @@ class TestNCBIXML(unittest.TestCase):
                     [sum(len(a.hsps) for a in r.alignments) for r in records],
                     hsps_per_rec,
                 )
-                # Small nonzero E-values must remain distinguishable from zero.
-                xml = ElementTree.parse(path)
-                for tag, attr in (("score", "score"), ("evalue", "expect")):
-                    elements = xml.iterfind(
-                        f".//Hsp_{tag}"
-                        if xml.getroot().tag == "BlastOutput"
-                        else f".//{{*}}{tag}"
-                    )
-                    actual = [
-                        getattr(hsp, attr)
-                        for record in records
-                        for hit in record.alignments
-                        for hsp in hit.hsps
-                    ]
-                    self.assertEqual(
-                        actual, [float(node.text) for node in elements], attr
-                    )
-                for r in records:
-                    self.assertEqual(len(r.descriptions), len(r.alignments))
+                self.check_xml_hits(records, ElementTree.parse(path))
 
                 if n_records == 1:
                     with open(path, "rb") as handle:
@@ -508,6 +490,67 @@ class TestNCBIXML(unittest.TestCase):
                     self.assertEqual(hsp.query[:25], q_pre)
                     self.assertEqual(hsp.sbjct[:25], s_pre)
 
+    def check_xml_hits(self, records, xml):
+        """Check every hit and aligned segment against its original XML fields."""
+        legacy = xml.getroot().tag == "BlastOutput"
+        prefix = "Hsp_" if legacy else "{*}"
+        searches = xml.iterfind(".//Iteration" if legacy else ".//{*}Search")
+        for record, search in zip(records, searches, strict=True):
+            length = search.findtext(
+                "Iteration_query-len" if legacy else "{*}query-len"
+            )
+            if length is None:
+                length = xml.findtext("BlastOutput_query-len")
+            self.assertEqual(record.query_letters, int(length))
+            db_count = search.findtext(
+                ".//Statistics_db-num" if legacy else ".//{*}db-num"
+            )
+            if db_count is not None:
+                self.assertEqual(record.database_sequences, int(db_count))
+        hits = (
+            (hit, description)
+            for record in records
+            for hit, description in zip(
+                record.alignments, record.descriptions, strict=True
+            )
+        )
+        for (hit, description), elem in zip(
+            hits, xml.iterfind(".//{*}Hit"), strict=True
+        ):
+            if legacy:
+                self.assertEqual(hit.hit_id, elem.findtext("Hit_id"))
+                self.assertEqual(hit.accession, elem.findtext("Hit_accession"))
+                self.assertEqual(
+                    description.title, hit.hit_id + " " + elem.findtext("Hit_def")
+                )
+            else:
+                first = elem.find(".//{*}HitDescr")
+                self.assertEqual(hit.hit_id, first.findtext("{*}id"))
+                self.assertEqual(hit.accession, first.findtext("{*}accession"))
+            self.assertEqual(description.num_alignments, len(hit.hsps))
+            self.assertEqual(description.score, hit.hsps[0].score)
+            self.assertEqual(description.bits, hit.hsps[0].bits)
+            self.assertEqual(description.e, hit.hsps[0].expect)
+            for hsp, node in zip(hit.hsps, elem.iterfind(".//{*}Hsp"), strict=True):
+                for attr, tag, convert in (
+                    ("score", "score", float),
+                    ("expect", "evalue", float),
+                    ("bits", "bit-score", float),
+                    ("identities", "identity", int),
+                    ("positives", "positive", int),
+                    ("align_length", "align-len", int),
+                    ("query_start", "query-from", int),
+                    ("query_end", "query-to", int),
+                    ("sbjct_start", "hit-from", int),
+                    ("sbjct_end", "hit-to", int),
+                    ("query", "qseq", str),
+                    ("sbjct", "hseq", str),
+                    ("match", "midline", str),
+                ):
+                    text = node.findtext(prefix + tag)
+                    if text is not None:
+                        self.assertEqual(getattr(hsp, attr), convert(text), attr)
+
     def test_xml_2900_v1_v2_equivalence(self):
         """Test that BLAST 2.9.0+ XML v1 and v2 produce matching alignments and HSPs."""
         for prog in ("blastp", "blastn", "blastx", "tblastn", "tblastx"):
@@ -526,6 +569,13 @@ class TestNCBIXML(unittest.TestCase):
                     self.assertEqual(a1.length, a2.length)
                     self.assertEqual(len(a1.hsps), len(a2.hsps))
                     for s1, s2 in zip(a1.hsps, a2.hsps):
+                        if prog == "blastp":
+                            # XML gives zero frames explicitly. XML2 omits them.
+                            self.assertEqual(s1.frame, (0, 0))
+                            self.assertEqual(s2.frame, ())
+                        else:
+                            self.assertEqual(s1.frame, s2.frame)
+                        self.assertEqual(s1.strand, s2.strand)
                         self.assertEqual(s1.score, s2.score)
                         self.assertEqual(s1.query, s2.query)
                         self.assertEqual(s1.sbjct, s2.sbjct)
