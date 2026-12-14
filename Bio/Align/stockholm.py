@@ -573,15 +573,13 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         alignment.operations = state.operations
         alignment.annotations = {}
         if state.references:
-            alignment.annotations["references"] = [
-                {
-                    **reference,
-                    "title": " ".join(reference["title"]),
-                    "author": " ".join(reference["author"]),
-                    "location": " ".join(reference["location"]),
-                }
-                for reference in state.references
-            ]
+            references = []
+            for entry in state.references:
+                reference = dict(entry)
+                for key in ("title", "author", "location"):
+                    reference[key] = " ".join(reference[key])
+                references.append(reference)
+            alignment.annotations["references"] = references
         if state.database_references:
             alignment.annotations["database references"] = state.database_references
         if state.nested_domains:
@@ -645,6 +643,10 @@ class AlignmentWriter(interfaces.AlignmentWriter):
     fmt = "Stockholm"
 
     def _format_gf_annotations(self, alignment_annotations, rows):
+        def entries(key):
+            value = alignment_annotations.get(key)
+            return () if value is None else value
+
         lines = []
         # #=GF Above the alignment; alignment.annotations
         for key, feature in self.gf_mapping.items():
@@ -658,12 +660,12 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                         lines.append(f"#=GF {feature}   {item}\n")
                 else:
                     lines.append(f"#=GF {feature}   {value}\n")
-        for nested_domain in alignment_annotations.get("nested domains") or ():
+        for nested_domain in entries("nested domains"):
             if (accession := nested_domain.get("accession")) is not None:
                 lines.append(f"#=GF NE   {accession}\n")
             if (location := nested_domain.get("location")) is not None:
                 lines.append(f"#=GF NL   {location}\n")
-        for reference in alignment_annotations.get("references") or ():
+        for reference in entries("references"):
             lines.append(
                 AlignmentWriter._format_long_text(
                     "#=GF RC   ", reference.get("comment")
@@ -676,9 +678,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             )
             lines.append(f"#=GF RA   {reference['author']}\n")
             lines.append(f"#=GF RL   {reference['location']}\n")
-        for database_reference in (
-            alignment_annotations.get("database references") or ()
-        ):
+        for database_reference in entries("database references"):
             lines.append(f"#=GF DR   {database_reference['reference']}\n")
             if (comment := database_reference.get("comment")) is not None:
                 lines.append(f"#=GF DC   {comment}\n")

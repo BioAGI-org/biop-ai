@@ -281,9 +281,13 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             coordinates, qSize, hard_clip_left, hard_clip_right, operations
         )
         mapq = getattr(alignment, "mapq", 255)  # 255 = not available
-        rnext = getattr(alignment, "rnext", "*")
-        if rnext == rname:
-            rnext = "="
+        try:
+            rnext = alignment.rnext
+        except AttributeError:
+            rnext = "*"
+        else:
+            if rnext == rname:
+                rnext = "="
         try:
             pnext = alignment.pnext + 1  # 1-based coordinates
         except AttributeError:

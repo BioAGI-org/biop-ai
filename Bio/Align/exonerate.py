@@ -504,8 +504,9 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             return start, None
         if strand == ".":  # protein
             if scale_protein and other_strand != ".":
-                # dna/protein alignment; integer division, rounding up:
-                row[:] = (row[:] + 2) // 3
+                # Round up without adding to a potentially maximal coordinate.
+                codons, remainder = np.divmod(row, 3)
+                row[:] = codons + (remainder != 0)
             row[:] += start
             return end, "protein"
         raise ValueError(f"Unexpected strand {strand!r}")
