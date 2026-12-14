@@ -46,7 +46,7 @@ class _HhrState:
         self.target_consensus = ""
         self.target_ss_pred = ""
         self.target_ss_dssp = ""
-        self.hmm_name = ""
+        self.hmm_name = None
         self.hmm_description = ""
         self.alignment_annotations = {}
         self.column_score = ""
@@ -132,6 +132,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             )
         if n == 0:
             return None
+        if state.hmm_name is None:
+            raise ValueError("Missing hit header in .hhr file")
         lines = [state.target_sequence.encode(), state.query_sequence.encode()]
         seq_data, coordinates = Alignment.parse_printed_alignment(lines)
         target_seq_data, query_seq_data = seq_data

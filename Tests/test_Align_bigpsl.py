@@ -12958,6 +12958,23 @@ class TestPointRecords(unittest.TestCase):
                 self.assertEqual(hit.matches, 0)
 
 
+class TestQueryAnnotations(unittest.TestCase):
+    def test_unknown_molecule_type(self):
+        """An unrecognized molecule type is written as unknown."""
+        from tempfile import TemporaryFile
+
+        path = support.DATA / "Blat" / "bigPsl.bb"
+        with Align.parse(path, "bigpsl") as records:
+            hits = Align.Alignments([next(records)])
+            hits.targets = records.targets
+        hits[0].query.annotations["molecule_type"] = ["custom"]
+        with TemporaryFile() as output:
+            Align.write(hits, output, "bigpsl")
+            output.seek(0)
+            with Align.parse(output, "bigpsl") as records:
+                self.assertNotIn("molecule_type", next(records).query.annotations)
+
+
 class TestAlign_bad_block_sizes(unittest.TestCase):
     def test_negative_block_size(self):
         """Test that a negative block size raises ValueError."""

@@ -293,7 +293,12 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         else:
             oCDS = ""
         molecule_type = alignment.query.annotations.get("molecule_type")
-        seqType = {"DNA": "1", "protein": "2"}.get(molecule_type, "0")
+        if molecule_type == "DNA":
+            seqType = "1"
+        elif molecule_type == "protein":
+            seqType = "2"
+        else:
+            seqType = "0"
         alignment.annotations.update(
             {
                 "oChromStart": str(qStart),
