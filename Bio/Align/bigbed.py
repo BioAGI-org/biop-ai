@@ -472,7 +472,10 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         chromUsageList = []
         keySize = 0
         chromSize = -1
-        target_sizes = {target.id: len(target) for target in targets}
+        target_sizes = {}
+        for target in targets:
+            # Match the first occurrence, as in the original linear search.
+            target_sizes.setdefault(target.id, len(target))
         for alignment in alignments:
             chrom = alignment.sequences[0].id
             # Note that for MAF files, this may be a multiple alignment, so

@@ -63,8 +63,14 @@ def _format_seq_annotations(record, record_id, text, name_width, quality_width):
     lines = []
     quality = annotations.get("quality")
     if quality is not None:
-        q_iter = iter(quality)
-        gapped_quality = "".join("-" if c == "-" else next(q_iter) for c in text)
+        index = 0
+        gapped_quality = ""
+        for letter in text:
+            if letter == "-":
+                gapped_quality += "-"
+            else:
+                gapped_quality += quality[index]
+                index += 1
         lines.append(f"q {record_id.ljust(quality_width)} {gapped_quality}\n")
     try:
         leftStatus = annotations["leftStatus"]
@@ -159,15 +165,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             length = len(record)
             start, size, strand = _maf_coords(coordinates[0], coordinates[-1], length)
             s_rows.append(
-                (
-                    record,
-                    record_id,
-                    str(start),
-                    str(size),
-                    strand,
-                    str(length),
-                    alignment[i],
-                )
+                (record, record_id, str(start), str(size), strand, str(length))
             )
         n = len(s_rows)
         e_rows = []
@@ -189,7 +187,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         length_width = max((len(r[3]) for r in all_widths), default=0)
         quality_width = name_width + start_width + size_width + length_width + 5
         lines = [self._format_score_line(alignment, alignment_annotations)]
-        for record, record_id, start, size, strand, length, text in s_rows:
+        for i, (record, record_id, start, size, strand, length) in enumerate(s_rows):
+            text = alignment[i]
             lines.append(
                 f"s {record_id.ljust(name_width)} {start.rjust(start_width)} "
                 f"{size.rjust(size_width)} {strand} {length.rjust(length_width)} {text}\n"
