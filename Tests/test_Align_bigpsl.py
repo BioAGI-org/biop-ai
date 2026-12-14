@@ -12935,6 +12935,46 @@ class TestAlign_searching(unittest.TestCase):
             self.assertRaises(StopIteration, next, alignments1)
 
 
+class TestPointRecords(unittest.TestCase):
+    def test_round_trip(self):
+        """Keep zero-width records between ordinary hits and at chromosome start."""
+        path = support.DATA / "Blat" / "bigbedtest.psl.bb"
+        with tempfile.TemporaryFile() as output:
+            with Align.parse(path, "bigpsl") as records:
+                Align.write(records, output, "bigpsl")
+            output.seek(0)
+            with Align.parse(output, "bigpsl") as records:
+                hits = list(records)
+        self.assertEqual(
+            [hit.query.id for hit in hits], [f"name{i}" for i in range(1, 9)]
+        )
+        for index, position in ((3, 50), (6, 220), (7, 0)):
+            with self.subTest(index=index):
+                hit = hits[index]
+                self.assertEqual(
+                    hit.coordinates.tolist(), [[position, position], [0, 0]]
+                )
+                self.assertEqual(len(hit.query), 0)
+                self.assertEqual(hit.matches, 0)
+
+
+class TestQueryAnnotations(unittest.TestCase):
+    def test_unknown_molecule_type(self):
+        """An unrecognized molecule type is written as unknown."""
+        from tempfile import TemporaryFile
+
+        path = support.DATA / "Blat" / "bigPsl.bb"
+        with Align.parse(path, "bigpsl") as records:
+            hits = Align.Alignments([next(records)])
+            hits.targets = records.targets
+        hits[0].query.annotations["molecule_type"] = ["custom"]
+        with TemporaryFile() as output:
+            Align.write(hits, output, "bigpsl")
+            output.seek(0)
+            with Align.parse(output, "bigpsl") as records:
+                self.assertNotIn("molecule_type", next(records).query.annotations)
+
+
 class TestAlign_bad_block_sizes(unittest.TestCase):
     def test_negative_block_size(self):
         """Test that a negative block size raises ValueError."""

@@ -10040,6 +10040,15 @@ class Align_hhr_allx_too_long(unittest.TestCase):
         self.assertIn(old, self.text)
         return io.StringIO(self.text.replace(old, new, 1))
 
+    def test_missing_hit_header(self):
+        """Do not publish a hit without its name and statistics."""
+        lines = self.text.splitlines(keepends=True)
+        start = next(i for i, line in enumerate(lines) if line.startswith(">"))
+        del lines[start : start + 2]
+        with Align.parse(io.StringIO("".join(lines)), "hhr") as alignments:
+            with self.assertRaisesRegex(ValueError, "hit header"):
+                next(alignments)
+
     def test_target_at_limit(self):
         stream = self.edit(
             "T 1klr_A           24 T   24 (30)",
