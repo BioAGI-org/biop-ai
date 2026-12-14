@@ -26,11 +26,135 @@ from Bio.Align import Alignment
 from Bio.Blast import Hit
 from Bio.Blast import HSP
 from Bio.Blast import Record
-from Bio.Seq import reverse_complement
 from Bio.Seq import Seq
 from Bio.SeqFeature import SeqFeature
 from Bio.SeqFeature import SimpleLocation
 from Bio.SeqRecord import SeqRecord
+
+_DTD_PREFIXES = (
+    "BlastOutput_",
+    "Iteration_",
+    "Parameters_",
+    "Statistics_",
+    "Hit_",
+    "Hsp_",
+)
+_DTD_KEEP_PREFIX = frozenset(
+    ("BlastOutput_query-ID", "BlastOutput_query-def", "BlastOutput_query-len")
+)
+_SCHEMA_IGNORED_TAGS = frozenset(
+    ("error", "Err", "code", "message", "subjects", "bl2seq")
+)
+_SCHEMA_TAG_ALIASES = {
+    "params": "param",
+    "search": "iterations",
+    "Search": "Iteration",
+    "query-title": "query-def",
+    "title": "def",
+}
+_NOOP_START_TAGS = frozenset(
+    ("hitdescr", "report", "search_target", "target", "results")
+)
+_NOOP_END_TAGS = frozenset(("report", "search_target", "target", "results"))
+_EMPTY_END_TAGS = frozenset(
+    ("param", "parameters", "iterations", "hits", "hsps", "statistics")
+)
+
+_VALID_QUERY_FRAMES = {
+    "blastn": (1,),
+    "megablast": (1,),
+    "blastx": (-3, -2, -1, 1, 2, 3),
+    "tblastx": (-3, -2, -1, 1, 2, 3),
+    "blastp": (0,),
+    "tblastn": (0,),
+    "rpsblast": (0,),
+    "psiblast": (0,),
+}
+_VALID_HIT_FRAMES = {
+    "blastn": (-1, 1),
+    "megablast": (-1, 1),
+    "blastp": (0,),
+    "blastx": (0,),
+    "rpsblast": (0,),
+    "psiblast": (0,),
+    "tblastn": (-3, -2, -1, 1, 2, 3),
+    "tblastx": (-3, -2, -1, 1, 2, 3),
+}
+
+
+def _make_param_end(key, converter):
+    def _handler(self, name):
+        self._records.param[key] = converter(self._characters)
+        self._characters = ""
+
+    return _handler
+
+
+def _make_stat_end(key, converter):
+    def _handler(self, name):
+        self._stat[key] = converter(self._characters)
+        self._characters = ""
+
+    return _handler
+
+
+def _make_hsp_end(attr, converter):
+    def _handler(self, name):
+        setattr(self._hsp, attr, converter(self._characters))
+        self._characters = ""
+
+    return _handler
+
+
+def _check_residue_span(role, seq_tag, coord_from, coord_to, span, seq_data, line):
+    if span != len(seq_data):
+        raise ValueError(
+            f"{role}-from {coord_from} and {role}-to {coord_to} "
+            f"span {span} residues, expected "
+            f"{len(seq_data)} to match {seq_tag}: line {line}"
+        )
+
+
+def _build_translated_feature(
+    role,
+    seq_tag,
+    seq_id,
+    coord_from,
+    coord_to,
+    frame,
+    seq_len,
+    data_len,
+    loc_len,
+    line,
+):
+    start = coord_from - 1
+    end = coord_to
+    if end - start != 3 * data_len:
+        raise ValueError(
+            f"{role}-from {coord_from} and {role}-to {coord_to} "
+            f"span {end - start} nucleotides, expected "
+            f"{3 * data_len} to code for the "
+            f"{data_len} residues in {seq_tag}: line {line}"
+        )
+    coded_by = f"{seq_id}:{coord_from}..{coord_to}"
+    if frame > 0 or (role == "hit" and frame == 0):
+        if start % 3 != frame - 1:
+            raise ValueError(
+                f"{role}-from {coord_from} implies {role}-frame "
+                f"{start % 3 + 1}, found {frame}: line {line}"
+            )
+    elif frame < 0:
+        if (seq_len - end) % 3 != -frame - 1:
+            raise ValueError(
+                f"{role}-to {coord_to} on a {role} of length "
+                f"{seq_len} implies {role}-frame "
+                f"{-((seq_len - end) % 3 + 1)}, "
+                f"found {frame}: line {line}"
+            )
+        coded_by = f"complement({coded_by})"
+    return SeqFeature(
+        SimpleLocation(0, loc_len), type="CDS", qualifiers={"coded_by": coded_by}
+    )
 
 
 class DTDHandler:
@@ -48,29 +172,17 @@ class DTDHandler:
 
     def _elementDeclHandler(self, name, model):
         method_name = name
-        if name not in (
-            "BlastOutput_query-ID",
-            "BlastOutput_query-def",
-            "BlastOutput_query-len",
-        ):
+        if name not in _DTD_KEEP_PREFIX:
             # Note that NCBI_BlastOutput.dtd defines both BlastOutput_query-ID
             # and Iteration_query-ID, while NCBI_BlastOutput2.xsd defines
             # query-id only, which corresponds to Iteration_query-ID.
             # Same for BlastOutput_query-def and BlastOutput_query-len.
-            for prefix in (
-                "BlastOutput_",
-                "Iteration_",
-                "Parameters_",
-                "Statistics_",
-                "Hit_",
-                "Hsp_",
-            ):
+            for prefix in _DTD_PREFIXES:
                 method_name = method_name.replace(prefix, "")
         method_name = method_name.lower().replace("-", "_")
-        start_method = "_start_" + method_name
-        end_method = "_end_" + method_name
-        self.start_methods[name] = getattr(XMLHandler, start_method)
-        self.end_methods[name] = getattr(XMLHandler, end_method)
+        start_fn, end_fn = XMLHandler._get_element_handlers(method_name)
+        self.start_methods[name] = start_fn
+        self.end_methods[name] = end_fn
 
     def _externalEntityRefHandler(self, context, base, systemId, publicId):
         assert context is None  # noqa: S101
@@ -112,48 +224,29 @@ class SchemaHandler:
         """
         if name == "http://www.w3.org/2001/XMLSchema include":
             filename = attributes["schemaLocation"]
-            directory = Entrez.__path__[0]
-            path = os.path.join(directory, "XSDs", filename)
+            path = os.path.join(Entrez.__path__[0], "XSDs", filename)
             parser = expat.ParserCreate(namespace_separator=" ")
             parser.StartElementHandler = self._startElementHandler
             with open(path, "rb") as stream:
                 parser.ParseFile(stream)
-        elif name == "http://www.w3.org/2001/XMLSchema element":
-            tag = attributes.get("name")
-            if tag is None:
-                return
-            namespace = "http://www.ncbi.nlm.nih.gov"
-            key = f"{namespace} {tag}"
-            if tag == "BlastOutput2":
-                self.start_methods[key] = XMLHandler._start_blastoutput
-                self.end_methods[key] = XMLHandler._end_blastoutput_xml2
-            elif tag in (
-                "error",
-                "Err",
-                "code",
-                "message",
-                "subjects",
-                "bl2seq",
-            ):
-                pass  # TBD
-            else:
-                if tag == "params":
-                    tag = "param"
-                elif tag == "search":
-                    tag = "iterations"
-                elif tag == "Search":
-                    tag = "Iteration"
-                elif tag == "query-title":
-                    tag = "query-def"
-                elif tag == "title":
-                    tag = "def"
-                method_name = tag.lower().replace("-", "_")
-                start_method = "_start_" + method_name
-                end_method = "_end_" + method_name
-                if tag == "eff-space":
-                    end_method += "_xml2"
-                self.start_methods[key] = getattr(XMLHandler, start_method)
-                self.end_methods[key] = getattr(XMLHandler, end_method)
+            return
+        if name != "http://www.w3.org/2001/XMLSchema element":
+            return
+        tag = attributes.get("name")
+        if tag is None or tag in _SCHEMA_IGNORED_TAGS:
+            return
+        key = f"http://www.ncbi.nlm.nih.gov {tag}"
+        if tag == "BlastOutput2":
+            self.start_methods[key] = XMLHandler._start_text
+            self.end_methods[key] = XMLHandler._end_blastoutput_xml2
+            return
+        tag = _SCHEMA_TAG_ALIASES.get(tag, tag)
+        method_name = tag.lower().replace("-", "_")
+        start_fn, end_fn = XMLHandler._get_element_handlers(
+            method_name, xml2=(tag == "eff-space")
+        )
+        self.start_methods[key] = start_fn
+        self.end_methods[key] = end_fn
 
 
 class _HSP_cache:
@@ -187,6 +280,82 @@ class XMLHandler:
     schema_namespace = "http://www.w3.org/2001/XMLSchema-instance"
     _schema_methods = None
     _dtd_methods = None
+
+    _END_DISPATCH = {
+        # Parameters
+        **{
+            name: _make_param_end(key, conv)
+            for name, key, conv in (
+                ("matrix", "matrix", str),
+                ("expect", "expect", float),
+                ("sc_match", "sc-match", int),
+                ("sc_mismatch", "sc-mismatch", int),
+                ("include", "include", float),
+                ("gap_open", "gap-open", int),
+                ("gap_extend", "gap-extend", int),
+                ("filter", "filter", str),
+                ("cbs", "cbs", int),
+                ("db_gencode", "db-gencode", int),
+                ("bl2seq_mode", "bl2seq-mode", int),
+                ("query_gencode", "query-gencode", int),
+                ("pattern", "pattern", str),
+                ("entrez_query", "entrez-query", str),
+            )
+        },
+        # Statistics
+        **{
+            name: _make_stat_end(key, conv)
+            for name, key, conv in (
+                ("db_num", "db-num", int),
+                ("db_len", "db-len", int),
+                ("hsp_len", "hsp-len", int),
+                ("eff_space_xml2", "eff-space", int),
+                ("kappa", "kappa", float),
+                ("lambda", "lambda", float),
+                ("entropy", "entropy", float),
+            )
+        },
+        # HSP scalar fields
+        **{
+            attr: _make_hsp_end(attr, conv)
+            for attr, conv in (
+                ("bit_score", float),
+                ("score", float),
+                ("evalue", float),
+                ("query_from", int),
+                ("query_to", int),
+                ("hit_from", int),
+                ("hit_to", int),
+                ("pattern_from", int),
+                ("pattern_to", int),
+                ("identity", int),
+                ("positive", int),
+                ("gaps", int),
+                ("align_len", int),
+                ("density", int),
+                ("qseq", str),
+                ("hseq", str),
+                ("midline", str),
+            )
+        },
+    }
+
+    @classmethod
+    def _get_element_handlers(cls, method_name, xml2=False):
+        if method_name in _NOOP_START_TAGS:
+            start_fn = cls._start_noop
+        else:
+            start_fn = getattr(cls, f"_start_{method_name}", cls._start_text)
+        end_key = f"{method_name}_xml2" if xml2 else method_name
+        if end_key in _NOOP_END_TAGS:
+            end_fn = cls._end_noop
+        elif end_key in _EMPTY_END_TAGS:
+            end_fn = cls._end_empty
+        elif end_key in cls._END_DISPATCH:
+            end_fn = cls._END_DISPATCH[end_key]
+        else:
+            end_fn = getattr(cls, f"_end_{end_key}")
+        return start_fn, end_fn
 
     def __init__(self, parser):
         """Initialize the expat parser."""
@@ -224,8 +393,7 @@ class XMLHandler:
             )
         if XMLHandler._schema_methods is None:
             filename = os.path.basename(url)
-            directory = Entrez.__path__[0]
-            path = os.path.join(directory, "XSDs", filename)
+            path = os.path.join(Entrez.__path__[0], "XSDs", filename)
             parser = expat.ParserCreate(namespace_separator=" ")
             handler = SchemaHandler(parser)
             parser.StartElementHandler = handler._startElementHandler
@@ -238,129 +406,31 @@ class XMLHandler:
         parser.CharacterDataHandler = self._characterDataHandler
         self._characters = ""
 
-    def _start_blastoutput(self, name, attributes):
+    # --- Generic start/end element handlers ---
+
+    def _start_text(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
 
-    def _start_program(self, name, attributes):
-        self._check_no_text(name)
+    def _start_noop(self, name, attributes):
+        return
+
+    def _end_empty(self, name):
+        self._check_no_text(name, end=True)
         self._characters = ""
 
-    def _start_version(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
+    def _end_noop(self, name):
+        return
 
-    def _start_reference(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_db(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_blastoutput_query_id(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_blastoutput_query_def(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_mbstat(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_param(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
+    # --- Specialized start handlers ---
 
     def _start_parameters(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
         self._records.param = {}
 
-    def _start_matrix(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_expect(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_sc_match(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_sc_mismatch(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_include(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_gap_open(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_gap_extend(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_filter(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_cbs(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_db_gencode(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_gencode(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_bl2seq_mode(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_masking(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_range(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_from(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_to(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_pattern(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_entrez_query(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
     def _start_iterations(self, name, attributes):
         self._records._cache = deque()
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_blastoutput_query_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_seq(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
 
@@ -368,213 +438,27 @@ class XMLHandler:
         if self._program == "psiblast" and name == "http://www.ncbi.nlm.nih.gov Search":
             # PSIBLAST XML2 uses both <Iteration> and <Search>; ignore one
             return
-        record = Record()
-        self._record = record
-
-    def _start_iter_num(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_id(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_def(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hits(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
+        self._record = Record()
 
     def _start_hit(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
         self._alignments = Hit()
 
-    def _start_num(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
     def _start_description(self, name, attributes):
         self._alignments.targets = []
-
-    def _start_hitdescr(self, name, attributes):
-        return
-
-    def _start_id(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_def(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_taxid(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_sciname(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hsps(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_accession(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
 
     def _start_hsp(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
         self._hsp = _HSP_cache()
 
-    def _start_bit_score(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_score(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_evalue(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_from(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_to(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_strand(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hit_from(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hit_to(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hit_strand(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_pattern_from(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_pattern_to(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_query_frame(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hit_frame(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_identity(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_positive(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_gaps(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_align_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_density(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_qseq(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hseq(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_midline(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_stat(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_message(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
     def _start_statistics(self, name, attributes):
         self._check_no_text(name)
         self._characters = ""
         self._stat = {}
 
-    def _start_db_num(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_db_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_hsp_len(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_eff_space(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_kappa(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_lambda(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_entropy(self, name, attributes):
-        self._check_no_text(name)
-        self._characters = ""
-
-    def _start_report(self, name, attributes):
-        return
-
-    def _start_search_target(self, name, attributes):
-        return
-
-    def _start_target(self, name, attributes):
-        return
-
-    def _start_results(self, name, attributes):
-        return
+    # --- Specialized end handlers ---
 
     def _end_blastoutput(self, name):
         self._check_no_text(name, end=True)
@@ -593,9 +477,7 @@ class XMLHandler:
         self._end_blastoutput(name)
 
     def _end_program(self, name):
-        program = self._characters
-        self._program = program
-        self._records.program = program
+        self._program = self._records.program = self._characters
         self._characters = ""
 
     def _end_version(self, name):
@@ -611,18 +493,15 @@ class XMLHandler:
         self._characters = ""
 
     def _end_blastoutput_query_id(self, name):
-        query_id = self._characters
-        self._records.query = SeqRecord(None, query_id)
+        self._records.query = SeqRecord(None, self._characters)
         self._characters = ""
 
     def _end_blastoutput_query_def(self, name):
-        query_def = self._characters
-        self._records.query.description = query_def
+        self._records.query.description = self._characters
         self._characters = ""
 
     def _end_blastoutput_query_len(self, name):
-        length = int(self._characters)
-        self._records.query.seq = Seq(None, length=length)
+        self._records.query.seq = Seq(None, length=int(self._characters))
         self._characters = ""
 
     def _end_query_seq(self, name):
@@ -642,65 +521,12 @@ class XMLHandler:
         self._records.mbstat = self._stat
         del self._stat
 
-    def _end_param(self, name):
-        self._check_no_text(name, end=True)
-        self._characters = ""
-
-    def _end_parameters(self, name):
-        self._check_no_text(name, end=True)
-        self._characters = ""
-
-    def _end_matrix(self, name):
-        self._records.param["matrix"] = self._characters
-        self._characters = ""
-
-    def _end_expect(self, name):
-        self._records.param["expect"] = float(self._characters)
-        self._characters = ""
-
-    def _end_sc_match(self, name):
-        self._records.param["sc-match"] = int(self._characters)
-        self._characters = ""
-
-    def _end_sc_mismatch(self, name):
-        self._records.param["sc-mismatch"] = int(self._characters)
-        self._characters = ""
-
-    def _end_include(self, name):
-        self._records.param["include"] = float(self._characters)
-        self._characters = ""
-
-    def _end_gap_open(self, name):
-        self._records.param["gap-open"] = int(self._characters)
-        self._characters = ""
-
-    def _end_gap_extend(self, name):
-        self._records.param["gap-extend"] = int(self._characters)
-        self._characters = ""
-
-    def _end_filter(self, name):
-        self._records.param["filter"] = self._characters
-        self._characters = ""
-
-    def _end_cbs(self, name):
-        self._records.param["cbs"] = int(self._characters)
-        self._characters = ""
-
-    def _end_db_gencode(self, name):
-        self._records.param["db-gencode"] = int(self._characters)
-        self._characters = ""
-
-    def _end_bl2seq_mode(self, name):
-        self._records.param["bl2seq-mode"] = int(self._characters)
-        self._characters = ""
-
     def _end_query_masking(self, name):
         self._check_no_text(name, end=True)
         self._characters = ""
         location = self._location
         del self._location
-        feature = SeqFeature(location, type="masking")
-        self._record.query.features.append(feature)
+        self._record.query.features.append(SeqFeature(location, type="masking"))
 
     def _end_range(self, name):
         start = self._from - 1
@@ -717,22 +543,6 @@ class XMLHandler:
         self._to = int(self._characters)
         self._characters = ""
 
-    def _end_query_gencode(self, name):
-        self._records.param["query-gencode"] = int(self._characters)
-        self._characters = ""
-
-    def _end_pattern(self, name):
-        self._records.param["pattern"] = self._characters
-        self._characters = ""
-
-    def _end_entrez_query(self, name):
-        self._records.param["entrez-query"] = self._characters
-        self._characters = ""
-
-    def _end_iterations(self, name):
-        self._check_no_text(name, end=True)
-        self._characters = ""
-
     def _end_iteration(self, name):
         self._check_no_text(name, end=True)
         self._characters = ""
@@ -747,22 +557,15 @@ class XMLHandler:
         self._characters = ""
 
     def _end_query_id(self, name):
-        query_id = self._characters
-        self._record.query = SeqRecord(None, query_id)
+        self._record.query = SeqRecord(None, self._characters)
         self._characters = ""
 
     def _end_query_def(self, name):
-        query_def = self._characters
-        self._record.query.description = query_def
+        self._record.query.description = self._characters
         self._characters = ""
 
     def _end_query_len(self, name):
-        length = int(self._characters)
-        self._record.query.seq = Seq(None, length=length)
-        self._characters = ""
-
-    def _end_hits(self, name):
-        self._check_no_text(name, end=True)
+        self._record.query.seq = Seq(None, length=int(self._characters))
         self._characters = ""
 
     def _end_hit(self, name):
@@ -779,33 +582,27 @@ class XMLHandler:
         self._alignments.targets.append(self._alignments.target)
 
     def _end_id(self, name):
-        hit_id = self._characters
-        self._alignments.target = SeqRecord(None, hit_id)
+        self._alignments.target = SeqRecord(None, self._characters)
         self._characters = ""
 
     def _end_def(self, name):
-        description = self._characters
-        self._alignments.target.description = description
+        self._alignments.target.description = self._characters
         self._characters = ""
 
     def _end_taxid(self, name):
-        taxid = self._characters
-        self._alignments.target.annotations["taxid"] = int(taxid)
+        self._alignments.target.annotations["taxid"] = int(self._characters)
         self._characters = ""
 
     def _end_sciname(self, name):
-        sciname = self._characters
-        self._alignments.target.annotations["sciname"] = sciname
+        self._alignments.target.annotations["sciname"] = self._characters
         self._characters = ""
 
     def _end_accession(self, name):
-        accession = self._characters
-        self._alignments.target.name = accession
+        self._alignments.target.name = self._characters
         self._characters = ""
 
     def _end_len(self, name):
-        length = int(self._characters)
-        seq = Seq(None, length=length)
+        seq = Seq(None, length=int(self._characters))
         alignments = self._alignments
         try:
             targets = alignments.targets
@@ -814,12 +611,8 @@ class XMLHandler:
             alignments.target.seq = seq
         else:
             # XML2
-            for target in alignments.targets:
+            for target in targets:
                 target.seq = seq
-        self._characters = ""
-
-    def _end_hsps(self, name):
-        self._check_no_text(name, end=True)
         self._characters = ""
 
     def _end_num(self, name):
@@ -828,26 +621,6 @@ class XMLHandler:
         except AttributeError:
             element = self._alignments
         element.num = int(self._characters)
-        self._characters = ""
-
-    def _end_bit_score(self, name):
-        self._hsp.bit_score = float(self._characters)
-        self._characters = ""
-
-    def _end_score(self, name):
-        self._hsp.score = float(self._characters)
-        self._characters = ""
-
-    def _end_evalue(self, name):
-        self._hsp.evalue = float(self._characters)
-        self._characters = ""
-
-    def _end_query_from(self, name):
-        self._hsp.query_from = int(self._characters)
-        self._characters = ""
-
-    def _end_query_to(self, name):
-        self._hsp.query_to = int(self._characters)
         self._characters = ""
 
     def _end_query_strand(self, name):
@@ -860,14 +633,6 @@ class XMLHandler:
         self._hsp.query_strand = query_strand
         self._characters = ""
 
-    def _end_hit_from(self, name):
-        self._hsp.hit_from = int(self._characters)
-        self._characters = ""
-
-    def _end_hit_to(self, name):
-        self._hsp.hit_to = int(self._characters)
-        self._characters = ""
-
     def _end_hit_strand(self, name):
         hit_strand = self._characters
         if hit_strand not in ("Plus", "Minus"):
@@ -878,80 +643,130 @@ class XMLHandler:
         self._hsp.hit_strand = hit_strand
         self._characters = ""
 
-    def _end_pattern_from(self, name):
-        self._hsp.pattern_from = int(self._characters)
+    def _validate_frame(self, valid_by_program, tag):
+        frame = int(self._characters)
+        program = self._program
+        if frame not in valid_by_program.get(program, ()):
+            raise ValueError(
+                f"unexpected value {frame} in tag <{tag}> for program {program}"
+            )
         self._characters = ""
-
-    def _end_pattern_to(self, name):
-        self._hsp.pattern_to = int(self._characters)
-        self._characters = ""
+        return frame
 
     def _end_query_frame(self, name):
-        query_frame = int(self._characters)
-        program = self._program
-        if program in ("blastn", "megablast") and query_frame == 1:
-            pass
-        elif program in ("blastx", "tblastx") and query_frame in (-3, -2, -1, 1, 2, 3):
-            pass
-        elif (
-            program in ("blastp", "tblastn", "rpsblast", "psiblast")
-            and query_frame == 0
-        ):
-            pass
-        else:
-            raise ValueError(
-                f"unexpected value {query_frame} in tag <Hsp_query-frame> for program {program}"
-            )
-        self._hsp.query_frame = query_frame
-        self._characters = ""
+        self._hsp.query_frame = self._validate_frame(
+            _VALID_QUERY_FRAMES, "Hsp_query-frame"
+        )
 
     def _end_hit_frame(self, name):
-        hit_frame = int(self._characters)
+        self._hsp.hit_frame = self._validate_frame(_VALID_HIT_FRAMES, "Hsp_hit-frame")
+
+    def _populate_hsp_query(
+        self, hsp, query, query_length, query_seq_data, coordinates, line
+    ):
         program = self._program
-        if program in ("blastn", "megablast") and hit_frame in (-1, 1):
-            pass
-        elif program in ("blastp", "blastx", "rpsblast", "psiblast") and hit_frame == 0:
-            pass
-        elif program in ("tblastn", "tblastx") and hit_frame in (-3, -2, -1, 1, 2, 3):
-            pass
-        else:
-            raise ValueError(
-                f"unexpected value {hit_frame} in tag <Hsp_hit-frame> for program {program}"
+        query_start = hsp.query_from - 1
+        query_end = hsp.query_to
+        if program in ("blastx", "tblastx"):
+            feature = _build_translated_feature(
+                "query",
+                "qseq",
+                query.id,
+                hsp.query_from,
+                hsp.query_to,
+                hsp.query_frame,
+                query_length,
+                len(query_seq_data),
+                len(query_seq_data),
+                line,
             )
-        self._hsp.hit_frame = hit_frame
-        self._characters = ""
+            query.features.append(feature)
+            return query_seq_data
+        coordinates[1, :] += query_start
+        _check_residue_span(
+            "query",
+            "qseq",
+            hsp.query_from,
+            hsp.query_to,
+            query_end - query_start,
+            query_seq_data,
+            line,
+        )
+        if program == "blastn":
+            try:
+                query_strand = hsp.query_strand
+            except AttributeError:
+                pass  # v1 XML
+            else:
+                assert query_strand == "Plus"  # noqa: S101
+        return {query_start: query_seq_data}
 
-    def _end_identity(self, name):
-        self._hsp.identity = int(self._characters)
-        self._characters = ""
-
-    def _end_positive(self, name):
-        self._hsp.positive = int(self._characters)
-        self._characters = ""
-
-    def _end_gaps(self, name):
-        self._hsp.gaps = int(self._characters)
-        self._characters = ""
-
-    def _end_align_len(self, name):
-        self._hsp.align_len = int(self._characters)
-        self._characters = ""
-
-    def _end_density(self, name):
-        self._hsp.density = int(self._characters)
-        self._characters = ""
-
-    def _end_qseq(self, name):
-        self._hsp.qseq = self._characters
-        self._characters = ""
-
-    def _end_hseq(self, name):
-        self._hsp.hseq = self._characters
-        self._characters = ""
-
-    def _end_midline(self, name):
-        self._hsp.midline = self._characters
-        self._characters = ""
+    def _populate_hsp_target(
+        self, hsp, target, target_length, target_seq_data, coordinates, line
+    ):
+        program = self._program
+        if program in ("blastn", "megablast"):
+            try:
+                target_strand = hsp.hit_strand
+            except AttributeError:
+                target_strand = "Plus" if hsp.hit_frame == +1 else "Minus"
+            if target_strand == "Plus":
+                target_start, target_end = hsp.hit_from - 1, hsp.hit_to
+                coordinates[0, :] += target_start
+                _check_residue_span(
+                    "hit",
+                    "hseq",
+                    hsp.hit_from,
+                    hsp.hit_to,
+                    target_end - target_start,
+                    target_seq_data,
+                    line,
+                )
+                target.seq = Seq({target_start: target_seq_data}, target_length)
+            elif target_strand == "Minus":
+                target_start, target_end = hsp.hit_to - 1, hsp.hit_from
+                coordinates[0, :] = target_end - coordinates[0, :]
+                _check_residue_span(
+                    "hit",
+                    "hseq",
+                    hsp.hit_from,
+                    hsp.hit_to,
+                    target_end - target_start,
+                    target_seq_data,
+                    line,
+                )
+                seq = Seq({target_length - target_end: target_seq_data}, target_length)
+                target.seq = seq.reverse_complement()
+        elif program in ("blastp", "blastx", "rpsblast", "psiblast"):
+            target_start, target_end = hsp.hit_from - 1, hsp.hit_to
+            coordinates[0, :] += target_start
+            _check_residue_span(
+                "hit",
+                "hseq",
+                hsp.hit_from,
+                hsp.hit_to,
+                target_end - target_start,
+                target_seq_data,
+                line,
+            )
+            target.seq = Seq({target_start: target_seq_data}, target_length)
+        elif program in ("tblastn", "tblastx"):
+            feature = _build_translated_feature(
+                "hit",
+                "hseq",
+                target.id,
+                hsp.hit_from,
+                hsp.hit_to,
+                hsp.hit_frame,
+                target_length,
+                len(target_seq_data),
+                target_length,
+                line,
+            )
+            target.features.append(feature)
+            target.seq = Seq(target_seq_data, target_length)
+        else:
+            raise RuntimeError("Unexpected program name '%s'" % program)
 
     def _end_hsp(self, name):
         self._check_no_text(name, end=True)
@@ -959,20 +774,16 @@ class XMLHandler:
         line = self._parser.CurrentLineNumber  # of </Hsp>, for error messages
         hsp = self._hsp
         del self._hsp
-        program = self._program
-        query = self._record.query
-        if query is None:
-            query = self._records.query
-        query_id = query.id
-        query_description = query.description
-        query_length = len(query.seq)
-        query = SeqRecord(None, query_id, description=query_description)
-        target = self._alignments.target
-        target_id = target.id
-        target_name = target.name
-        target_description = target.description
-        target_length = len(target.seq)
-        target = SeqRecord(None, target_id, target_name, description=target_description)
+        src_query = self._record.query
+        if src_query is None:
+            src_query = self._records.query
+        query_length = len(src_query.seq)
+        query = SeqRecord(None, src_query.id, description=src_query.description)
+        src_target = self._alignments.target
+        target_length = len(src_target.seq)
+        target = SeqRecord(
+            None, src_target.id, src_target.name, description=src_target.description
+        )
         query_seq_aligned = hsp.qseq.encode()
         target_seq_aligned = hsp.hseq.encode()
         try:
@@ -998,168 +809,31 @@ class XMLHandler:
                     f"{len(target_seq_aligned)}: line {line}"
                 )
             (
-                (
-                    target_seq_data,
-                    query_seq_data,
-                ),
+                (target_seq_data, query_seq_data),
                 coordinates,
             ) = Alignment.parse_printed_alignment(
                 [target_seq_aligned, query_seq_aligned]
             )
-            query_start = hsp.query_from - 1
-            query_end = hsp.query_to
-            if program in ("blastx", "tblastx"):
-                if query_end - query_start != 3 * len(query_seq_data):
-                    raise ValueError(
-                        f"query-from {hsp.query_from} and query-to {hsp.query_to} "
-                        f"span {query_end - query_start} nucleotides, expected "
-                        f"{3 * len(query_seq_data)} to code for the "
-                        f"{len(query_seq_data)} residues in qseq: line {line}"
-                    )
-                location = SimpleLocation(0, len(query_seq_data))
-                coded_by = f"{query_id}:{hsp.query_from}..{hsp.query_to}"
-                query_frame = hsp.query_frame
-                if query_frame > 0:
-                    if query_start % 3 != query_frame - 1:
-                        raise ValueError(
-                            f"query-from {hsp.query_from} implies query-frame "
-                            f"{query_start % 3 + 1}, found {query_frame}: line {line}"
-                        )
-                elif query_frame < 0:
-                    if (query_length - query_end) % 3 != -query_frame - 1:
-                        raise ValueError(
-                            f"query-to {hsp.query_to} on a query of length "
-                            f"{query_length} implies query-frame "
-                            f"{-((query_length - query_end) % 3 + 1)}, "
-                            f"found {query_frame}: line {line}"
-                        )
-                    coded_by = f"complement({coded_by})"
-                qualifiers = {"coded_by": coded_by}
-                feature = SeqFeature(location, type="CDS", qualifiers=qualifiers)
-                query.features.append(feature)
-            else:
-                coordinates[1, :] += query_start
-                if query_end - query_start != len(query_seq_data):
-                    raise ValueError(
-                        f"query-from {hsp.query_from} and query-to {hsp.query_to} "
-                        f"span {query_end - query_start} residues, expected "
-                        f"{len(query_seq_data)} to match qseq: line {line}"
-                    )
-                query_seq_data = {query_start: query_seq_data}
-                if program == "blastn":
-                    try:
-                        query_strand = hsp.query_strand
-                    except AttributeError:
-                        # v1 XML
-                        pass
-                    else:
-                        # v2 XML
-                        assert query_strand == "Plus"  # noqa: S101
-            if program in ("blastn", "megablast"):
-                try:
-                    target_strand = hsp.hit_strand
-                except AttributeError:
-                    # v1 XML
-                    target_frame = hsp.hit_frame
-                    if target_frame == +1:
-                        target_strand = "Plus"
-                    elif target_frame == -1:
-                        target_strand = "Minus"
-                if target_strand == "Plus":
-                    target_start = hsp.hit_from - 1
-                    target_end = hsp.hit_to
-                    coordinates[0, :] += target_start
-                    if target_end - target_start != len(target_seq_data):
-                        raise ValueError(
-                            f"hit-from {hsp.hit_from} and hit-to {hsp.hit_to} "
-                            f"span {target_end - target_start} residues, expected "
-                            f"{len(target_seq_data)} to match hseq: line {line}"
-                        )
-                    target_seq_data = {target_start: target_seq_data}
-                    target.seq = Seq(target_seq_data, target_length)
-                elif target_strand == "Minus":
-                    target_start = hsp.hit_to - 1
-                    target_end = hsp.hit_from
-                    coordinates[0, :] = target_end - coordinates[0, :]
-                    if target_end - target_start != len(target_seq_data):
-                        raise ValueError(
-                            f"hit-from {hsp.hit_from} and hit-to {hsp.hit_to} "
-                            f"span {target_end - target_start} residues, expected "
-                            f"{len(target_seq_data)} to match hseq: line {line}"
-                        )
-                    target_seq_data = {target_length - target_end: target_seq_data}
-                    seq = Seq(target_seq_data, target_length)
-                    target.seq = seq.reverse_complement()
-            elif program in ("blastp", "blastx", "rpsblast", "psiblast"):
-                target_start = hsp.hit_from - 1
-                target_end = hsp.hit_to
-                coordinates[0, :] += target_start
-                if target_end - target_start != len(target_seq_data):
-                    raise ValueError(
-                        f"hit-from {hsp.hit_from} and hit-to {hsp.hit_to} "
-                        f"span {target_end - target_start} residues, expected "
-                        f"{len(target_seq_data)} to match hseq: line {line}"
-                    )
-                target_seq_data = {target_start: target_seq_data}
-                target.seq = Seq(target_seq_data, target_length)
-            elif program in ("tblastn", "tblastx"):
-                target_start = hsp.hit_from - 1
-                target_end = hsp.hit_to
-                if target_end - target_start != 3 * len(target_seq_data):
-                    raise ValueError(
-                        f"hit-from {hsp.hit_from} and hit-to {hsp.hit_to} "
-                        f"span {target_end - target_start} nucleotides, expected "
-                        f"{3 * len(target_seq_data)} to code for the "
-                        f"{len(target_seq_data)} residues in hseq: line {line}"
-                    )
-                location = SimpleLocation(0, target_length)
-                coded_by = f"{target_id}:{hsp.hit_from}..{hsp.hit_to}"
-                target_frame = hsp.hit_frame
-                if target_frame >= 0:
-                    if target_start % 3 != target_frame - 1:
-                        raise ValueError(
-                            f"hit-from {hsp.hit_from} implies hit-frame "
-                            f"{target_start % 3 + 1}, found {target_frame}: line {line}"
-                        )
-                elif target_frame < 0:
-                    if (target_length - target_end) % 3 != -target_frame - 1:
-                        raise ValueError(
-                            f"hit-to {hsp.hit_to} on a hit of length "
-                            f"{target_length} implies hit-frame "
-                            f"{-((target_length - target_end) % 3 + 1)}, "
-                            f"found {target_frame}: line {line}"
-                        )
-                    coded_by = f"complement({coded_by})"
-                qualifiers = {"coded_by": coded_by}
-                feature = SeqFeature(location, type="CDS", qualifiers=qualifiers)
-                target.features.append(feature)
-                target.seq = Seq(target_seq_data, target_length)
-            else:
-                raise RuntimeError("Unexpected program name '%s'" % program)
+            query_seq_data = self._populate_hsp_query(
+                hsp, query, query_length, query_seq_data, coordinates, line
+            )
+            self._populate_hsp_target(
+                hsp, target, target_length, target_seq_data, coordinates, line
+            )
         query.seq = Seq(query_seq_data, query_length)
-        sequences = [target, query]
-        alignment = HSP(sequences, coordinates)
+        alignment = HSP([target, query], coordinates)
         alignment.num = hsp.num
         alignment.score = hsp.score
-        annotations = {}
-        annotations["bit score"] = hsp.bit_score
-        annotations["evalue"] = hsp.evalue
-        annotations["identity"] = hsp.identity
-        try:
-            annotations["positive"] = hsp.positive
-        except AttributeError:
-            # missing in blastn for XML1
-            pass
-        try:
-            annotations["gaps"] = hsp.gaps
-        except AttributeError:
-            # missing in legacy megablast
-            pass
-        try:
-            annotations["midline"] = hsp.midline
-        except AttributeError:
-            # missing in psiblast for XML2
-            pass
+        annotations = {
+            "bit score": hsp.bit_score,
+            "evalue": hsp.evalue,
+            "identity": hsp.identity,
+        }
+        for attr in ("positive", "gaps", "midline"):
+            try:
+                annotations[attr] = getattr(hsp, attr)
+            except AttributeError:
+                pass
         alignment.annotations = annotations
         self._alignments.append(alignment)
 
@@ -1173,58 +847,12 @@ class XMLHandler:
         self._record.message = self._characters
         self._characters = ""
 
-    def _end_statistics(self, name):
-        self._check_no_text(name, end=True)
-        self._characters = ""
-
-    def _end_db_num(self, name):
-        self._stat["db-num"] = int(self._characters)
-        self._characters = ""
-
-    def _end_db_len(self, name):
-        self._stat["db-len"] = int(self._characters)
-        self._characters = ""
-
-    def _end_hsp_len(self, name):
-        self._stat["hsp-len"] = int(self._characters)
-        self._characters = ""
-
     def _end_eff_space(self, name):
         characters = self._characters
-        if characters.isdigit():
-            value = int(characters)
-        else:
-            value = float(characters)
-        self._stat["eff-space"] = value
+        self._stat["eff-space"] = (
+            int(characters) if characters.isdigit() else float(characters)
+        )
         self._characters = ""
-
-    def _end_eff_space_xml2(self, name):
-        self._stat["eff-space"] = int(self._characters)
-        self._characters = ""
-
-    def _end_kappa(self, name):
-        self._stat["kappa"] = float(self._characters)
-        self._characters = ""
-
-    def _end_lambda(self, name):
-        self._stat["lambda"] = float(self._characters)
-        self._characters = ""
-
-    def _end_entropy(self, name):
-        self._stat["entropy"] = float(self._characters)
-        self._characters = ""
-
-    def _end_report(self, name):
-        return
-
-    def _end_search_target(self, name):
-        return
-
-    def _end_target(self, name):
-        return
-
-    def _end_results(self, name):
-        return
 
     def _xmlDeclHandler(self, version, encoding, standalone):
         parser = self._parser
@@ -1320,20 +948,13 @@ class XMLHandler:
         return self
 
     def __repr__(self):
-        try:
-            stream = self._stream
-        except AttributeError:
-            stream = None
-        try:
-            parser = self._parser
-        except AttributeError:
-            parser = None
+        stream = getattr(self, "_stream", None)
+        parser = getattr(self, "_parser", None)
         address = hex(id(self))
         if stream is None and parser is None:
             return f"<Bio.Blast._parser.XMLHandler object at {address} with no stream or parser>"
-        elif stream is None:
+        if stream is None:
             return f"<Bio.Blast._parser.XMLHandler object at {address} with parser {parser} and no stream>"
-        elif parser is None:
+        if parser is None:
             return f"<Bio.Blast._parser.XMLHandler object at {address} with stream {stream} and no parser>"
-        else:
-            return f"<Bio.Blast._parser.XMLHandler object at {address} with stream {stream} and parser {parser}>"
+        return f"<Bio.Blast._parser.XMLHandler object at {address} with stream {stream} and parser {parser}>"

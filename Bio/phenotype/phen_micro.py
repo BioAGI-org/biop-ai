@@ -26,6 +26,7 @@ Functions:
 
 import csv
 import json
+import operator
 import warnings
 
 import numpy as np
@@ -299,80 +300,55 @@ class PlateRecord:
                 raise KeyError(f"Well {index} not found!")
 
         # Integer index
-        elif isinstance(index, int):
-            try:
-                row = self._rows[index]
-            except IndexError:
-                raise IndexError("Row %d not found!" % index)
+        if isinstance(index, int):
+            row = self._row_at(index)
             return PlateRecord(
-                self.id, filter(lambda x: x.id.startswith(row), self._wells.values())
+                self.id, (w for w in self._wells.values() if w.id.startswith(row))
             )
 
         # Slice
-        elif isinstance(index, slice):
+        if isinstance(index, slice):
             rows = self._rows[index]
             return PlateRecord(
-                self.id, filter(lambda x: x.id[0] in rows, self._wells.values())
+                self.id, (w for w in self._wells.values() if w.id[0] in rows)
             )
 
         # Other access
-        elif len(index) != 2:
+        if len(index) != 2:
             raise TypeError("Invalid index type.")
 
-        row_index, col_index = index
+        return self._getitem_2d(*index)
+
+    def _row_at(self, row_index):
+        try:
+            return self._rows[row_index]
+        except IndexError:
+            raise IndexError("Row %d not found!" % row_index)
+
+    def _col_at(self, col_index, plural=False):
+        try:
+            return self._columns[col_index]
+        except IndexError:
+            label = "Columns" if plural else "Column"
+            raise IndexError("%s %d not found!" % (label, col_index))
+
+    def _getitem_2d(self, row_index, col_index):
         if isinstance(row_index, int) and isinstance(col_index, int):
-            # Return a single WellRecord
-            try:
-                row = self._rows[row_index]
-            except IndexError:
-                raise IndexError("Row %d not found!" % row_index)
-            try:
-                col = self._columns[col_index]
-            except IndexError:
-                raise IndexError("Column %d not found!" % col_index)
-
-            return self._wells[row + col]
-
-        elif isinstance(row_index, int):
-            try:
-                row = self._rows[row_index]
-            except IndexError:
-                raise IndexError("Row %d not found!" % row_index)
-            cols = self._columns[col_index]
-
-            return PlateRecord(
-                self.id,
-                filter(
-                    lambda x: x.id.startswith(row) and x.id[1:] in cols,
-                    self._wells.values(),
-                ),
-            )
-
-        elif isinstance(col_index, int):
-            try:
-                col = self._columns[col_index]
-            except IndexError:
-                raise IndexError("Columns %d not found!" % col_index)
-            rows = self._rows[row_index]
-
-            return PlateRecord(
-                self.id,
-                filter(
-                    lambda x: x.id.endswith(col) and x.id[0] in rows,
-                    self._wells.values(),
-                ),
-            )
-
-        else:
-            rows = self._rows[row_index]
-            cols = self._columns[col_index]
-
-            return PlateRecord(
-                self.id,
-                filter(
-                    lambda x: x.id[0] in rows and x.id[1:] in cols, self._wells.values()
-                ),
-            )
+            return self._wells[self._row_at(row_index) + self._col_at(col_index)]
+        rows = (
+            (self._row_at(row_index),)
+            if isinstance(row_index, int)
+            else self._rows[row_index]
+        )
+        cols = (
+            (self._col_at(col_index, plural=True),)
+            if isinstance(col_index, int)
+            else self._columns[col_index]
+        )
+        return PlateRecord(
+            self.id,
+            (w for w in self._wells.values() if w.id[0] in rows and w.id[1:] in cols),
+        )
 
     def __setitem__(self, key, value):
         """Set a well in this plate using its identifier as the key."""
@@ -419,6 +395,13 @@ class PlateRecord:
         else:
             return False
 
+    def _combine(self, plate, op):
+        if not isinstance(plate, PlateRecord):
+            raise TypeError("Expecting a PlateRecord object")
+        if {x.id for x in self} != {x.id for x in plate}:
+            raise ValueError("The two plates have different wells")
+        return PlateRecord(self.id, wells=[op(w, plate[w.id]) for w in self])
+
     def __add__(self, plate):
         """Add another PlateRecord object.
 
@@ -427,20 +410,7 @@ class PlateRecord:
         A new PlateRecord object is returned, having the same id as the
         left operand.
         """
-        if not isinstance(plate, PlateRecord):
-            raise TypeError("Expecting a PlateRecord object")
-
-        if {x.id for x in self} != {x.id for x in plate}:
-            raise ValueError("The two plates have different wells")
-
-        wells = []
-
-        for w in self:
-            wells.append(w + plate[w.id])
-
-        newp = PlateRecord(self.id, wells=wells)
-
-        return newp
+        return self._combine(plate, operator.add)
 
     def __sub__(self, plate):
         """Subtract another PlateRecord object.
@@ -450,20 +420,7 @@ class PlateRecord:
         A new PlateRecord object is returned, having the same id as the
         left operand.
         """
-        if not isinstance(plate, PlateRecord):
-            raise TypeError("Expecting a PlateRecord object")
-
-        if {x.id for x in self} != {x.id for x in plate}:
-            raise ValueError("The two plates have different wells")
-
-        wells = []
-
-        for w in self:
-            wells.append(w - plate[w.id])
-
-        newp = PlateRecord(self.id, wells=wells)
-
-        return newp
+        return self._combine(plate, operator.sub)
 
     def get_row(self, row):
         """Get all the wells of a given row.
@@ -770,24 +727,19 @@ class WellRecord:
         else:
             return False
 
+    def _combine(self, well, op):
+        if not isinstance(well, WellRecord):
+            raise TypeError("Expecting a WellRecord object")
+        times = sorted(set(self._signals).union(well._signals))
+        return WellRecord(self.id, signals={t: op(self[t], well[t]) for t in times})
+
     def __add__(self, well):
         """Add another WellRecord object.
 
         A new WellRecord object is returned, having the same id as the
         left operand
         """
-        if not isinstance(well, WellRecord):
-            raise TypeError("Expecting a WellRecord object")
-
-        signals = {}
-
-        times = set(self._signals.keys()).union(set(well._signals.keys()))
-        for t in sorted(times):
-            signals[t] = self[t] + well[t]
-
-        neww = WellRecord(self.id, signals=signals)
-
-        return neww
+        return self._combine(well, operator.add)
 
     def __sub__(self, well):
         """Subtract another WellRecord object.
@@ -795,18 +747,7 @@ class WellRecord:
         A new WellRecord object is returned, having the same id as the
         left operand
         """
-        if not isinstance(well, WellRecord):
-            raise TypeError("Expecting a WellRecord object")
-
-        signals = {}
-
-        times = set(self._signals.keys()).union(set(well._signals.keys()))
-        for t in sorted(times):
-            signals[t] = self[t] - well[t]
-
-        neww = WellRecord(self.id, signals=signals)
-
-        return neww
+        return self._combine(well, operator.sub)
 
     def __len__(self):
         """Return the number of time points sampled."""
@@ -936,6 +877,72 @@ class WellRecord:
         raise RuntimeError("Could not fit any sigmoid function")
 
 
+_CSV_METADATA_FIELDS = (
+    _strainType,
+    _sample,
+    _strainNumber,
+    _strainName,
+    _other,
+    _file,
+    _position,
+    _setupTime,
+)
+
+
+def _normalize_plate_id(plateID):
+    """Normalize a Biolog plate identifier, warning on non-standard IDs (PRIVATE)."""
+    if plateID.startswith(_platesPrefixMammalian):
+        prefix = _platesPrefixMammalian
+    elif plateID.startswith(_platesPrefix):
+        prefix = _platesPrefix
+    else:
+        warnings.warn(
+            f"Non-standard plate ID found ({plateID})", BiopythonParserWarning
+        )
+        return plateID
+
+    pID = plateID[len(prefix) :]
+    while pID:
+        try:
+            num = int(pID)
+            break
+        except ValueError:
+            pID = pID[:-1]
+    else:
+        warnings.warn(
+            f"Non-standard plate ID found ({plateID})", BiopythonParserWarning
+        )
+        return plateID
+
+    if num < 0:
+        warnings.warn(
+            f"Non-standard plate ID found ({plateID}), using {_platesPrefix}{abs(num)}"
+        )
+        return _platesPrefix + str(abs(num))
+    return f"{prefix}{num:02d}"
+
+
+def _build_plate_from_wells(plate_id, wells, qualifiers):
+    plate = PlateRecord(plate_id)
+    for k, v in wells.items():
+        plate[k] = WellRecord(k, plate, v)
+    plate.qualifiers = qualifiers
+    return plate
+
+
+def _parse_csv_data_row(line, idx, wells):
+    try:
+        time = float(line[0])
+    except ValueError:
+        return
+    for i in range(1, len(line)):
+        try:
+            signal = float(line[i])
+        except ValueError:
+            continue
+        wells[idx[i]][time] = signal
+
+
 def JsonIterator(handle):
     """Iterate over PM json records as PlateRecord objects.
 
@@ -961,41 +968,7 @@ def JsonIterator(handle):
         except KeyError:
             raise KeyError("Could not retrieve plate id")
 
-        # Parse also non-standard plate IDs
-        if not plateID.startswith(_platesPrefix) and not plateID.startswith(
-            _platesPrefixMammalian
-        ):
-            warnings.warn(
-                f"Non-standard plate ID found ({plateID})", BiopythonParserWarning
-            )
-        else:
-            # Simplify the plates IDs, removing letters, as opm does
-            if plateID.startswith(_platesPrefixMammalian):
-                pID = plateID[len(_platesPrefixMammalian) :]
-            else:
-                pID = plateID[len(_platesPrefix) :]
-            while len(pID) > 0:
-                try:
-                    int(pID)
-                    break
-                except ValueError:
-                    pID = pID[:-1]
-
-            # No luck
-            if len(pID) == 0:
-                warnings.warn(
-                    f"Non-standard plate ID found ({plateID})", BiopythonParserWarning
-                )
-            elif int(pID) < 0:
-                warnings.warn(
-                    f"Non-standard plate ID found ({plateID}), using {_platesPrefix}{abs(int(pID))}"
-                )
-                plateID = _platesPrefix + str(abs(int(pID)))
-            else:
-                if plateID.startswith(_platesPrefixMammalian):
-                    plateID = _platesPrefixMammalian + "%02d" % int(pID)
-                else:
-                    plateID = _platesPrefix + "%02d" % int(pID)
+        plateID = _normalize_plate_id(plateID)
 
         try:
             times = pobj[_measurements][_hour]
@@ -1041,146 +1014,41 @@ def CsvIterator(handle):
     for line in tblreader:
         if len(line) < 2:
             continue
+        header = line[0].strip()
 
-        elif _datafile in line[0].strip():
-            # Do we have a previous plate?
+        if _datafile in header:
             if plate is not None:
                 qualifiers[_csvData][_datafile] = line[1].strip()
-                plate = PlateRecord(plate.id)
-                for k, v in wells.items():
-                    plate[k] = WellRecord(k, plate, v)
-                plate.qualifiers = qualifiers
-                yield plate
+                yield _build_plate_from_wells(plate.id, wells, qualifiers)
             plate = PlateRecord(None)
             data = False
             qualifiers[_csvData] = {}
             idx = {}
             wells = {}
-
-        elif _plate in line[0].strip():
+        elif _plate in header:
             plateID = line[1].strip()
-
             qualifiers[_csvData][_plate] = plateID
-
-            # Parse also non-standard plate IDs
-            if not plateID.startswith(_platesPrefix) and not plateID.startswith(
-                _platesPrefixMammalian
-            ):
-                warnings.warn(
-                    f"Non-standard plate ID found ({plateID})", BiopythonParserWarning
-                )
-            else:
-                # Simplify the plates IDs, removing letters, as opm does
-                if plateID.startswith(_platesPrefixMammalian):
-                    pID = plateID[len(_platesPrefixMammalian) :]
-                else:
-                    pID = plateID[len(_platesPrefix) :]
-                while len(pID) > 0:
-                    try:
-                        int(pID)
-                        break
-                    except ValueError:
-                        pID = pID[:-1]
-
-                # No luck
-                if len(pID) == 0:
-                    warnings.warn(
-                        f"Non-standard plate ID found ({plateID})",
-                        BiopythonParserWarning,
-                    )
-                elif int(pID) < 0:
-                    warnings.warn(
-                        f"Non-standard plate ID found ({plateID}), using {_platesPrefix}{abs(int(pID))}"
-                    )
-                    plateID = _platesPrefix + str(abs(int(pID)))
-                else:
-                    if plateID.startswith(_platesPrefixMammalian):
-                        plateID = _platesPrefixMammalian + "%02d" % int(pID)
-                    else:
-                        plateID = _platesPrefix + "%02d" % int(pID)
-
-            plate.id = plateID
-
-        elif _strainType in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_strainType] = line[1].strip()
-
-        elif _sample in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_sample] = line[1].strip()
-
-        elif _strainNumber in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_strainNumber] = line[1].strip()
-
-        elif _strainName in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_strainName] = line[1].strip()
-
-        elif _other in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_other] = line[1].strip()
-
-        elif _file in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_file] = line[1].strip()
-
-        elif _position in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_position] = line[1].strip()
-
-        elif _setupTime in line[0].strip():
-            if plate is None:
-                continue
-            qualifiers[_csvData][_setupTime] = line[1].strip()
-
-        elif _hour in line[0].strip():
-            if plate is None:
-                continue
+            plate.id = _normalize_plate_id(plateID)
+        elif plate is None:
+            continue
+        elif _hour in header:
             data = True
             for i in range(1, len(line)):
-                x = line[i]
-                if x == "":
-                    continue
-                wells[x.strip()] = {}
-                idx[i] = x.strip()
-
-        elif data:
-            if plate is None:
-                continue
-
-            # Workaround for bad-formatted files
-            try:
-                float(line[0])
-            except ValueError:
-                continue
-
-            time = float(line[0])
-
-            for i in range(1, len(line)):
-                x = line[i]
-
-                try:
-                    signal = float(x)
-                except ValueError:
-                    continue
-
-                well = idx[i]
-                wells[well][time] = signal
+                well_id = line[i].strip()
+                if line[i] != "":
+                    wells[well_id] = {}
+                    idx[i] = well_id
+        else:
+            for field in _CSV_METADATA_FIELDS:
+                if field in header:
+                    qualifiers[_csvData][field] = line[1].strip()
+                    break
+            else:
+                if data:
+                    _parse_csv_data_row(line, idx, wells)
 
     if plate is not None and plate.id is not None:
-        plate = PlateRecord(plate.id)
-        for k, v in wells.items():
-            plate[k] = WellRecord(k, plate, v)
-        plate.qualifiers = qualifiers
-        yield plate
+        yield _build_plate_from_wells(plate.id, wells, qualifiers)
 
 
 def _toOPM(plate):
