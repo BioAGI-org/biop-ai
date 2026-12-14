@@ -390,6 +390,21 @@ class TestAlign_dna(unittest.TestCase):
             with self.subTest(filename=filename):
                 self.check_chain_file(filename, spec)
 
+    def test_psl_34_query_sequence_attachment(self):
+        """Render the query on both strands after supplying its FASTA sequence."""
+        directory = support.DATA / "Blat"
+        with SeqIO.parse(directory / "fasta_34.fa", "fasta") as records:
+            queries = {record.id: record.seq for record in records}
+        with Align.parse(directory / "psl_34_001.chain", "chain") as alignments:
+            records = list(alignments)
+        first, last = records[0], records[-1]
+        for alignment, expected in (
+            (first, "aggtaaactgccttca"),
+            (last, "ggattacaggtgtgagccaccacgcccagcccct"),
+        ):
+            alignment.query.seq = queries[alignment.query.id]
+            self.assertEqual(alignment[1], expected)
+
 
 class TestAlign_strand(unittest.TestCase):
     def test_format(self):

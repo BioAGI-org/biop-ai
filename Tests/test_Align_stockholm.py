@@ -540,6 +540,58 @@ class TestStockholm_reading(unittest.TestCase):
         ),
     )
 
+    def check_source_content(self, alignment, path):
+        """Compare rows, annotation values, and operations with the source text."""
+        column_keys = {
+            "PP_cons": "consensus posterior probability",
+            "RF": "reference coordinate annotation",
+            "SS_cons": "consensus secondary structure",
+            "seq_cons": "consensus sequence",
+            "scorecons": "consensus score",
+            "scorecons_70": "consensus score 70",
+            "scorecons_80": "consensus score 80",
+            "scorecons_90": "consensus score 90",
+        }
+        lines = path.read_text().splitlines()
+        source_rows = {}
+        source_tracks = {}
+        definitions = []
+        for line in lines:
+            if line.startswith("#=GF DE "):
+                definitions.append(line.split(None, 2)[2].strip())
+            elif line.startswith("#=GC "):
+                _, feature, track = line.split()
+                source_tracks.setdefault(column_keys[feature], []).append(track)
+            elif line and not line.startswith(("#", "//")):
+                name, row = line.split()
+                source_rows.setdefault(name, []).append(row)
+        self.assertEqual(
+            [record.id for record in alignment.sequences], list(source_rows)
+        )
+        rows = ["".join(pieces) for pieces in source_rows.values()]
+        columns = list(zip(*rows, strict=True))
+        retained = [
+            i for i, letters in enumerate(columns) if set(letters) not in ({"-"}, {"."})
+        ]
+        self.assertEqual(
+            list(alignment),
+            ["".join(row[i] for i in retained).replace(".", "-") for row in rows],
+        )
+        self.assertEqual(
+            bytes(alignment.operations),
+            "".join(
+                "I" if "." in columns[i] else "D" if "-" in columns[i] else "M"
+                for i in retained
+            ).encode(),
+        )
+        expected_tracks = {}
+        for key, parts in source_tracks.items():
+            track = "".join(parts)
+            expected_tracks[key] = "".join(track[i] for i in retained)
+        self.assertEqual(alignment.column_annotations, expected_tracks)
+        if definitions:
+            self.assertEqual(alignment.annotations["definition"], " ".join(definitions))
+
     def test_reading_writing_stockholm_files(self):
         """Test parsing and lossless round-trip writing of Pfam, Rfam, CATH, and HMMER files."""
         for (
@@ -557,6 +609,7 @@ class TestStockholm_reading(unittest.TestCase):
                     alignment = next(alignments)
                     self.assertRaises(StopIteration, next, alignments)
 
+                self.check_source_content(alignment, path)
                 self.assertEqual(alignment.shape, shape)
                 self.assertEqual(alignment.annotations.get("identifier"), identifier)
                 self.assertEqual(alignment.annotations.get("accession"), accession)
@@ -591,6 +644,7 @@ class TestStockholm_reading(unittest.TestCase):
                     [str(s.seq) for s in alignment.sequences],
                 )
                 self.assertEqual(reparsed.annotations, alignment.annotations)
+                self.assertEqual(reparsed.operations, alignment.operations)
                 self.assertEqual(
                     reparsed.column_annotations, alignment.column_annotations
                 )

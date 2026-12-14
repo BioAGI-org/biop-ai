@@ -4,6 +4,7 @@
 # as part of this package.
 """Tests for Align.sam module."""
 
+import re
 import unittest
 from io import StringIO
 
@@ -411,16 +412,34 @@ class TestAlign_dna(unittest.TestCase):
 
     def check_sam_file(self, filename, spec):
         path = support.DATA / "Blat" / filename
+        source_lines = path.read_text().splitlines()
+        targets = []
+        for line in source_lines:
+            if line.startswith("@SQ\t"):
+                _, name, length = line.split("\t")
+                targets.append(
+                    (name.removeprefix("SN:"), int(length.removeprefix("LN:")))
+                )
         with Align.parse(path, "sam") as alignments:
             self.assertEqual(list(alignments.metadata), ["PG"])
-            self.assertEqual(len(alignments.targets), 25)
-            self.assertEqual(alignments.targets[0].id, "chr1")
-            self.assertEqual(len(alignments.targets[0]), 249250621)
-            self.assertEqual(alignments.targets[-1].id, "chrM")
-            self.assertEqual(len(alignments.targets[-1]), 16571)
+            self.assertEqual(
+                [(target.id, len(target.seq)) for target in alignments.targets], targets
+            )
             records = list(alignments)
         self.assertEqual(len(records), spec["count"])
-        for alignment in records:
+        rows = [line.split("\t") for line in source_lines if not line.startswith("@")]
+        for alignment, row in zip(records, rows, strict=True):
+            self.assertEqual(alignment.query.id, row[0])
+            self.assertEqual(alignment.flag, int(row[1]))
+            self.assertEqual(alignment.target.id, row[2])
+            self.assertEqual(alignment.coordinates[0, 0], int(row[3]) - 1)
+            self.assertEqual(alignment.mapq, int(row[4]))
+            # These psl2sam fixtures omit SEQ. Its length is encoded in CIGAR.
+            self.assertEqual(row[9], "*")
+            query_length = sum(int(n) for n in re.findall(r"(\d+)[MIS=X]", row[5]))
+            self.assertEqual(len(alignment.query.seq), query_length)
+            self.assertEqual(alignment.query.seq.defined_ranges, ())
+            self.assertEqual(alignment.score, int(row[11].removeprefix("AS:i:")))
             self.assertEqual(len(alignment), 2)
             self.assertIs(alignment.sequences[0], alignment.target)
             self.assertIs(alignment.sequences[1], alignment.query)
@@ -440,6 +459,14 @@ class TestAlign_dna(unittest.TestCase):
         with Align.parse(path, "sam") as alignments:
             n = Align.write(alignments, stream, "sam")
         self.assertEqual(n, spec["count"])
+        # The writer emits an empty description for each @SQ lacking one.
+        self.assertEqual(
+            [
+                line.removesuffix("\tDS:") if line.startswith("@SQ\t") else line
+                for line in stream.getvalue().splitlines()
+            ],
+            source_lines,
+        )
         stream.seek(0)
         with Align.parse(stream, "sam") as reparsed:
             self.assertEqual(list(reparsed.metadata), ["PG"])
@@ -495,11 +522,27 @@ class TestAlign_sambam(unittest.TestCase):
         self.assertEqual(inverse_indices[0].tolist(), [-1] * 4 + [0, 1, 2, 3, -1, -1])
         self.assertEqual(inverse_indices[1].tolist(), [0, 1, 2, 3])
 
-    def check_ex1_records(self, alignments, has_header):
-        n = 0
-        for alignment in alignments:
-            n += 1
-        self.assertEqual(n, 3270)
+    def check_ex1_records(self, alignments, path, has_header):
+        rows = [
+            line.split("\t")
+            for line in path.read_text().splitlines()
+            if not line.startswith("@")
+        ]
+        self.assertEqual(len(rows), 3270)
+        for alignment, row in zip(alignments, rows, strict=True):
+            self.assertEqual(alignment.query.id, row[0])
+            flag = int(row[1])
+            self.assertEqual(alignment.flag, flag)
+            if row[9] != "*":
+                sequence = Seq(row[9])
+                if flag & 16 and not flag & 4:
+                    sequence = sequence.reverse_complement()
+                self.assertEqual(alignment.query.seq, sequence)
+            if row[10] != "*":
+                self.assertEqual(
+                    alignment.query.letter_annotations["phred_quality"],
+                    [ord(letter) - 33 for letter in row[10]],
+                )
         self.assertEqual(alignment.sequences[0].id, "chr2")
         if has_header:
             self.assertEqual(len(alignment.sequences[0].seq), 1584)
@@ -525,13 +568,13 @@ class TestAlign_sambam(unittest.TestCase):
         )
 
     def test_ex1(self):
-        with Align.parse(support.DATA / "SamBam" / "ex1.sam", "sam") as alignments:
-            self.check_ex1_records(alignments, has_header=False)
+        path = support.DATA / "SamBam" / "ex1.sam"
+        with Align.parse(path, "sam") as alignments:
+            self.check_ex1_records(alignments, path, has_header=False)
 
     def test_ex1_header(self):
-        with Align.parse(
-            support.DATA / "SamBam" / "ex1_header.sam", "sam"
-        ) as alignments:
+        path = support.DATA / "SamBam" / "ex1_header.sam"
+        with Align.parse(path, "sam") as alignments:
             self.assertEqual(
                 alignments.metadata["HD"], {"VN": "1.3", "SO": "coordinate"}
             )
@@ -540,7 +583,7 @@ class TestAlign_sambam(unittest.TestCase):
             self.assertEqual(len(alignments.targets[0].seq), 1575)
             self.assertEqual(alignments.targets[1].id, "chr2")
             self.assertEqual(len(alignments.targets[1].seq), 1584)
-            self.check_ex1_records(alignments, has_header=True)
+            self.check_ex1_records(alignments, path, has_header=True)
 
     def test_sam1(self):
         with Align.parse(support.DATA / "SamBam" / "sam1.sam", "sam") as alignments:

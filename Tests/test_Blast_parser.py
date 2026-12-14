@@ -473,31 +473,88 @@ class TestBlastParser(unittest.TestCase):
     )
 
     @staticmethod
-    def _xml_scores(source, fmt):
-        """Read scores by hit directly from XML, independently of Bio.Blast."""
+    def _xml_hits(xml, fmt):
+        """Read hit descriptions and HSP fields directly from the XML."""
         prefix = "Hsp_" if fmt == "XML" else "{*}"
-        xml = ElementTree.parse(source)
-        return [
-            [
-                (
-                    float(hsp.findtext(prefix + "score")),
-                    float(hsp.findtext(prefix + "bit-score")),
-                    float(hsp.findtext(prefix + "evalue")),
-                    int(hsp.findtext(prefix + "identity")),
+        hits = []
+        for hit in xml.iterfind(".//{*}Hit"):
+            if fmt == "XML":
+                descriptions = [hit.findtext("Hit_def")]
+            else:
+                descriptions = [
+                    entry.findtext("{*}title")
+                    for entry in hit.iterfind(".//{*}HitDescr")
+                ]
+            hsps = []
+            for hsp in hit.iterfind(".//{*}Hsp"):
+                hsps.append(
+                    (
+                        float(hsp.findtext(prefix + "score")),
+                        float(hsp.findtext(prefix + "bit-score")),
+                        float(hsp.findtext(prefix + "evalue")),
+                        int(hsp.findtext(prefix + "identity")),
+                        hsp.findtext(prefix + "midline"),
+                        hsp.findtext(prefix + "hseq"),
+                        hsp.findtext(prefix + "qseq"),
+                    )
                 )
-                for hsp in hit.iterfind(".//{*}Hsp")
-            ]
-            for hit in xml.iterfind(".//{*}Hit")
-        ]
+            hits.append((descriptions, hsps))
+        return hits
 
     @staticmethod
-    def _scores(hsp):
+    def _xml_values(node, prefix, int_keys, float_keys):
+        """Convert numeric metadata while preserving exact text fields."""
+        values = {}
+        for field in node:
+            key = field.tag.rsplit("}", 1)[-1].removeprefix(prefix)
+            value = field.text or ""
+            if key in int_keys:
+                value = int(value)
+            elif key in float_keys:
+                value = float(value)
+            values[key] = value
+        return values
+
+    def _xml_metadata(self, xml):
+        parameters = self._xml_values(
+            xml.find(".//{*}Parameters"),
+            "Parameters_",
+            {
+                "cbs",
+                "sc-match",
+                "sc-mismatch",
+                "gap-open",
+                "gap-extend",
+                "query-gencode",
+                "db-gencode",
+                "bl2seq-mode",
+            },
+            {"expect", "include"},
+        )
+        stats = []
+        for node in xml.iterfind(".//{*}Statistics"):
+            values = self._xml_values(
+                node,
+                "Statistics_",
+                {"db-num", "db-len", "hsp-len"},
+                {"kappa", "lambda", "entropy"},
+            )
+            text = values["eff-space"]
+            values["eff-space"] = int(text) if text.isdigit() else float(text)
+            stats.append(values)
+        return parameters, stats
+
+    @staticmethod
+    def _hsp_fields(hsp):
         annotations = hsp.annotations
         return (
             hsp.score,
             annotations["bit score"],
             annotations["evalue"],
             annotations["identity"],
+            annotations.get("midline"),
+            hsp[0] if hsp.shape[1] else "",
+            hsp[1] if hsp.shape[1] else "",
         )
 
     def test_parse_all_programs(self):
@@ -521,14 +578,27 @@ class TestBlastParser(unittest.TestCase):
                     self.assertEqual(records.db, db)
                     self.assertEqual(sorted(records.param), param_keys)
                     parsed = list(records)
+                    xml = ElementTree.parse(path)
+                    params, stats = self._xml_metadata(xml)
+                    self.assertEqual(records.param, params)
+                    record_stats = [rec.stat for rec in parsed if hasattr(rec, "stat")]
+                    if hasattr(records, "mbstat"):
+                        record_stats.append(records.mbstat)
+                    self.assertEqual(record_stats, stats)
 
                 self.assertEqual(
                     [
-                        [self._scores(hsp) for hsp in hit]
+                        (
+                            [
+                                target.description
+                                for target in getattr(hit, "targets", [hit.target])
+                            ],
+                            [self._hsp_fields(hsp) for hsp in hit],
+                        )
                         for rec in parsed
                         for hit in rec
                     ],
-                    self._xml_scores(path, fmt),
+                    self._xml_hits(xml, fmt),
                 )
                 self.assertEqual([len(r) for r in parsed], hits_per_rec)
                 self.assertEqual([sum(len(h) for h in r) for r in parsed], hsps_per_rec)
@@ -590,8 +660,13 @@ class TestBlastParser(unittest.TestCase):
                 n = Blast.write(records, stream, fmt)
                 self.assertEqual(n, len(parsed))
                 stream.seek(0)
+                source_xml = ElementTree.parse(path)
+                written_xml = ElementTree.parse(stream)
                 self.assertEqual(
-                    self._xml_scores(stream, fmt), self._xml_scores(path, fmt)
+                    self._xml_hits(written_xml, fmt), self._xml_hits(source_xml, fmt)
+                )
+                self.assertEqual(
+                    self._xml_metadata(written_xml), self._xml_metadata(source_xml)
                 )
                 stream.seek(0)
                 with Blast.parse(stream) as reparsed:
@@ -613,7 +688,7 @@ class TestBlastParser(unittest.TestCase):
             self.assertEqual(copy_h.target.id, orig_h.target.id)
             self.assertEqual(len(copy_h), len(orig_h))
             for orig_s, copy_s in zip(orig_h, copy_h):
-                self.assertEqual(self._scores(copy_s), self._scores(orig_s))
+                self.assertEqual(self._hsp_fields(copy_s), self._hsp_fields(orig_s))
                 np.testing.assert_array_equal(copy_s.coordinates, orig_s.coordinates)
                 self.assertEqual(
                     [f.qualifiers for f in copy_s.query.features],

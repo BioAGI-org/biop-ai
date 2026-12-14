@@ -607,12 +607,28 @@ class TestExonerateModels(unittest.TestCase):
     )
 
     def check_roundtrip(
-        self, path, expected_count, records, subfmt, check_ops, check_coords
+        self,
+        path,
+        expected_count,
+        records,
+        subfmt,
+        check_ops,
+        check_coords,
+        original_rows,
     ):
         stream = io.StringIO()
         with Align.parse(path, "exonerate") as alignments:
             n = Align.write(alignments, stream, "exonerate", subfmt)
         self.assertEqual(n, expected_count)
+        if original_rows is not None:
+            self.assertEqual(
+                [
+                    line.split()
+                    for line in stream.getvalue().splitlines()
+                    if line.startswith(subfmt + ":")
+                ],
+                original_rows,
+            )
         stream.seek(0)
         reparsed = list(Align.parse(stream, "exonerate"))
         self.assertEqual(len(reparsed), len(records))
@@ -644,6 +660,26 @@ class TestExonerateModels(unittest.TestCase):
                     records = list(alignments)
                 self.assertEqual(len(records), count)
 
+                source_format = "vulgar" if is_vulgar else "cigar"
+                rows = [
+                    line.split()
+                    for line in path.read_text().splitlines()
+                    if line.startswith(("cigar:", "vulgar:"))
+                ]
+                source_rows = (
+                    rows if all(row[0] == source_format + ":" for row in rows) else None
+                )
+                for alignment, row in zip(records, rows, strict=True):
+                    _, qid, qs, qe, _, tid, ts, te, _, score, *_ = row
+                    self.assertEqual(
+                        (alignment.query.id, alignment.target.id), (qid, tid)
+                    )
+                    self.assertEqual(alignment.score, float(score))
+                    np.testing.assert_array_equal(
+                        alignment.coordinates[:, [0, -1]],
+                        [[int(ts), int(te)], [int(qs), int(qe)]],
+                    )
+
                 qid, tid, score, coords, ops = first
                 alignment = records[0]
                 self.assertEqual(alignment.query.id, qid)
@@ -660,6 +696,7 @@ class TestExonerateModels(unittest.TestCase):
                     "vulgar",
                     check_ops=is_vulgar,
                     check_coords=True,
+                    original_rows=source_rows if is_vulgar else None,
                 )
                 self.check_roundtrip(
                     path,
@@ -668,6 +705,7 @@ class TestExonerateModels(unittest.TestCase):
                     "cigar",
                     check_ops=False,
                     check_coords=check_cigar_coords,
+                    original_rows=source_rows if not is_vulgar else None,
                 )
 
     def test_stream_lifecycle_and_reiteration(self):
