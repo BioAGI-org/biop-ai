@@ -7,6 +7,7 @@
 
 """Tests for Ace module."""
 
+import re
 import unittest
 from io import StringIO
 from unittest import mock
@@ -16,6 +17,7 @@ import support
 from Bio import SeqIO
 from Bio.Sequencing import Ace
 
+# Per contig, store the CT count and the first and last read's RT and WR counts.
 ACE_FIXTURES = (
     (
         "contig1.ace",
@@ -32,127 +34,9 @@ ACE_FIXTURES = (
                 ],
             )
         ],
-        [
-            {
-                "name": "Contig1",
-                "nbases": 856,
-                "nreads": 2,
-                "nsegments": 31,
-                "uorc": "U",
-                "seq": ("aatacgGGAT", "ACATCATCTG", "cATCTAGtac"),
-                "qual": (
-                    [0, 0, 0, 0, 0],
-                    [90, 90, 90, 90, 90],
-                    [22, 21, 15, 19, 0],
-                ),
-                "n_af": 2,
-                "n_bs": 31,
-                "n_ct": 1,
-                "first_read": (
-                    "BL060c3-LR5.g.ab1",
-                    868,
-                    ("tagcgagg", "CGAGGCCA", "accatcag"),
-                    (80, 853, 22, 856),
-                    None,
-                    4,
-                    1,
-                ),
-                "last_read": (
-                    "BL060c3-LR0R.b.ab1",
-                    856,
-                    ("aatacgGG", "CATCATCT", "TCTAGtac"),
-                    (7, 778, 1, 856),
-                    None,
-                    0,
-                    0,
-                ),
-            },
-            {
-                "name": "Contig2",
-                "nbases": 3296,
-                "nreads": 14,
-                "nsegments": 214,
-                "uorc": "U",
-                "seq": ("cacggatgat", "TTTGAATATT", "Atccttgtag"),
-                "qual": ([0, 0, 0, 0, 0], [90, 90, 90, 90, 90], [0, 0, 0, 0, 0]),
-                "n_af": 14,
-                "n_bs": 214,
-                "n_ct": 2,
-                "first_read": (
-                    "BL060-c1-LR12.g.ab1",
-                    862,
-                    ("cacggatg", "TTCTCGTT", "TTTACCcg"),
-                    (81, 842, 1, 862),
-                    (
-                        "BL060-c1-LR12.g.ab1",
-                        "BL060-c1-LR12.g.ab1.phd.1",
-                        "Tue Feb  3 11:01:16 2004",
-                        "term",
-                        "big",
-                    ),
-                    0,
-                    0,
-                ),
-                "last_read": (
-                    "BL060c2-LR0R.b.ab1",
-                    852,
-                    ("cgCGTa*t", "TAAAATAT", "ccttgtag"),
-                    (33, 831, 1, 852),
-                    (
-                        "BL060c2-LR0R.b.ab1",
-                        "BL060c2-LR0R.b.ab1.phd.1",
-                        "Wed Nov 12 08:16:29 2003",
-                        "term",
-                        "big",
-                    ),
-                    0,
-                    1,
-                ),
-            },
-        ],
+        ((1, (4, 1), (0, 0)), (2, (0, 0), (0, 1))),
     ),
-    (
-        "seq.cap.ace",
-        1,
-        6,
-        None,
-        [
-            {
-                "name": "Contig1",
-                "nbases": 1222,
-                "nreads": 6,
-                "nsegments": 0,
-                "uorc": "U",
-                "seq": ("AGTTTTAGTT", "TGTGCGCGCA", "ATATCACATT"),
-                "qual": (
-                    [61, 66, 67, 70, 71],
-                    [97, 97, 97, 97, 97],
-                    [39, 45, 44, 49, 46],
-                ),
-                "n_af": 6,
-                "n_bs": 0,
-                "n_ct": 0,
-                "first_read": (
-                    "R3",
-                    919,
-                    ("NNNNNNNN", "TGTGCGCT", "GCTCACCA"),
-                    (55, 916, 55, 916),
-                    ("", "", "", "", ""),
-                    0,
-                    0,
-                ),
-                "last_read": (
-                    "R6",
-                    857,
-                    ("CCGGCAGT", "AAAAAAAC", "NNNNNNNN"),
-                    (24, 706, 24, 706),
-                    ("", "", "", "", ""),
-                    0,
-                    0,
-                ),
-            },
-        ],
-    ),
+    ("seq.cap.ace", 1, 6, None, ((0, (0, 0), (0, 0)),)),
     (
         "consed_sample.ace",
         1,
@@ -168,50 +52,7 @@ ACE_FIXTURES = (
                 ],
             )
         ],
-        [
-            {
-                "name": "Contig1",
-                "nbases": 1475,
-                "nreads": 8,
-                "nsegments": 156,
-                "uorc": "U",
-                "seq": ("agccccgggc", "CTTCCCCAGG", "gttgggtttg"),
-                "qual": ([0, 0, 0, 0, 0], [90, 90, 90, 90, 90], [0, 0, 0, 0, 0]),
-                "n_af": 8,
-                "n_bs": 156,
-                "n_ct": 3,
-                "first_read": (
-                    "K26-217c",
-                    563,
-                    ("tcccCgtg", "TCCTGcct", "cccccctc"),
-                    (19, 349, 19, 424),
-                    (
-                        "K26-217c",
-                        "K26-217c.phd.1",
-                        "Thu Sep 12 15:42:38 1996",
-                        "",
-                        "",
-                    ),
-                    0,
-                    0,
-                ),
-                "last_read": (
-                    "K26-766c",
-                    603,
-                    ("gaataatt", "ggCCCATC", "accacacg"),
-                    (240, 584, 126, 583),
-                    (
-                        "K26-766c",
-                        "K26-766c.phd.1",
-                        "Thu Sep 12 15:42:35 1996",
-                        "",
-                        "",
-                    ),
-                    0,
-                    0,
-                ),
-            },
-        ],
+        ((3, (0, 0), (0, 0)),),
     ),
 )
 
@@ -219,43 +60,86 @@ ACE_FIXTURES = (
 class AceFixtureTests(unittest.TestCase):
     """Data-driven tests for Ace.read and Ace.parse across phrap, CAP3, and CONSED files."""
 
-    def _assert_read(self, read, expected):
-        name, padded_bases, seq_parts, qa_tuple, ds_tuple, n_rt, n_wr = expected
-        self.assertEqual(read.rd.name, name)
-        self.assertEqual(read.rd.padded_bases, padded_bases)
-        mid = len(read.rd.sequence) // 2
+    def _assert_contig_source(self, contig, source):
+        """Compare all reads, clipping, qualities and placements with the fixture."""
+        consensus, qualities, _ = re.split(r"\n[ \t]*\n", source, maxsplit=2)
+        header, sequence = consensus.split("\n", 1)
+        name, nbases, nreads, nsegments, uorc = header.split()
         self.assertEqual(
-            (
-                read.rd.sequence[:8],
-                read.rd.sequence[mid - 4 : mid + 4],
-                read.rd.sequence[-8:],
-            ),
-            seq_parts,
+            (contig.name, contig.nbases, contig.nreads, contig.nsegments, contig.uorc),
+            (name, int(nbases), int(nreads), int(nsegments), uorc),
+        )
+        self.assertEqual(contig.sequence, "".join(sequence.split()))
+        self.assertEqual(len(contig.sequence), int(nbases))
+        self.assertEqual(contig.quality, list(map(int, qualities.split()[1:])))
+        self.assertEqual(
+            [(entry.name, entry.coru, entry.padded_start) for entry in contig.af],
+            [
+                (name, strand, int(start))
+                for name, strand, start in (
+                    line.split()
+                    for line in re.findall(r"^AF (.+)$", source, re.MULTILINE)
+                )
+            ],
         )
         self.assertEqual(
-            (
-                read.qa.qual_clipping_start,
-                read.qa.qual_clipping_end,
-                read.qa.align_clipping_start,
-                read.qa.align_clipping_end,
-            ),
-            qa_tuple,
+            [(entry.padded_start, entry.padded_end, entry.name) for entry in contig.bs],
+            [
+                (int(start), int(end), name)
+                for start, end, name in (
+                    line.split()
+                    for line in re.findall(r"^BS (.+)$", source, re.MULTILINE)
+                )
+            ],
         )
-        if ds_tuple is None:
-            self.assertIsNone(read.ds)
-        else:
-            self.assertEqual(
-                (
-                    read.ds.chromat_file,
-                    read.ds.phd_file,
-                    read.ds.time,
-                    read.ds.chem,
-                    read.ds.dye,
-                ),
-                ds_tuple,
-            )
-        self.assertEqual(len(read.rt or []), n_rt)
-        self.assertEqual(len(read.wr or []), n_wr)
+        reads = re.split(r"^RD ", source, flags=re.MULTILINE)[1:]
+        self.assertEqual(len(contig.reads), len(reads))
+        for read, read_source in zip(contig.reads, reads, strict=True):
+            header, sequence = re.split(r"\n[ \t]*\n", read_source, maxsplit=1)[
+                0
+            ].split("\n", 1)
+            name, padded, info, tags = header.split()
+            with self.subTest(read=name):
+                self.assertEqual(
+                    (
+                        read.rd.name,
+                        read.rd.padded_bases,
+                        read.rd.info_items,
+                        read.rd.read_tags,
+                    ),
+                    (name, int(padded), int(info), int(tags)),
+                )
+                self.assertEqual(read.rd.sequence, "".join(sequence.split()))
+                self.assertEqual(len(read.rd.sequence), int(padded))
+                clipping = re.search(r"^QA (.+)$", read_source, re.MULTILINE)[1]
+                self.assertEqual(
+                    (
+                        read.qa.qual_clipping_start,
+                        read.qa.qual_clipping_end,
+                        read.qa.align_clipping_start,
+                        read.qa.align_clipping_end,
+                    ),
+                    tuple(map(int, clipping.split())),
+                )
+                metadata = re.search(r"^DS (.*)$", read_source, re.MULTILINE)
+                if metadata is None:
+                    self.assertIsNone(read.ds)
+                else:
+                    fields = re.split(r"([A-Z_]+): ", metadata[1])
+                    expected = dict(zip(fields[1::2], fields[2::2], strict=True))
+                    keys = (
+                        "CHROMAT_FILE",
+                        "PHD_FILE",
+                        "TIME",
+                        "CHEM",
+                        "DYE",
+                        "TEMPLATE",
+                        "DIRECTION",
+                    )
+                    self.assertEqual(
+                        {key: getattr(read.ds, key.lower()) for key in keys},
+                        {key: expected.get(key, "").strip() for key in keys},
+                    )
 
     def test_read_and_parse_fixtures(self):
         """Verify Ace.read and Ace.parse across all ACE fixture files."""
@@ -279,51 +163,19 @@ class AceFixtureTests(unittest.TestCase):
 
                 self.assertEqual(len(record.contigs), len(expected_contigs))
                 self.assertEqual(len(parsed), len(expected_contigs))
-                for contig, pcontig, exp in zip(
-                    record.contigs, parsed, expected_contigs
+                sources = re.split(r"^CO ", path.read_text(), flags=re.MULTILINE)[1:]
+                for contig, pcontig, exp, source in zip(
+                    record.contigs, parsed, expected_contigs, sources, strict=True
                 ):
-                    self.assertEqual(contig.name, exp["name"])
-                    self.assertEqual(contig.nbases, exp["nbases"])
-                    self.assertEqual(contig.nreads, exp["nreads"])
-                    self.assertEqual(contig.nsegments, exp["nsegments"])
-                    self.assertEqual(contig.uorc, exp["uorc"])
-                    mid = len(contig.sequence) // 2
-                    self.assertEqual(
-                        (
-                            contig.sequence[:10],
-                            contig.sequence[mid - 5 : mid + 5],
-                            contig.sequence[-10:],
-                        ),
-                        exp["seq"],
-                    )
-                    qmid = len(contig.quality) // 2
-                    self.assertEqual(
-                        (
-                            contig.quality[:5],
-                            contig.quality[qmid - 2 : qmid + 3],
-                            contig.quality[-5:],
-                        ),
-                        exp["qual"],
-                    )
-                    self.assertEqual(len(contig.af), exp["n_af"])
-                    self.assertEqual(len(contig.bs), exp["n_bs"])
-                    self.assertEqual(len(contig.ct or []), exp["n_ct"])
-                    self.assertEqual(len(contig.reads), exp["nreads"])
-                    self._assert_read(contig.reads[0], exp["first_read"])
-                    self._assert_read(contig.reads[-1], exp["last_read"])
-
-                    # Ace.parse yields identical contig structure and read sequences
-                    self.assertEqual(pcontig.name, contig.name)
-                    self.assertEqual(pcontig.sequence, contig.sequence)
-                    self.assertEqual(pcontig.quality, contig.quality)
-                    self.assertEqual(
-                        [r.rd.name for r in pcontig.reads],
-                        [r.rd.name for r in contig.reads],
-                    )
-                    self.assertEqual(
-                        [r.rd.sequence for r in pcontig.reads],
-                        [r.rd.sequence for r in contig.reads],
-                    )
+                    self._assert_contig_source(contig, source)
+                    self._assert_contig_source(pcontig, source)
+                    n_ct, first_tags, last_tags = exp
+                    self.assertEqual(len(contig.ct or []), n_ct)
+                    for read, tags in (
+                        (contig.reads[0], first_tags),
+                        (contig.reads[-1], last_tags),
+                    ):
+                        self.assertEqual((len(read.rt or []), len(read.wr or [])), tags)
 
     def test_contig1_tag_details(self):
         """Spot-check AF, BS, CT, RT, and WR tag fields in contig1.ace."""

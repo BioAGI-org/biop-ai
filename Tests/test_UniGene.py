@@ -23,10 +23,29 @@ class TestUniGene(unittest.TestCase):
         for attr, value in expected.items():
             self.assertEqual(getattr(item, attr), value)
 
+    def _assert_ordered_entries(self, record, source):
+        for tag, entries in (
+            ("PROTSIM", record.protsim),
+            ("SEQUENCE", record.sequence),
+        ):
+            lines = [
+                line.split(None, 1)[1]
+                for line in source.splitlines()
+                if line.startswith(tag)
+            ]
+            self.assertEqual(len(entries), len(lines), tag)
+            for i, (entry, line) in enumerate(zip(entries, lines, strict=True)):
+                with self.subTest(record=record.ID, tag=tag, index=i):
+                    expected = dict(field.split("=", 1) for field in line.split("; "))
+                    self._assert_sequence(
+                        entry, {key.lower(): value for key, value in expected.items()}
+                    )
+
     def test_parse(self):
         # Start of the UniGene file for Equus caballus downloaded from:
         # ftp://ftp.ncbi.nih.gov/repository/UniGene/Equus_caballus
-        with open(support.DATA / "UniGene" / "Eca.1.2425.data") as handle:
+        path = support.DATA / "UniGene" / "Eca.1.2425.data"
+        with path.open() as handle:
             records = list(UniGene.parse(handle))
 
         self.assertEqual(len(records), 2)
@@ -104,8 +123,10 @@ class TestUniGene(unittest.TestCase):
                 "repr": "<Record> Eca.2425 ILT11B Immunoglobulin-like transcript 11 protein",
             },
         ]
-        for record, exp in zip(records, expected_records):
+        sources = path.read_text().rstrip().removesuffix("//").split("\n//\n")
+        for record, source, exp in zip(records, sources, expected_records, strict=True):
             with self.subTest(record_id=exp["ID"]):
+                self._assert_ordered_entries(record, source)
                 for attr in (
                     "ID",
                     "title",
@@ -129,8 +150,10 @@ class TestUniGene(unittest.TestCase):
                 self.assertEqual(repr(record), exp["repr"])
 
     def test_read(self):
-        with open(support.DATA / "UniGene" / "Hs.2.data") as handle:
+        path = support.DATA / "UniGene" / "Hs.2.data"
+        with path.open() as handle:
             record = UniGene.read(handle)
+        self._assert_ordered_entries(record, path.read_text())
 
         self.assertEqual(record.ID, "Hs.2")
         self.assertEqual(record.species, "Hs")
@@ -220,8 +243,12 @@ class TestUniGene(unittest.TestCase):
 
     def test_parse_blank_lines(self):
         # Xenopus laevis records Xl.11 and Xl.12 have blank lines between fields.
-        with open(support.DATA / "UniGene" / "Xl_partial.data") as handle:
+        path = support.DATA / "UniGene" / "Xl_partial.data"
+        with path.open() as handle:
             records = list(UniGene.parse(handle))
+        sources = path.read_text().rstrip().removesuffix("//").split("\n//\n")
+        for record, source in zip(records, sources, strict=True):
+            self._assert_ordered_entries(record, source)
         self.assertEqual([record.ID for record in records], ["Xl.11", "Xl.12"])
         record = records[0]
         self.assertEqual(record.species, "Xl")

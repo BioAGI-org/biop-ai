@@ -528,11 +528,29 @@ Root:  16
         tree = Trees.Tree(ts2)
         tree.branchlength2support()
         supports = [tree.node(i).get_data().support for i in tree.all_ids()]
-        self.assertEqual(len(supports), 18)
         self.assertEqual(
-            (supports[0], supports[1], supports[-1]), (0.0, 0.0291131, 0.130208)
+            supports,
+            [
+                0.0,
+                0.0291131,
+                0.041436,
+                0.385832,
+                0.024032,
+                0.445135,
+                0.41401,
+                0.392496,
+                0.497673,
+                0.0273876,
+                0.0268148,
+                0.301171,
+                0.482152,
+                0.0318288,
+                0.0349662,
+                0.0984167,
+                0.488578,
+                0.130208,
+            ],
         )
-
         ts3 = (
             "(((B 9:0.385832, (C 8:0.445135, C4:0.41401)C:0.024032)B:0.041436,"
             "A 6:0.392496)A:0.0291131, t2:0.497673, ((E 0:0.301171,"
@@ -543,12 +561,29 @@ Root:  16
         tree = Trees.Tree(ts3)
         self.assertTrue(tree.is_bifurcating())
         self.assertTrue(tree.is_bifurcating(1))
-        dists = [tree.distance(0, n) for n in tree.all_ids()]
-        self.assertEqual(len(dists), 18)
-        self.assertAlmostEqual(dists[0], 0.0)
-        self.assertAlmostEqual(dists[1], 0.0291131)
-        self.assertAlmostEqual(dists[-2], 0.5827606)
-        self.assertAlmostEqual(dists[-1], 0.1894244)
+        self.assertEqual(
+            [tree.distance(0, n) for n in tree.all_ids()],
+            [
+                0.0,
+                0.0291131,
+                0.0705491,
+                0.4563811,
+                0.0945811,
+                0.5397161,
+                0.5085911,
+                0.4216091,
+                0.497673,
+                0.0273876,
+                0.0542024,
+                0.3553734,
+                0.5363544,
+                0.0592164,
+                0.09418259999999999,
+                0.1925993,
+                0.5827606,
+                0.1894244,
+            ],
+        )
         self.assertEqual(sorted(tree.set_subtree(10)), ["E 0", "E 7"])
         tree.collapse_genera()
         self.assertEqual(tree.all_ids(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 17])

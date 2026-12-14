@@ -5,6 +5,7 @@
 # as part of this package.
 """Tests for Bio.ExPASy.Prodoc module."""
 
+import re
 import unittest
 from io import StringIO
 
@@ -295,6 +296,23 @@ def _assert_reference(test_case, ref, expected):
         test_case.assertEqual(lines[-1], cit_last)
 
 
+def _assert_prodoc_body(test_case, record, source):
+    """Compare the exact body and all ordered reference values with the source."""
+    references = re.split(r"^\[([ E0-9][0-9])\] ", source, flags=re.MULTILINE)
+    body, *entries = references
+    test_case.assertEqual(record.text, body.split("+----", 1)[0])
+    test_case.assertEqual(
+        [
+            (ref.number, " ".join(f"{ref.authors} {ref.citation}".split()))
+            for ref in record.references
+        ],
+        [
+            (number.strip(), " ".join(text.split("\n\n", 1)[0].split()))
+            for number, text in zip(entries[::2], entries[1::2], strict=True)
+        ],
+    )
+
+
 class TestProdocRead(unittest.TestCase):
     """Tests for the Prodoc read function."""
 
@@ -311,8 +329,11 @@ class TestProdocRead(unittest.TestCase):
             last_ref,
         ) in PRODOC_READ_FIXTURES:
             with self.subTest(filename=filename):
-                with open(support.DATA / "Prosite" / "Doc" / filename) as handle:
+                path = support.DATA / "Prosite" / "Doc" / filename
+                with path.open() as handle:
                     record = Prodoc.read(handle)
+                source = path.read_text().split("{BEGIN}\n", 1)[1].split("{END}", 1)[0]
+                _assert_prodoc_body(self, record, source)
                 self.assertEqual(record.accession, accession)
                 self.assertEqual(record.prosite_refs, prosite_refs)
                 self.assertEqual(len(record.text), text_len)
@@ -341,19 +362,28 @@ class TestProdocParse(unittest.TestCase):
 
     def test_parse_pdoc(self):
         """Parse multi-record prosite.excerpt.doc."""
-        with open(support.DATA / "Prosite" / "Doc" / "prosite.excerpt.doc") as handle:
+        path = support.DATA / "Prosite" / "Doc" / "prosite.excerpt.doc"
+        with path.open() as handle:
             records = list(Prodoc.parse(handle))
         self.assertEqual(len(records), len(PRODOC_PARSE_FIXTURES))
-        for record, (
-            accession,
-            prosite_refs,
-            text_len,
-            title_line,
-            n_refs,
-            first_ref,
-            last_ref,
-        ) in zip(records, PRODOC_PARSE_FIXTURES):
+        sources = re.findall(
+            r"^\{BEGIN\}\n(.*?)^\{END\}", path.read_text(), re.MULTILINE | re.DOTALL
+        )
+        for (
+            record,
+            source,
+            (
+                accession,
+                prosite_refs,
+                text_len,
+                title_line,
+                n_refs,
+                first_ref,
+                last_ref,
+            ),
+        ) in zip(records, sources, PRODOC_PARSE_FIXTURES, strict=True):
             with self.subTest(accession=accession):
+                _assert_prodoc_body(self, record, source)
                 self.assertEqual(record.accession, accession)
                 self.assertEqual(record.prosite_refs, prosite_refs)
                 self.assertEqual(len(record.text), text_len)
