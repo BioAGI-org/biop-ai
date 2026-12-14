@@ -7716,7 +7716,6 @@ class TestStockholm_per_residue_annotations(unittest.TestCase):
         record2 = SeqRecord(Seq("ACAGT"), id="s2")
         coordinates = np.array([[0, 2, 2, 4], [0, 2, 3, 5]])
         alignment = Align.Alignment([record1, record2], coordinates)
-        alignment.column_annotations = {}
         stream = StringIO()
         Align.write(alignment, stream, "stockholm")
         stream.seek(0)
@@ -7763,6 +7762,31 @@ B ACAGT
                 )
                 with self.assertRaisesRegex(ValueError, "#=GR SS line of A "):
                     Align.read(stream, "stockholm")
+
+
+class TestStockholmReferences(unittest.TestCase):
+    def test_array_of_references(self):
+        """An iterable annotation need not support Boolean evaluation."""
+        text = "# STOCKHOLM 1.0\na ACGT\nb ACGT\n//\n"
+        alignment = Align.read(StringIO(text), "stockholm")
+        alignment.annotations["database references"] = np.array(
+            [{"reference": "db:1"}, {"reference": "db:2"}]
+        )
+        output = format(alignment, "stockholm")
+        self.assertEqual(
+            [
+                line.split()[-1]
+                for line in output.splitlines()
+                if line.startswith("#=GF DR")
+            ],
+            ["db:1", "db:2"],
+        )
+
+    def test_incomplete_reference(self):
+        """A citation without a title must not acquire a fabricated empty title."""
+        text = "# STOCKHOLM 1.0\n#=GF RN [1]\n#=GF RM 12345\na ACGT\n//\n"
+        with self.assertRaisesRegex(KeyError, "title"):
+            Align.read(StringIO(text), "stockholm")
 
 
 class TestStockholm_interleaved_blocks(unittest.TestCase):

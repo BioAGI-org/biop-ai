@@ -9654,6 +9654,21 @@ AlignmentCounts object with
         self.assertTrue(np.array_equal(alignment.coordinates, coordinates))
 
 
+class TestMissingFields(unittest.TestCase):
+    def test_no_mate_reference(self):
+        """A missing mate reference remains missing when the target is unnamed."""
+        records = [SeqRecord(Seq("ACGT"), id=name) for name in ("*", "q1")]
+        alignment = Alignment(records)
+        self.assertEqual(format(alignment, "sam").split("\t")[6], "*")
+
+    def test_unmapped_without_sequence(self):
+        """An unmapped read need not supply a sequence or CIGAR string."""
+        line = "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\n"
+        alignment = Align.read(StringIO(line), "sam")
+        self.assertIsNone(alignment.target)
+        self.assertEqual(len(alignment.query), 0)
+
+
 class TestAlign_strand(unittest.TestCase):
     def test_format(self):
         """Test alignment with the target on the opposite strand."""

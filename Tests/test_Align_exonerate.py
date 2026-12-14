@@ -8694,6 +8694,18 @@ class Exonerate_none(unittest.TestCase):
 
 
 class Exonerate_cigar_errors(unittest.TestCase):
+    def test_large_translated_match(self):
+        """Rounding up a translated span must not overflow the coordinate type."""
+        length = np.iinfo(np.intp).max
+        query_length = (length + 2) // 3
+        text = (
+            "Command line: [exonerate]\nHostname: [localhost]\n"
+            f"cigar: q 0 {query_length} . t 0 {length} + 1 M {length}\n"
+            "-- completed exonerate analysis\n"
+        )
+        alignment = Align.read(io.StringIO(text), "exonerate")
+        self.assertEqual(alignment.coordinates[:, -1].tolist(), [length, query_length])
+
     def test_unexpected_steps(self):
         """The cigar writer names the step sizes it cannot write as 'M'."""
         alignment = Align.Alignment(
