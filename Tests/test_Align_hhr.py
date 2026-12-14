@@ -140,7 +140,10 @@ class _HhrTestMixin:
                 self.assertEqual(record.id, label)
             offset = int(start) - 1
             self.assertEqual(len(record.seq), int(length))
-            self.assertEqual(record.seq.defined_ranges[0][0], offset)
+            sequence = "".join(row[2] for row in rows).replace("-", "")
+            end = offset + len(sequence)
+            self.assertEqual(record.seq.defined_ranges, ((offset, end),))
+            self.assertEqual(record.seq[offset:end], sequence)
 
             tracks = {
                 "Consensus": re.findall(rf"(?m)^{side} Consensus\s+\d+\s+(\S+)", hit),
