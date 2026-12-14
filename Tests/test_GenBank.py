@@ -11,6 +11,7 @@
 
 import copy
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -473,6 +474,23 @@ def _iter_genbank_records(path, parser):
     return records
 
 
+def _origin_sequences(path):
+    """Read just the numbered sequence lines from the GenBank fixtures."""
+    for record in re.split(r"^//\s*$", path.read_text(), flags=re.MULTILINE):
+        if record.strip():
+            lines = record.splitlines()
+            origin = next(
+                (i for i, line in enumerate(lines) if line.startswith("ORIGIN")), None
+            )
+            yield (
+                None
+                if origin is None
+                else "".join(
+                    "".join(line.split()[1:]) for line in lines[origin + 1 :]
+                ).upper()
+            )
+
+
 class TestRecordParser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -543,6 +561,10 @@ class TestRecordParser(unittest.TestCase):
                 self.assertEqual(first.accession, accession)
                 self.assertEqual(len(first.references), n_refs)
                 self.assertEqual(len(first.features), n_feats)
+                self.assertEqual(
+                    [record.sequence for record in records],
+                    [sequence or "" for sequence in _origin_sequences(path)],
+                )
 
     def test_record_parser_noref_details(self):
         """Verify full feature/qualifier structure on noref.gb."""
@@ -566,6 +588,22 @@ class TestRecordParser(unittest.TestCase):
                 ("/organism=", '"Homo sapiens"'),
                 ("/db_xref=", '"taxon:9606"'),
                 ("/map=", '"16"'),
+            ],
+        )
+
+    def test_record_parser_empty_note(self):
+        path = support.DATA / "GenBank" / "empty_feature_qualifier.gb"
+        (record,) = _iter_genbank_records(path, self.rec_parser)
+        notes = [
+            (qualifier.key, qualifier.value)
+            for qualifier in record.features[0].qualifiers
+            if qualifier.key.startswith("/note")
+        ]
+        self.assertEqual(
+            notes,
+            [
+                ("/note=", '"This is a correct note, the following one isn\'t"'),
+                ("/note", ""),
             ],
         )
 
@@ -745,12 +783,53 @@ class TestFeatureParser(unittest.TestCase):
                 self.assertEqual(len(first.annotations.get("references", [])), n_refs)
                 self.assertEqual(len(first.features), n_feats)
                 self.assertEqual(len(first.dbxrefs), n_dbxrefs)
-                if seq_prefix is None:
-                    with self.assertRaises(UndefinedSequenceError):
-                        str(first.seq)
-                else:
+                if seq_prefix is not None:
                     self.assertEqual(len(first.seq), seq_len)
                     self.assertTrue(str(first.seq).startswith(seq_prefix))
+                for record, expected in zip(
+                    records, _origin_sequences(path), strict=True
+                ):
+                    with self.subTest(record=record.id):
+                        if expected is None:
+                            with self.assertRaises(UndefinedSequenceError):
+                                str(record.seq)
+                        else:
+                            self.assertEqual(str(record.seq), expected)
+
+    def test_feature_parser_fixture_details(self):
+        """Check qualifiers and annotations that distinguish special-case fixtures."""
+        cases = {
+            "one_of.gb": ("segment", "1 of 6"),
+            "origin_line.gb": ("topology", "circular"),
+            "extra_keywords.gb": ("keywords", [""]),
+            "dbsource_wrap.gb": (
+                "db_source",
+                "swissprot: locus SCX3_BUTOC, accession P01485; class: standard."
+                " created: Jul 21, 1986. sequence updated: Jul 21, 1986. annotation"
+                " updated: Oct 16, 2001. xrefs: gi: gi: 69530 xrefs (non-sequence"
+                " databases): HSSP P01484, InterPro IPR003614, InterPro IPR002061,"
+                " InterPro IPR001219, Pfam PF00537, PRINTS PR00284, ProDom PD000908,"
+                " SMART SM00505",
+            ),
+        }
+        for filename, (key, expected) in cases.items():
+            with self.subTest(filename=filename):
+                path = support.DATA / "GenBank" / filename
+                (record,) = _iter_genbank_records(path, self.feat_parser)
+                self.assertEqual(record.annotations[key], expected)
+
+        path = support.DATA / "GenBank" / "empty_feature_qualifier.gb"
+        (record,) = _iter_genbank_records(path, self.feat_parser)
+        self.assertEqual(
+            record.features[0].qualifiers["note"],
+            ["This is a correct note, the following one isn't"],
+        )
+
+        path = support.DATA / "GenBank" / "NT_019265.gb"
+        (record,) = _iter_genbank_records(path, self.feat_parser)
+        contig = path.read_text().split("\nCONTIG", 1)[1].split("\n//", 1)[0]
+        self.assertEqual(record.annotations["contig"], "".join(contig.split()))
+        self.assertEqual(len(record.seq), 1250660)
 
     def test_feature_parser_noref_details(self):
         """Verify detailed SeqRecord annotations and feature formatting on noref.gb."""
@@ -774,6 +853,18 @@ qualifiers:
     Key: map, Value: ['16']
     Key: organism, Value: ['Homo sapiens']
 """,
+        )
+        gene = record.features[1]
+        self.assertEqual(
+            (gene.type, gene.location), ("gene", FeatureLocation(0, 1622, 1))
+        )
+        self.assertEqual(
+            list(gene.qualifiers.items()),
+            [
+                ("gene", ["DNCLI2"]),
+                ("note", ["LIC2"]),
+                ("db_xref", ["LocusID:1783"]),
+            ],
         )
         self.assertEqual(record.features[2].type, "CDS")
         self.assertEqual(record.features[2].qualifiers["protein_id"], ["NP_006132.1"])

@@ -5,6 +5,7 @@
 # as part of this package.
 """Test for the SwissProt parser on SwissProt files."""
 
+import re
 import unittest
 from io import StringIO
 
@@ -250,14 +251,34 @@ class TestSwissProt(unittest.TestCase):
             seqinfo,
         ) in self._FIXTURES:
             with self.subTest(filename=filename):
-                with open(support.DATA / "SwissProt" / filename) as handle:
-                    record = SwissProt.read(handle)
+                path = support.DATA / "SwissProt" / filename
+                record = SwissProt.read(path)
                 self.assertEqual(record.entry_name, entry_name)
                 self.assertEqual(record.data_class, data_class)
                 self.assertEqual(record.sequence_length, seq_len)
                 self.assertEqual(len(record.sequence), seq_len)
+                # Read the sequence block directly, excluding optional line counts.
+                lines = path.read_text().splitlines()
+                sequence = "".join(
+                    re.sub(r"[\s\d]", "", line)
+                    for line in lines
+                    if line.startswith("     ")
+                )
+                self.assertEqual(record.sequence, sequence)
+                seq_record = SeqIO.read(path, "swiss")
+                self.assertIsInstance(seq_record, SeqRecord)
+                self.assertEqual(
+                    (seq_record.id, seq_record.name), (primary_acc, entry_name)
+                )
+                self.assertEqual(str(seq_record.seq), sequence)
+                self.assertEqual(
+                    seq_record.description,
+                    " ".join(
+                        line[5:].strip() for line in lines if line.startswith("DE   ")
+                    ),
+                )
+                self.assertEqual(seq_record.annotations["molecule_type"], "protein")
                 # Secondary accessions and references must retain their file order.
-                lines = (support.DATA / "SwissProt" / filename).read_text().splitlines()
                 accessions = [
                     token.rstrip(";")
                     for line in lines
@@ -273,7 +294,45 @@ class TestSwissProt(unittest.TestCase):
                         if line.startswith("RN   ")
                     ],
                 )
+                # Extract the public reference fields from each source block.
+                references = re.split(r"^RN   ", "\n".join(lines), flags=re.MULTILINE)[
+                    1:
+                ]
+                for reference, block in zip(record.references, references, strict=True):
+                    with self.subTest(reference=reference.number):
+                        authors = re.findall(r"^R[AG]   (.*)$", block, re.MULTILINE)
+                        titles = re.findall(r"^RT   (.*)$", block, re.MULTILINE)
+                        title = "\n".join(titles).replace("-\n", "-").replace("\n", " ")
+                        self.assertEqual(
+                            reference.authors, " ".join(authors).rstrip(";")
+                        )
+                        self.assertEqual(
+                            reference.title,
+                            title.removesuffix(";").removeprefix('"').removesuffix('"'),
+                        )
+                        self.assertEqual(
+                            reference.location,
+                            " ".join(re.findall(r"^RL   (.*)$", block, re.MULTILINE)),
+                        )
+                        self.assertEqual(
+                            reference.positions,
+                            re.findall(r"^RP   (.*)$", block, re.MULTILINE),
+                        )
                 self.assertEqual(record.accessions[0], primary_acc)
+                self.assertEqual(seq_record.annotations["accessions"], accessions)
+                self.assertEqual(len(seq_record.features), n_feats)
+                for reference, seq_reference in zip(
+                    record.references,
+                    seq_record.annotations.get("references", []),
+                    strict=True,
+                ):
+                    self.assertEqual(seq_reference.authors, reference.authors)
+                    self.assertEqual(seq_reference.title, reference.title)
+                    self.assertEqual(seq_reference.journal, reference.location)
+                    self.assertEqual(
+                        seq_reference.pubmed_id,
+                        dict(reference.references).get("PubMed", ""),
+                    )
                 self.assertEqual(len(record.accessions), n_acc)
                 self.assertEqual(len(record.references), n_refs)
                 self.assertEqual(len(record.comments), n_comments)
@@ -292,7 +351,26 @@ class TestSwissProt(unittest.TestCase):
         self.assertEqual(record.taxonomy_id, ["9606"])
         self.assertEqual(record.protein_existence, 1)
         self.assertEqual(record.gene_name[0]["Name"], "TUSC3")
-        self.assertEqual(record.references[0].number, 1)
+        first, second, third = record.references[:3]
+        self.assertEqual(first.number, 1)
+        self.assertEqual(
+            first.authors, "Macgrogan D., Levy A., Bova G.S., Isaacs W.B., Bookstein R."
+        )
+        self.assertEqual(
+            first.title,
+            "Structure and methylation-associated silencing of a gene within a "
+            "homozygously deleted region of human chromosome band 8p22.",
+        )
+        self.assertEqual(
+            first.references, [("PubMed", "8661104"), ("DOI", "10.1006/geno.1996.0322")]
+        )
+        self.assertEqual(
+            second.title,
+            "Cloning of human full-length CDSs in BD Creator(TM) system donor vector.",
+        )
+        self.assertEqual(
+            third.title, "DNA sequence and analysis of human chromosome 8."
+        )
         self.assertEqual(
             record.references[0].positions,
             ["NUCLEOTIDE SEQUENCE [GENOMIC DNA / MRNA] (ISOFORMS 1 AND 2)."],

@@ -1117,6 +1117,35 @@ class ELinkTest(unittest.TestCase):
         self.assertGreater(len(url_set["ObjUrl"]), 0)
         self.assertIn("Url", url_set["ObjUrl"][0])
 
+    def test_elink_id_checklists(self):
+        for filename in ("elink7.xml", "elink8.xml"):
+            with self.subTest(filename=filename):
+                path = support.DATA / "Entrez" / filename
+                with path.open("rb") as stream:
+                    (record,) = Entrez.read(stream)
+                checklist = record["IdCheckList"]
+                source = ET.parse(path).find("./LinkSet/IdCheckList")
+                self.assertEqual(
+                    [(str(item), item.attributes) for item in checklist["Id"]],
+                    [(item.text, item.attrib) for item in source.findall("Id")],
+                )
+                self.assertEqual(
+                    [
+                        (entry["Id"], entry["LinkInfo"])
+                        for entry in checklist["IdLinkSet"]
+                    ],
+                    [
+                        (
+                            entry.findtext("Id"),
+                            [
+                                {field.tag: field.text for field in link}
+                                for link in entry.findall("LinkInfo")
+                            ],
+                        )
+                        for entry in source.findall("IdLinkSet")
+                    ],
+                )
+
 
 class ESpellTest(unittest.TestCase):
     """Tests for parsing XML output returned by ESpell."""
@@ -1152,6 +1181,12 @@ class EFetchTest(unittest.TestCase):
         )
         self.assertEqual(citation["PMID"], "12091962")
         self.assertEqual(citation["PMID"].attributes, {"Version": "1"})
+        self.assertEqual(
+            citation["DateCompleted"], {"Year": "1991", "Month": "01", "Day": "22"}
+        )
+        self.assertEqual(
+            citation["DateRevised"], {"Year": "2007", "Month": "11", "Day": "15"}
+        )
         article = citation["Article"]
         self.assertEqual(
             article["ArticleTitle"],
@@ -1278,6 +1313,24 @@ class EFetchTest(unittest.TestCase):
         self.assertEqual(len(rec["GBSeq_feature-table"]), 7)
         self.assertEqual(len(rec["GBSeq_references"]), 2)
         self.assertEqual(len(rec["GBSeq_sequence"]), 1136)
+
+    def test_nucleotide2(self):
+        """Read both TSeqSet records, including the sequence type attribute."""
+        path = support.DATA / "Entrez" / "nucleotide2.xml"
+        with path.open("rb") as stream:
+            records = Entrez.read(stream)
+        self.assertEqual(
+            [record["TSeq_accver"] for record in records], ["X60065.1", "CAA42669.1"]
+        )
+        for record, source in zip(records, ET.parse(path).getroot(), strict=True):
+            with self.subTest(accession=record["TSeq_accver"]):
+                self.assertEqual(
+                    record, {field.tag: field.text or "" for field in source}
+                )
+                self.assertEqual(record["TSeq_seqtype"].attributes, source[0].attrib)
+                self.assertEqual(
+                    len(record["TSeq_sequence"]), int(record["TSeq_length"])
+                )
 
     def test_protein(self):
         """Test parsing XML returned by EFetch, Protein database."""
