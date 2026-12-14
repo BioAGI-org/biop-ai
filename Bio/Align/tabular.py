@@ -143,12 +143,15 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             # BLAST
             metadata["Program"], metadata["Version"] = program, version
             self._final_prefix = "# BLAST processed "
+        # Each query has its own fields. A query with no hits may omit them.
+        self._fields = []
+        self._query_id = self._query_description = self._query_size = None
         for line in stream:
             line = line.strip()
             if not line.startswith("# "):
                 raise ValueError(f"Expected a '# ' header line, found:\n{line}")
             try:
-                prefix, value = line[2:].split(": ")
+                prefix, value = line[2:].split(": ", 1)
             except ValueError:
                 suffix = " hits found"
                 if not line.endswith(suffix):
@@ -157,6 +160,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                         f"'# N hits found', found:\n{line}"
                     ) from None
                 hits = int(line[2 : -len(suffix)])
+                if hits and not self._fields:
+                    raise ValueError("Missing Fields header for a query with hits")
                 break
             if prefix == "Query":
                 if metadata["Program"] == "FASTA":
@@ -170,7 +175,6 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                         )
                 else:
                     query_line = value
-                    self._query_size = None
                 try:
                     self._query_id, self._query_description = query_line.split(None, 1)
                 except ValueError:
@@ -182,22 +186,23 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 self._fields = value.split(", ")
             elif prefix == "RID":
                 metadata["RID"] = value
+        else:
+            raise ValueError("Unexpected end of file in tabular query header")
         self.metadata = metadata
 
     def _read_next_alignment(self, stream):
+        if self._final_prefix is None:
+            return
         for line in stream:
             line = line.rstrip()
-            if line.startswith("# "):
-                if line.startswith(self._final_prefix) and line.endswith(" queries"):
-                    del self._fields
-                    del self._query_id
-                    del self._query_description
-                    del self._query_size
-                    del self._final_prefix
-                    return
-                self._parse_header(stream, line)
-            else:
+            if not line.startswith("# "):
                 break
+            if line.startswith(self._final_prefix) and line.endswith(" queries"):
+                self._final_prefix = None
+                return
+            self._parse_header(stream, line)
+        else:
+            raise ValueError(f"Unexpected end of file before {self._final_prefix!r}")
         parsed, annotations, query_annotations, target_annotations = (
             self._parse_columns(line)
         )

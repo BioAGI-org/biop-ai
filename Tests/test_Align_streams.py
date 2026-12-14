@@ -399,6 +399,34 @@ class TestSeekableBehaviour(unittest.TestCase):
                     self.assertEqual(summarize(alignments), expected)
 
 
+class TestTabularStreams(unittest.TestCase):
+    """Query boundaries and end-of-file handling in tabular output."""
+
+    def test_zero_hits(self):
+        """Queries with no hits have no Fields line, even at end of file."""
+        text = (
+            "# BLASTN 2.13.0+\n# Query: q1\n# Database: db\n# 0 hits found\n"
+            "# BLAST processed 1 queries\n"
+        )
+        reader = Align.parse(StringIO(text), "tabular")
+        self.assertIsNone(next(reader, None))
+        self.assertIsNone(next(reader, None))
+        self.assertEqual(len(reader), 0)
+        self.assertEqual(reader[:].metadata["Database"], "db")
+
+    def test_query_description(self):
+        """A colon inside a query description belongs to the description."""
+        text = (
+            "# BLASTN 2.13.0+\n# Query: q1 sample: one\n# Database: db\n"
+            "# Fields: query id, subject id\n# 1 hits found\nq1\ts1\n"
+            "# BLAST processed 1 queries\n"
+        )
+        reader = Align.parse(StringIO(text), "tabular")
+        self.assertEqual(next(reader).query.description, "sample: one")
+        self.assertIsNone(next(reader, None))
+        self.assertIsNone(next(reader, None))
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)
