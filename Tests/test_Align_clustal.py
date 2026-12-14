@@ -4,6 +4,7 @@
 # as part of this package.
 """Tests for Bio.Align.clustal module."""
 
+import json
 import unittest
 from io import StringIO
 from tempfile import NamedTemporaryFile
@@ -16,14 +17,13 @@ from Bio.Align import substitution_matrices
 
 substitution_matrix = substitution_matrices.load("BLOSUM62")
 
-# (filename, expected_metadata, shape, ids, has_consensus, counts_or_None)
+# (filename, expected_metadata, shape, ids, counts_or_None)
 CLUSTAL_FIXTURES = [
     (
         "clustalw.aln",
         {"Program": "CLUSTAL", "Version": "1.81"},
         (2, 601),
         ["gi|4959044|gb|AAD34209.1|AF069", "gi|671626|emb|CAA85685.1|"],
-        True,
         (472, 64, 408, 129),
     ),
     (
@@ -40,7 +40,6 @@ CLUSTAL_FIXTURES = [
             "E_coli_GlnH",
             "HISJ_E_COLI",
         ],
-        True,
         None,
     ),
     (
@@ -48,7 +47,6 @@ CLUSTAL_FIXTURES = [
         {"Program": "MUSCLE", "Version": "3.8"},
         (3, 687),
         ["Test1seq", "AT3G20900.1-SEQ", "AT3G20900.1-CDS"],
-        True,
         None,
     ),
     (
@@ -56,7 +54,6 @@ CLUSTAL_FIXTURES = [
         {"Program": "Kalign", "Version": "2.0"},
         (2, 27),
         ["Test1seq", "AT3G20900"],
-        False,
         (26, 25, 1, 1),
     ),
     (
@@ -64,7 +61,6 @@ CLUSTAL_FIXTURES = [
         {"Program": "PROBCONS", "Version": "1.12"},
         (5, 101),
         ["plas_horvu", "plas_chlre", "plas_anava", "plas_proho", "azup_achcy"],
-        True,
         None,
     ),
 ]
@@ -85,6 +81,10 @@ class TestClustalReadingWriting(unittest.TestCase):
         with self.assertRaises(StopIteration):
             next(saved_alignments)
         self.assertEqual(len(alignment), len(saved_alignment))
+        self.assertEqual(
+            getattr(alignment, "column_annotations", {}),
+            getattr(saved_alignment, "column_annotations", {}),
+        )
         for i, (sequence, saved_sequence) in enumerate(
             zip(alignment.sequences, saved_alignment.sequences)
         ):
@@ -93,16 +93,21 @@ class TestClustalReadingWriting(unittest.TestCase):
             self.assertEqual(alignment[i], saved_alignment[i])
 
     def test_all_fixtures(self):
+        directory = support.DATA / "Clustalw"
+        # Exact rows and consensus text from the original fixture assertions.
+        expectations = json.loads(
+            (directory / "expected_alignment_content.json").read_text()
+        )
         for (
             filename,
             expected_meta,
             shape,
             ids,
-            has_cons,
             counts_exp,
         ) in CLUSTAL_FIXTURES:
             with self.subTest(filename=filename):
-                path = support.DATA / "Clustalw" / filename
+                path = directory / filename
+                expected = expectations[filename]
                 with Align.parse(path, "clustal") as alignments:
                     self.assertEqual(alignments.metadata, expected_meta)
                     alignment = next(alignments)
@@ -110,16 +115,19 @@ class TestClustalReadingWriting(unittest.TestCase):
                         next(alignments)
                 self.assertEqual(alignment.shape, shape)
                 self.assertEqual([s.id for s in alignment.sequences], ids)
-                self.assertEqual(hasattr(alignment, "column_annotations"), has_cons)
-                if has_cons:
-                    self.assertEqual(
-                        len(alignment.column_annotations["clustal_consensus"]),
-                        shape[1],
-                    )
+                consensus = getattr(alignment, "column_annotations", {}).get(
+                    "clustal_consensus"
+                )
+                self.assertEqual(consensus, expected["consensus"])
                 arr = np.array(alignment, "U")
                 self.assertEqual(arr.shape, shape)
-                for row in range(shape[0]):
-                    self.assertEqual("".join(arr[row]), alignment[row])
+                for row, text in enumerate(expected["rows"]):
+                    with self.subTest(row=row):
+                        self.assertEqual(alignment[row], text)
+                        self.assertEqual("".join(arr[row]), text)
+                        self.assertEqual(
+                            alignment.sequences[row].seq, text.replace("-", "")
+                        )
                 if counts_exp is not None:
                     counts = alignment.counts()
                     self.assertEqual(

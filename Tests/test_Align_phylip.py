@@ -4,6 +4,7 @@
 # license.  Please see the LICENSE file that should have been included
 # as part of this package.
 """Tests for Bio.Align.phylip module."""
+import json
 import unittest
 from io import StringIO
 from tempfile import NamedTemporaryFile
@@ -82,9 +83,17 @@ class TestPhylipReading(unittest.TestCase):
         )
 
     def test_all_fixtures(self):
+        directory = support.DATA / "Phylip"
+        # The original fixture assertions supply the expanded gapped rows,
+        # including the files that use dots to copy letters from the first row.
+        expectations = json.loads(
+            (directory / "expected_alignment_content.json").read_text()
+        )
+        canonical = {right: left for left, right in EQUIVALENT_PAIRS}
         for filename, shape, ids in PHYLIP_FIXTURES:
             with self.subTest(filename=filename):
-                path = support.DATA / "Phylip" / filename
+                path = directory / filename
+                expected_rows = expectations[canonical.get(filename, filename)]
                 with Align.parse(path, "phylip") as alignments:
                     alignment = next(alignments)
                     with self.assertRaises(StopIteration):
@@ -93,8 +102,18 @@ class TestPhylipReading(unittest.TestCase):
                 self.assertEqual([s.id for s in alignment.sequences], ids)
                 arr = np.array(alignment, "U")
                 self.assertEqual(arr.shape, shape)
-                for i in range(shape[0]):
-                    self.assertEqual("".join(arr[i]), alignment[i])
+                for row, text in enumerate(expected_rows):
+                    with self.subTest(row=row):
+                        self.assertEqual(alignment[row], text)
+                        self.assertEqual("".join(arr[row]), text)
+                        self.assertEqual(
+                            alignment.sequences[row].seq, text.replace("-", "")
+                        )
+                expected_text = f"{shape[0]} {shape[1]}\n" + "".join(
+                    f"{name:10}{row}\n"
+                    for name, row in zip(ids, expected_rows, strict=True)
+                )
+                self.assertEqual(format(alignment, "phylip"), expected_text)
                 self.check_reading_writing(path)
 
     def test_equivalent_pairs(self):

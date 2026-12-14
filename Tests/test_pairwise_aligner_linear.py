@@ -1414,6 +1414,8 @@ class TestInterrupt(unittest.TestCase):
     def setUpClass(cls):
         rng = random.Random(3000)
         cls.seqs = (random_dna(rng, 3000), random_dna(rng, 3000))
+        # A short local alignment of random sequences may finish before the
+        # third 1 ms timer tick. The repeat gives two long local paths.
         block = random_dna(rng, 2000)
         mutated = "".join(
             rng.choice("ACGT") if rng.random() < 0.15 else c for c in block
@@ -1435,6 +1437,9 @@ class TestInterrupt(unittest.TestCase):
             yield
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
+            # Discard SIGALRM still pending for another thread, such as a
+            # pytest-xdist worker's. Restoring the default first could end
+            # the process.
             signal.signal(signal.SIGALRM, signal.SIG_IGN)
             signal.signal(signal.SIGALRM, previous)
 

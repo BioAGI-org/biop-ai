@@ -5,6 +5,7 @@
 # as part of this package.
 """Tests for Bio.Align.emboss module."""
 
+import json
 import unittest
 from io import StringIO
 from tempfile import NamedTemporaryFile
@@ -295,8 +296,6 @@ class TestEmboss(unittest.TestCase):
             start_ends,
         )
         self.assertAlmostEqual(alignment.annotations["Score"], score)
-        ncols = shape[1]
-        self.assertEqual(len(alignment.column_annotations["emboss_consensus"]), ncols)
         arr = np.array(alignment, "U")
         self.assertEqual(arr.shape, shape)
         for row in range(2):
@@ -311,18 +310,32 @@ class TestEmboss(unittest.TestCase):
         self.assertEqual(alignment.annotations["Gaps"], gaps)
 
     def test_all_fixtures(self):
+        directory = support.DATA / "Emboss"
+        expectations = json.loads(
+            (directory / "expected_alignment_content.json").read_text()
+        )
         for filename, expected_meta, expected_records in EMBOSS_FIXTURES:
             with self.subTest(filename=filename):
-                path = support.DATA / "Emboss" / filename
+                path = directory / filename
+                expected = expectations[filename]
                 with Align.parse(path, "emboss") as alignments:
                     for key, value in expected_meta.items():
                         self.assertEqual(alignments.metadata[key], value)
+                    self.assertEqual(
+                        alignments.metadata.get("Command line"),
+                        expected["command_line"],
+                    )
                     records = list(alignments)
                     with self.assertRaises(StopIteration):
                         next(alignments)
                 self.assertEqual(len(records), len(expected_records))
-                for alignment, expected in zip(records, expected_records):
-                    self._assert_alignment_invariants(alignment, *expected)
+                for alignment, invariants, consensus in zip(
+                    records, expected_records, expected["consensus"], strict=True
+                ):
+                    self._assert_alignment_invariants(alignment, *invariants)
+                    self.assertEqual(
+                        alignment.column_annotations["emboss_consensus"], consensus
+                    )
 
     def test_representative_details(self):
         # water.txt: coordinates, consensus, and BLOSUM62 counts
