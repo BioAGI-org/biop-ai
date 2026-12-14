@@ -932,8 +932,10 @@ def _nn_initiation(tmp_seq, nn_table, check):
     delta_s += nn_table[gc_key][1]
     # Penalty if 5' end is T (either strand)
     n_5t = tmp_seq.startswith("T") + tmp_seq.endswith("A")
-    delta_h += nn_table["init_5T/A"][0] * n_5t
-    delta_s += nn_table["init_5T/A"][1] * n_5t
+    if n_5t:
+        penalty_h, penalty_s = nn_table["init_5T/A"]
+        delta_h += penalty_h * n_5t
+        delta_s += penalty_s * n_5t
     # Terminal A/T and G/C basepairs
     ends = tmp_seq[0] + tmp_seq[-1]
     at_count = ends.count("A") + ends.count("T")

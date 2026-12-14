@@ -995,6 +995,7 @@ def write(records, destination, fmt="XML"):
      - fmt         - string describing the file format to write
                      (case-insensitive).
                      Currently, only "XML" and "XML2" are accepted.
+                     Legacy XML records cannot be written as XML2.
 
     Returns the number of records written (as an integer).
     """
@@ -1002,6 +1003,10 @@ def write(records, destination, fmt="XML"):
     if fmt == "XML":
         Writer = _writers.XMLWriter
     elif fmt == "XML2":
+        # Only legacy XML has a top-level query. Its numbered iterations
+        # and hit descriptions cannot be emitted as XML2 search records.
+        if hasattr(records, "query"):
+            raise ValueError("Cannot write legacy XML records as XML2")
         Writer = _writers.XML2Writer
     else:
         raise ValueError(f"Unknown format {fmt}; expected 'XML' or 'XML2'")
