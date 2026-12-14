@@ -7,8 +7,16 @@
 from tempfile import NamedTemporaryFile
 from tempfile import TemporaryFile
 
-import numpy as np
 import support
+
+try:
+    import numpy as np
+except ImportError:
+    from Bio import MissingPythonDependencyError
+
+    raise MissingPythonDependencyError(
+        "Install numpy to run the alignment format tests."
+    ) from None
 
 from Bio import Align
 from Bio import SeqIO

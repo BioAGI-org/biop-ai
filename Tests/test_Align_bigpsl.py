@@ -16,6 +16,7 @@ from Bio import Align
 from Bio import SeqIO
 from Bio.Seq import Seq
 from Bio.SeqFeature import BeforePosition
+from Bio.SeqFeature import CompoundLocation
 from Bio.SeqFeature import ExactPosition
 from Bio.SeqFeature import SeqFeature
 from Bio.SeqFeature import SimpleLocation
@@ -90,11 +91,25 @@ class TestAlign_dna(unittest.TestCase):
         psl_path = support.DATA / "Blat" / f"psl_{dataset}.psl"
         with Align.parse(psl_path, "psl") as ref_stream:
             ref_records = list(ref_stream)
+        with SeqIO.parse(support.DATA / "Blat" / "fasta_34.fa", "fasta") as records:
+            query_sequences = {record.id: record.seq for record in records}
+        target_sizes = {}
+        intervals = set()
+        for line in psl_path.read_text().splitlines():
+            fields = line.split()
+            if fields and fields[0].isdigit():
+                target, size, start, end = fields[13:17]
+                target_sizes[target] = int(size)
+                intervals.add((target, int(start), int(end)))
 
         def check(alignments):
             self.assertEqual(alignments.declaration, Align.bigpsl.declaration)
             self.assertEqual(len(alignments), expected_count)
             self.assertEqual(len(ref_records), expected_count)
+            self.assertEqual(
+                [(t.id, len(t)) for t in alignments.targets],
+                sorted(target_sizes.items()),
+            )
             pairs = align_tests_common.sorted_alignment_pairs(alignments, ref_records)
             for idx, (bb_aln, ref_aln) in enumerate(pairs):
                 align_tests_common.assert_psl_alignment_equal(
@@ -102,10 +117,18 @@ class TestAlign_dna(unittest.TestCase):
                 )
                 self.assertEqual(bb_aln.score, 1000)
                 self.assertEqual(bb_aln.itemRgb, "0")
+                self.assertEqual(bb_aln.query.seq, query_sequences[bb_aln.query.id])
+                target_start, target_end = map(int, bb_aln.coordinates[0, [0, -1]])
+                self.assertIn(
+                    (bb_aln.target.id, bb_aln.thickStart, bb_aln.thickEnd), intervals
+                )
+                self.assertEqual(
+                    (bb_aln.thickStart, bb_aln.thickEnd), (target_start, target_end)
+                )
 
         with Align.parse(bb_path, "bigpsl") as alignments:
             check(alignments)
-        align_tests_common.check_binary_roundtrip(bb_path, "bigpsl", check)
+        align_tests_common.check_binary_roundtrip(bb_path, "bigpsl", check, fa=True)
 
     def test_psl_34_001(self):
         """Test reading and writing psl_34_001.psl.bb."""
@@ -242,6 +265,27 @@ class TestAlign_bigpsl(unittest.TestCase):
                 )
             ],
         )
+        expected_joins = {
+            "mAL137714": [(168, 318), (311, 704), (940, 1273), (3005, 3209)],
+            "mBX537637": [(240, 432), (431, 1166), (1165, 1591)],
+        }
+        by_query = {record.query.id: record.query for record in records}
+        for name, parts in expected_joins.items():
+            with self.subTest(query=name):
+                self.assertEqual(
+                    by_query[name].features,
+                    [
+                        SeqFeature(
+                            CompoundLocation(
+                                [
+                                    SimpleLocation(start, end, strand=1)
+                                    for start, end in parts
+                                ]
+                            ),
+                            type="CDS",
+                        )
+                    ],
+                )
         return records
 
     def test_reading(self):

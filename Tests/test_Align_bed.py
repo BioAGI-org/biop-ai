@@ -55,7 +55,7 @@ class TestAlign_dna_rna(unittest.TestCase):
                     ],
                     [179, 152, 116, 116, 99, 99, 43, 43, 0],
                 ],
-                (179, 172, 7, 1532),
+                (179, 0, 0, 1532),
             ),
             (
                 "NR_111921.1",
@@ -85,7 +85,7 @@ class TestAlign_dna_rna(unittest.TestCase):
                     ],
                     [0, 28, 28, 45, 45, 121, 127, 127, 203],
                 ],
-                (203, 162, 41, 5204),
+                (203, 0, 0, 5204),
             ),
         ]
         for query_id, score, shape, coords, counts_tuple in expected:
@@ -95,11 +95,13 @@ class TestAlign_dna_rna(unittest.TestCase):
             self.assertEqual(alignment.score, score)
             self.assertEqual(alignment.shape, shape)
             self.assertTrue(np.array_equal(alignment.coordinates, np.array(coords)))
-            alignment.target.seq = self.dna
-            alignment.query.seq = self.rna[alignment.query.id]
-            if query_id in ("NR_046654.1", "NR_111921.1"):
+            # BED does not retain insertions in the modified RNA sequences,
+            # so the original RNA cannot be attached to those rows.
+            if not query_id.endswith("_modified"):
+                alignment.target.seq = self.dna
+                alignment.query.seq = self.rna[query_id]
                 self.assertEqual(alignment.substitutions.alphabet, "ACGTacgt")
-                align_tests_common.assert_counts_summary(self, alignment, *counts_tuple)
+            align_tests_common.assert_counts_summary(self, alignment, *counts_tuple)
         self.assertRaises(StopIteration, next, alignments)
 
     def test_reading(self):
