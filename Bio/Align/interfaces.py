@@ -146,16 +146,30 @@ class AlignmentIterator(AlignmentsAbstractBaseClass):
                     "the number of alignments in a stream that cannot seek "
                     "is unknown until all of them have been read"
                 ) from None
-            index = self._index
-            self.rewind()
-            length = 0
-            for alignment in self:
-                length += 1
-            self.rewind()
-            while self._index < index:
-                next(self)
-            self._len = length
+            length = self._read_all()
         return length
+
+    def _read_all(self, alignments=None):
+        """Count records, optionally saving them and their header (PRIVATE)."""
+        index = self._index
+        self.rewind()
+        try:
+            if alignments is not None:
+                # Only the parser knows how to read its header. Keep its public
+                # fields before a later record can start a new query header.
+                for name, value in vars(self).items():
+                    if name != "source" and not name.startswith("_"):
+                        setattr(alignments, name, value)
+            # iter(self) would rewind again, and extend(self) may call len(self).
+            while (alignment := next(self, None)) is not None:
+                if alignments is not None:
+                    alignments.append(alignment)
+            self._len = self._index
+            return self._len
+        finally:
+            self.rewind()
+            for _ in range(index):
+                next(self)
 
     def __enter__(self):
         return self
@@ -173,6 +187,7 @@ class AlignmentIterator(AlignmentsAbstractBaseClass):
         """Return the alignments as an Alignments object (which inherits from list).
 
         Only an index of the form [:] (i.e., a full slice) is supported.
+        The stream must support seeking.
         The file stream is returned to its zero position, and the file header
         is read and stored in an Alignments object. Next, we iterate over the
         alignments and store them in the Alignments object.  The iterator
@@ -217,22 +232,12 @@ class AlignmentIterator(AlignmentsAbstractBaseClass):
         """
         if index != slice(None, None, None):
             raise KeyError("only [:] (a full slice) can be used as the index")
-        read_header = type(self)._read_header
-        index = self._index
+        if not _can_seek(self._stream):
+            raise io.UnsupportedOperation(
+                "cannot take a full slice of a stream that does not support seeking"
+            )
         alignments = Alignments()
-        stream = self._stream
-        stream.seek(0)
-        # Read the header information and store it on the new alignments object:
-        read_header(alignments, stream)
-        # Rewind the iterator to initialize it correctly for iteration:
-        self.rewind()
-        alignments.extend(self)
-        # May as well store the number of alignments while we are at it:
-        self._len = self._index
-        # Return the alignments iterator to its original position:
-        self.rewind()
-        while self._index < index:
-            next(self)
+        self._read_all(alignments)
         return alignments
 
     def _read_header(self, stream):
