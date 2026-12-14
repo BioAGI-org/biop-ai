@@ -6,6 +6,7 @@
 
 import io
 import json
+import re
 import unittest
 from tempfile import NamedTemporaryFile
 from typing import ClassVar
@@ -31,6 +32,7 @@ class _HhrTestMixin:
     def check_hhr_alignments(
         self,
         alignments,
+        path,
         expected_metadata,
         expected_count,
         expected_query_id,
@@ -45,15 +47,14 @@ class _HhrTestMixin:
         self.assertEqual(len(alignments), expected_count)
 
         parsed = []
-        for alignment in alignments:
+        hits = re.split(r"(?m)^>", path.read_text())[1:]
+        for alignment, hit in zip(alignments, hits, strict=True):
             self.assertEqual(len(alignment), 2)
             self.assertEqual(alignment.query.id, expected_query_id)
             self.assertEqual(
                 len(alignment.query.seq), expected_metadata["Match_columns"]
             )
-            self.assertTrue(alignment.target.id)
-            self.assertIn("hmm_name", alignment.target.annotations)
-            self.assertIn("hmm_description", alignment.target.annotations)
+            self.check_hit_content(alignment, hit)
 
             tlen = len(alignment.target.seq)
             qlen = len(alignment.query.seq)
@@ -118,6 +119,40 @@ class _HhrTestMixin:
                 for attr, val in spec["counts"].items():
                     self.assertEqual(getattr(counts, attr), val)
         return parsed
+
+    def check_hit_content(self, alignment, hit):
+        """Read the expected labels and tracks directly from this fixture hit."""
+        title, *lines = hit.splitlines()
+        name, description = title.rstrip().split(None, 1)
+        self.assertEqual(alignment.target.annotations["hmm_name"], name)
+        self.assertEqual(alignment.target.annotations["hmm_description"], description)
+        column_scores = "".join(line.strip() for line in lines if line.startswith(" "))
+        self.assertEqual(alignment.column_annotations["column score"], column_scores)
+
+        for side, record in (("Q", alignment.query), ("T", alignment.target)):
+            rows = re.findall(
+                rf"(?m)^{side} (?!Consensus |ss_)"
+                r"(\S+)\s+(\d+)\s+(\S+)\s+\d+\s+\((\d+)\)",
+                hit,
+            )
+            label, start, _, length = rows[0]
+            if side == "T":
+                self.assertEqual(record.id, label)
+            offset = int(start) - 1
+            self.assertEqual(len(record.seq), int(length))
+            self.assertEqual(record.seq.defined_ranges[0][0], offset)
+
+            tracks = {
+                "Consensus": re.findall(rf"(?m)^{side} Consensus\s+\d+\s+(\S+)", hit),
+                "ss_pred": re.findall(rf"(?m)^{side} ss_pred[ 	]+(\S+)", hit),
+                "ss_dssp": re.findall(rf"(?m)^{side} ss_dssp[ 	]+(\S+)", hit),
+            }
+            for key, pieces in tracks.items():
+                if side == "T" or pieces:
+                    expected = (" " * offset + "".join(pieces).replace("-", "")).ljust(
+                        int(length)
+                    )
+                    self.assertEqual(record.letter_annotations[key], expected, key)
 
 
 class TestConfidence(unittest.TestCase):
@@ -207,6 +242,7 @@ class Align_hhr_2uvo_hhblits(_HhrTestMixin, unittest.TestCase):
     def _check(self, alignments):
         parsed = self.check_hhr_alignments(
             alignments,
+            self.path,
             self.METADATA,
             32,
             "2UVO:A|PDBID|CHAIN|SEQUENCE",
@@ -315,6 +351,7 @@ class Align_hhr_2uvo_hhsearch(_HhrTestMixin, unittest.TestCase):
         with Align.parse(self.path, "hhr") as alignments:
             self.check_hhr_alignments(
                 alignments,
+                self.path,
                 self.METADATA,
                 32,
                 "2UVO:A|PDBID|CHAIN|SEQUENCE",
@@ -370,6 +407,7 @@ class Align_hhr_allx(_HhrTestMixin, unittest.TestCase):
         with Align.parse(self.path, "hhr") as alignments:
             parsed = self.check_hhr_alignments(
                 alignments,
+                self.path,
                 self.METADATA,
                 10,
                 "Only X amino acids",
@@ -536,6 +574,7 @@ class Align_hhr_server_and_pfam(_HhrTestMixin, unittest.TestCase):
         with Align.parse(path, "hhr") as alignments:
             self.check_hhr_alignments(
                 alignments,
+                path,
                 metadata,
                 8,
                 "4P79:A|PDBID|CHAIN|SEQUENCE",
@@ -601,6 +640,7 @@ class Align_hhr_server_and_pfam(_HhrTestMixin, unittest.TestCase):
         with Align.parse(path, "hhr") as alignments:
             self.check_hhr_alignments(
                 alignments,
+                path,
                 metadata,
                 29,
                 "4Y9H:A|PDBID|CHAIN|SEQUENCE",
@@ -703,6 +743,7 @@ class Align_hhr_server_and_pfam(_HhrTestMixin, unittest.TestCase):
         with Align.parse(path, "hhr") as alignments:
             self.check_hhr_alignments(
                 alignments,
+                path,
                 metadata,
                 34,
                 "sp|Q9BSU1|CP070_HUMAN UPF0183 protein C16orf70 OS=Homo sapiens OX=9606 GN=C16orf70 PE=1 SV=1",
@@ -759,6 +800,7 @@ class Align_hhr_server_and_pfam(_HhrTestMixin, unittest.TestCase):
         with Align.parse(path, "hhr") as alignments:
             parsed = self.check_hhr_alignments(
                 alignments,
+                path,
                 metadata,
                 16,
                 "sp|Q9BSU1|CP070_HUMAN UPF0183 protein C16orf70 OS=Homo sapiens OX=9606 GN=C16orf70 PE=1 SV=1",

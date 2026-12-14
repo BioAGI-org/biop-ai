@@ -101,6 +101,20 @@ class _FastaTabularMixin:
             if "counts_positives" in spec:
                 self.assertEqual(counts.positives, spec["counts_positives"])
 
+    def check_btop_and_cigar_coordinates(self, sequence_type):
+        directory = support.DATA / "Fasta"
+        with (
+            Align.parse(directory / f"{sequence_type}_m8CB.txt", "tabular") as btop,
+            Align.parse(directory / f"{sequence_type}_m8CC.txt", "tabular") as cigar,
+        ):
+            # Tied protein hits can occur in a different order in the two files.
+            def key(hit):
+                return hit.query.id, hit.target.id
+
+            for a, b in zip(sorted(btop, key=key), sorted(cigar, key=key), strict=True):
+                self.assertEqual(key(a), key(b))
+                np.testing.assert_array_equal(a.coordinates, b.coordinates)
+
 
 class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
     query = Seq(
@@ -241,6 +255,8 @@ class TestFastaProtein(_FastaTabularMixin, unittest.TestCase):
                 substitution_matrix,
             )
 
+        self.check_btop_and_cigar_coordinates("protein")
+
 
 class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
     query = Seq(
@@ -312,17 +328,7 @@ class TestFastaNucleotide(_FastaTabularMixin, unittest.TestCase):
         with Align.parse(path, "tabular") as alignments:
             self.check_fasta_alignments(alignments, metadata, "pGT875", path)
 
-        # BTOP (m8CB) and CIGAR (m8CC) must yield identical IDs and coordinates
-        with (
-            Align.parse(
-                support.DATA / "Fasta" / "nucleotide_m8CB.txt", "tabular"
-            ) as m8cb,
-            Align.parse(path, "tabular") as m8cc,
-        ):
-            for a, b in zip(m8cb, m8cc):
-                self.assertEqual(a.target.id, b.target.id)
-                self.assertEqual(a.query.id, b.query.id)
-                self.assertTrue(np.array_equal(a.coordinates, b.coordinates))
+        self.check_btop_and_cigar_coordinates("nucleotide")
 
 
 class TestFastaBasic(unittest.TestCase):
