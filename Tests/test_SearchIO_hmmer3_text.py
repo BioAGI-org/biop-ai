@@ -483,6 +483,32 @@ class Hmmer3TextCases(unittest.TestCase):
         self.assertIn("CS", globin_hsp.aln_annotation)
         self.assertEqual(len(globin_hsp.query), len(globin_hsp.aln_annotation["CS"]))
 
+    def test_hmmsearch_and_phmmer_annotations(self):
+        """Check search descriptions and domain details in both programs."""
+        qr = next(parse(get_file("text_30_hmmsearch_004.out"), FMT))
+        self.assertEqual("PF00069.17", qr.accession)
+        self.assertEqual("Protein kinase domain", qr.description)
+        hit = qr[0]
+        self.assertEqual(
+            "Ribosomal protein S6 kinase alpha-2 OS=Mus musculus GN=Rps6ka2 PE=2 SV=1",
+            hit.description,
+        )
+        self.assertEqual(
+            [(4.6e-75, (58, 318)), (1.5e-77, (414, 672))],
+            [(hsp.evalue_cond, (hsp.env_start, hsp.env_end)) for hsp in hit],
+        )
+
+        qr = next(parse(get_file("text_31b2_phmmer_001.out"), FMT))
+        hit = qr[0]
+        self.assertEqual(
+            "Putative transcription factor 001R OS=Frog virus 3 (isolate Goorha) GN=FV3-001R PE=4 SV=1",
+            hit.description,
+        )
+        self.assertEqual(
+            (1.4, 3e-181, (0, 256)),
+            (hit[0].bias, hit[0].evalue_cond, (hit[0].env_start, hit[0].env_end)),
+        )
+
     def test_30_hmmscan_001_truncated_hit_table(self):
         """Parsing hmmscan 3.0 (text_30_hmmscan_001) cut off in a hit table."""
         with open(get_file("text_30_hmmscan_001.out")) as handle:

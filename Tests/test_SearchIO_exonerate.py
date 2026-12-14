@@ -504,12 +504,14 @@ class ExonerateVulgarCases(_ExonerateCheckMixin, unittest.TestCase):
                 213,
                 (1, 1),
                 [(0, 93), (94, 127), (127, 139), (139, 160)],
+                [(465, 558), (558, 591), (593, 605), (609, 630)],
                 " C 93 93 F 1 0 C 33 33 F 0 2 C 12 12 F 0 4 C 21 21",
             ),
             (
                 fs[0][0].score,
                 (fs[0][0][0].query_strand, fs[0][0][0].hit_strand),
                 fs[0][0].query_range_all,
+                fs[0][0].hit_range_all,
                 fs[0][0].vulgar_comp,
             ),
         )
@@ -518,12 +520,14 @@ class ExonerateVulgarCases(_ExonerateCheckMixin, unittest.TestCase):
                 201,
                 (-1, -1),
                 [(95, 158), (1, 94)],
+                [(559, 628), (466, 559)],
                 " C 24 24 G 0 6 C 39 39 F 1 0 C 93 93",
             ),
             (
                 fs[0][1].score,
                 (fs[0][1][0].query_strand, fs[0][1][0].hit_strand),
                 fs[0][1].query_range_all,
+                fs[0][1].hit_range_all,
                 fs[0][1].vulgar_comp,
             ),
         )

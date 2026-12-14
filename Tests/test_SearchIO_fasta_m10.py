@@ -316,7 +316,7 @@ class FastaM10Cases(unittest.TestCase):
             with self.subTest(filename=filename, q_idx=q_idx):
                 qresults = list(parse(get_file(filename), FMT))
                 self.assertEqual(n_qr, len(qresults))
-                self.check_scores(filename, qresults)
+                self.check_hsp_statistics(filename, qresults)
                 for qr in qresults:
                     for hit in qr:
                         self.assertEqual(qr.id, hit.query_id)
@@ -350,8 +350,8 @@ class FastaM10Cases(unittest.TestCase):
                         ),
                     )
 
-    def check_scores(self, filename, qresults):
-        """Compare all score pairs, grouping repeated hits on opposite strands."""
+    def check_hsp_statistics(self, filename, qresults):
+        """Compare scores and identity, grouping repeated hits on opposite strands."""
         expected = {}
         for line in get_file(filename).read_text().splitlines():
             if line.startswith(">>>"):
@@ -361,10 +361,16 @@ class FastaM10Cases(unittest.TestCase):
             elif re.match(r"; \w+_bits:", line):
                 bits = float(line.split()[-1])
             elif re.match(r"; \w+_expect:", line):
-                pair = (bits, float(line.split()[-1]))
-                expected.setdefault((query_id, hit_id), []).append(pair)
+                evalue = float(line.split()[-1])
+            elif re.match(r"; \w+_ident:", line):
+                identity = float(line.split()[-1]) * 100
+                expected.setdefault((query_id, hit_id), []).append(
+                    (bits, evalue, identity)
+                )
         actual = {
-            (query.id, hit.id): [(hsp.bitscore, hsp.evalue) for hsp in hit]
+            (query.id, hit.id): [
+                (hsp.bitscore, hsp.evalue, hsp.ident_pct) for hsp in hit
+            ]
             for query in qresults
             for hit in query
         }
