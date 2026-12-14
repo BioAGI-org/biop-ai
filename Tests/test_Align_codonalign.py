@@ -805,6 +805,12 @@ dna               3 AAAAAAAAAAAATTT 18
             codon_align(protein_alignment, records)
 
 
+def read_mapped_coordinates(name):
+    """Load the reference mapall coordinate matrix for a fixture."""
+    path = support.DATA / "codonalign" / f"{name}_mapped_coordinates.txt"
+    return np.loadtxt(path, dtype=np.intp)
+
+
 class TestBuildAndIO(unittest.TestCase):
     def _check_codon_build(
         self,
@@ -812,7 +818,7 @@ class TestBuildAndIO(unittest.TestCase):
         nucl_file,
         expected_coords,
         expected_mapped_shape,
-        expected_mapped_coords=None,
+        expected_mapped_coords,
         indexed=False,
     ):
         aligner = CodonAligner()
@@ -833,7 +839,7 @@ class TestBuildAndIO(unittest.TestCase):
                 for (protein_record, nucleotide_record), (
                     expected_id,
                     coords,
-                ) in zip(pairs, expected_coords):
+                ) in zip(pairs, expected_coords, strict=True):
                     self.assertEqual(protein_record.id, expected_id)
                     self.assertEqual(nucleotide_record.id, protein_record.id)
                     alignments = aligner.align(protein_record, nucleotide_record)
@@ -858,7 +864,10 @@ class TestBuildAndIO(unittest.TestCase):
                         coords,
                     ),
                 ) in zip(
-                    protein_alignment.sequences, nucleotide_records, expected_coords
+                    protein_alignment.sequences,
+                    nucleotide_records,
+                    expected_coords,
+                    strict=True,
                 ):
                     self.assertEqual(protein_record.id, expected_id)
                     self.assertEqual(nucleotide_record.id, protein_record.id)
@@ -872,10 +881,7 @@ class TestBuildAndIO(unittest.TestCase):
                 mapped = protein_alignment.mapall(codon_alignments)
 
         self.assertEqual(mapped.shape, expected_mapped_shape)
-        if expected_mapped_coords is not None:
-            self.assertTrue(
-                np.array_equal(mapped.coordinates, np.array(expected_mapped_coords))
-            )
+        np.testing.assert_array_equal(mapped.coordinates, expected_mapped_coords)
         return codon_alignments, mapped
 
     def test1(self):
@@ -917,6 +923,7 @@ class TestBuildAndIO(unittest.TestCase):
                 ("ENSG00000176953:ENST00000320805", [[0, 419], [0, 1257]]),
             ],
             expected_mapped_shape=(3, 3444),
+            expected_mapped_coords=read_mapped_coordinates("pro2"),
         )
 
     def test3(self):
@@ -933,7 +940,12 @@ class TestBuildAndIO(unittest.TestCase):
             ("isotig12566", [[0, 796], [0, 2388]]),
         ]
         self._check_codon_build(
-            "pro3.aln", "nucl3.fa", expected, (10, 3366), indexed=True
+            "pro3.aln",
+            "nucl3.fa",
+            expected,
+            (10, 3366),
+            read_mapped_coordinates("pro3_pro4"),
+            indexed=True,
         )
 
     def test4(self):
@@ -950,7 +962,12 @@ class TestBuildAndIO(unittest.TestCase):
             ("isotig12566", [[0, 796], [0, 2388]]),
         ]
         self._check_codon_build(
-            "pro4.aln", "nucl4.fa", expected, (10, 3366), indexed=True
+            "pro4.aln",
+            "nucl4.fa",
+            expected,
+            (10, 3366),
+            read_mapped_coordinates("pro3_pro4"),
+            indexed=True,
         )
 
     def test5(self):
@@ -1348,7 +1365,7 @@ class Test_dn_ds(unittest.TestCase):
         try:
             codon_alignments = []
             for protein_record, (pid, nid, coords) in zip(
-                protein_alignment.sequences, pairs
+                protein_alignment.sequences, pairs, strict=True
             ):
                 self.assertEqual(protein_record.id, pid)
                 alignments = aligner.align(protein_record, nucleotide_records[nid])
@@ -1357,7 +1374,12 @@ class Test_dn_ds(unittest.TestCase):
                 self.assertTrue(np.array_equal(alignment.coordinates, np.array(coords)))
                 codon_alignments.append(alignment)
             alignment = protein_alignment.mapall(codon_alignments)
-            self.assertEqual(alignment.shape[0], 6)
+            np.testing.assert_array_equal(
+                alignment.coordinates, read_mapped_coordinates("egfr")
+            )
+            clustal_path = support.DATA / "codonalign" / "egfr_mapped.aln"
+            expected_clustal = clustal_path.read_text() + "\n\n"
+            self.assertEqual(format(alignment, "clustal"), expected_clustal)
             pairwise_alignment = alignment[:2]
             dN, dS = calculate_dn_ds(pairwise_alignment, method="NG86")
             self.assertAlmostEqual(dN, 0.0209, places=4)

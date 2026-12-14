@@ -65,29 +65,89 @@ def _check_counts(
     internal_del=0,
     right_ins=0,
     right_del=0,
+    internal_insertion_opens=1,
+    internal_deletion_opens=1,
 ):
     test.assertEqual(counts.aligned, aligned)
     test.assertEqual(counts.identities, identities)
     test.assertEqual(counts.mismatches, mismatches)
     test.assertEqual(counts.gaps, gaps)
-    test.assertEqual(counts.left_insertions, left_ins)
-    test.assertEqual(counts.left_deletions, left_del)
-    test.assertEqual(counts.internal_insertions, internal_ins)
-    test.assertEqual(counts.internal_deletions, internal_del)
-    test.assertEqual(counts.right_insertions, right_ins)
-    test.assertEqual(counts.right_deletions, right_del)
+    # Each nonempty group represents one gap run unless the fixture specifies
+    # separate internal runs. The remaining bases are extensions.
+    for field, total, opens in (
+        ("left_insertions", left_ins, 1),
+        ("left_deletions", left_del, 1),
+        ("internal_insertions", internal_ins, internal_insertion_opens),
+        ("internal_deletions", internal_del, internal_deletion_opens),
+        ("right_insertions", right_ins, 1),
+        ("right_deletions", right_del, 1),
+    ):
+        opens = opens if total else 0
+        test.assertEqual(getattr(counts, field), total, field)
+        test.assertEqual(getattr(counts, f"open_{field}"), opens, field)
+        test.assertEqual(getattr(counts, f"extend_{field}"), total - opens, field)
+    test.assertEqual(counts.insertions, left_ins + internal_ins + right_ins)
+    test.assertEqual(counts.deletions, left_del + internal_del + right_del)
     if score is None:
         test.assertIsNone(counts.score)
     else:
         test.assertAlmostEqual(counts.score, score)
     if substitution_score is not None:
         test.assertAlmostEqual(counts.substitution_score, substitution_score)
+    elif score is None:
+        test.assertIsNone(counts.substitution_score)
     if gap_score is not None:
         test.assertAlmostEqual(counts.gap_score, gap_score)
+    elif score is None:
+        test.assertIsNone(counts.gap_score)
     if positives is None:
         test.assertIsNone(counts.positives)
     else:
         test.assertEqual(counts.positives, positives)
+
+
+class TestGapCounts(unittest.TestCase):
+    def test_gap_openings_and_extensions(self):
+        """Count separate gap runs and their extensions on each sequence."""
+        coordinates = np.array(
+            [
+                [0, 2, 3, 6, 7, 7, 8, 10, 11, 14],
+                [0, 0, 1, 1, 2, 4, 5, 5, 6, 6],
+            ]
+        )
+        target, query = "A" * 14, "A" * 6
+        expected_deletions = [(1, 1), (2, 3), (1, 2)]
+        expected_insertions = [(0, 0), (1, 1), (0, 0)]
+        for alignment, insertions, deletions in (
+            (
+                Align.Alignment([target, query], coordinates),
+                expected_insertions,
+                expected_deletions,
+            ),
+            (
+                Align.Alignment([query, target], coordinates[::-1]),
+                expected_deletions,
+                expected_insertions,
+            ),
+        ):
+            counts = alignment.counts()
+            for region, insertion, deletion in zip(
+                ("left", "internal", "right"), insertions, deletions, strict=True
+            ):
+                with self.subTest(target_length=len(alignment.target), region=region):
+                    self.assertEqual(
+                        getattr(counts, f"open_{region}_insertions"), insertion[0]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"extend_{region}_insertions"), insertion[1]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"open_{region}_deletions"), deletion[0]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"extend_{region}_deletions"), deletion[1]
+                    )
+            self.assertEqual((counts.open_gaps, counts.extend_gaps), (5, 7))
 
 
 class TestAlignerProperties(unittest.TestCase):
@@ -448,8 +508,16 @@ Pairwise sequence aligner with parameters
                     alignment.aligned, [target_blocks, query_blocks]
                 )
                 counts = alignment.counts()
-                _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
-                self.assertEqual(counts.open_internal_deletions, opens)
+                _check_counts(
+                    self,
+                    counts,
+                    3,
+                    3,
+                    0,
+                    2,
+                    internal_del=2,
+                    internal_deletion_opens=opens,
+                )
                 self.assertEqual(counts.extend_internal_deletions, extensions)
 
     def test_align_affine1_score(self):
@@ -5033,7 +5101,17 @@ query             0 TTG--GAA 6
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5047,6 +5125,7 @@ query             0 TTG--GAA 6
             gap_score=-2.0,
             internal_ins=2,
             internal_del=2,
+            internal_insertion_opens=2,
         )
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
@@ -5072,7 +5151,17 @@ query             6 TTG--GAA 0
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5086,6 +5175,7 @@ query             6 TTG--GAA 0
             gap_score=-2.0,
             internal_ins=2,
             internal_del=2,
+            internal_insertion_opens=2,
         )
         aligner.deletion_score = gap_score
         self.assertEqual(
@@ -5160,7 +5250,17 @@ query             0 TT-GG-AA 6
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5174,6 +5274,7 @@ query             0 TT-GG-AA 6
             gap_score=-12.0,
             internal_ins=2,
             internal_del=2,
+            internal_deletion_opens=2,
         )
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, -8.0)
@@ -5225,7 +5326,17 @@ query             0 TTG--GAA 6
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5239,6 +5350,7 @@ query             0 TTG--GAA 6
             gap_score=-12.0,
             internal_ins=2,
             internal_del=2,
+            internal_insertion_opens=2,
         )
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
@@ -5297,7 +5409,17 @@ query             6 TT-GG-AA 0
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5311,6 +5433,7 @@ query             6 TT-GG-AA 0
             gap_score=-12.0,
             internal_ins=2,
             internal_del=2,
+            internal_deletion_opens=2,
         )
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, -8.0)
@@ -5362,7 +5485,17 @@ query             6 TTG--GAA 0
             )
         )
         counts = alignment.counts()
-        _check_counts(self, counts, 4, 4, 0, 4, internal_ins=2, internal_del=2)
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
+        )
         counts = alignment.counts(aligner)
         _check_counts(
             self,
@@ -5376,6 +5509,7 @@ query             6 TTG--GAA 0
             gap_score=-12.0,
             internal_ins=2,
             internal_del=2,
+            internal_insertion_opens=2,
         )
 
     def test_gap_here_only_local_1(self):
@@ -6308,6 +6442,7 @@ Pro Pro Gly --- Ala --- Thr --- ---
             left_del=2,
             internal_ins=2,
             right_ins=2,
+            internal_insertion_opens=2,
         )
 
     def test_three_letter_amino_acids_local(self):
@@ -6390,6 +6525,7 @@ Gly Ala Ala Cys Thr
             substitution_score=3.0,
             gap_score=0.0,
             internal_ins=2,
+            internal_insertion_opens=2,
         )
 
     def test_str_seq_seqrecord(self):
@@ -7145,6 +7281,8 @@ query          1534 CCTCCTT---A 1542
             gap_score=0.0,
             internal_ins=256,
             internal_del=269,
+            internal_insertion_opens=202,
+            internal_deletion_opens=199,
         )
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
@@ -7304,6 +7442,8 @@ query             8 CCTCCTT---A    0
             gap_score=0.0,
             internal_ins=256,
             internal_del=269,
+            internal_insertion_opens=202,
+            internal_deletion_opens=199,
         )
 
     def test_count_past_overflow(self):
@@ -7577,6 +7717,7 @@ class TestUnicodeStrings(unittest.TestCase):
             substitution_score=3.0,
             gap_score=-2.0,
             internal_del=2,
+            internal_deletion_opens=2,
         )
 
     def test_needlemanwunsch_simple1_fogsaa(self):
@@ -10341,6 +10482,7 @@ query           582
             gap_score=-36.0,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         self.assertIsNone(counts.positives)
@@ -10359,6 +10501,7 @@ query           582
             positives=306,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         self.assertEqual(counts.positives, 306)
@@ -10379,6 +10522,7 @@ query           582
             positives=306,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(seqA), Seq(sB, length=len(seqB))]
@@ -10397,6 +10541,7 @@ query           582
             positives=306,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(sA, length=len(seqA)), Seq(seqB)]
@@ -10415,6 +10560,7 @@ query           582
             positives=306,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(sA, length=len(seqA)), Seq(sB, length=len(seqB))]
@@ -10433,6 +10579,7 @@ query           582
             positives=306,
             internal_ins=2,
             internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
 
