@@ -7716,7 +7716,6 @@ class TestStockholm_per_residue_annotations(unittest.TestCase):
         record2 = SeqRecord(Seq("ACAGT"), id="s2")
         coordinates = np.array([[0, 2, 2, 4], [0, 2, 3, 5]])
         alignment = Align.Alignment([record1, record2], coordinates)
-        alignment.column_annotations = {}
         stream = StringIO()
         Align.write(alignment, stream, "stockholm")
         stream.seek(0)
@@ -7770,7 +7769,6 @@ class TestStockholmReferences(unittest.TestCase):
         """An iterable annotation need not support Boolean evaluation."""
         text = "# STOCKHOLM 1.0\na ACGT\nb ACGT\n//\n"
         alignment = Align.read(StringIO(text), "stockholm")
-        alignment.column_annotations = {}
         alignment.annotations["database references"] = np.array(
             [{"reference": "db:1"}, {"reference": "db:2"}]
         )

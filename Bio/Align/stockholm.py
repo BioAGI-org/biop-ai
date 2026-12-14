@@ -742,8 +742,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             )
         # #=GC Below the alignment;
         #    alignment.column_annotations
-        if alignment.column_annotations:
-            for key, value in alignment.column_annotations.items():
+        column_annotations = getattr(alignment, "column_annotations", None)
+        if column_annotations is not None:
+            for key, value in column_annotations.items():
                 feature = self.gc_mapping.get(key, key)
                 lines.append(f"#=GC {feature} ".ljust(start) + value + "\n")
         lines.append("//\n")
