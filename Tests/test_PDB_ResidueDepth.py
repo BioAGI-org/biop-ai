@@ -13,6 +13,7 @@
 
 import subprocess
 import unittest
+from unittest import mock
 import warnings
 
 import numpy as np
@@ -26,6 +27,7 @@ from Bio.PDB.Atom import Atom
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
 from Bio.PDB.Residue import Residue
 from Bio.PDB.ResidueDepth import _get_atom_radius
+from Bio.PDB.ResidueDepth import get_surface
 from Bio.PDB.ResidueDepth import min_dist
 
 
@@ -174,6 +176,28 @@ class ResidueDepth_tests(unittest.TestCase):
             self.assertEqual(_get_atom_radius(atom), 0.01)
         with self.assertRaises(ValueError):
             _get_atom_radius(atom, rtype="bogus")
+
+    def test_get_surface_without_shell(self):
+        """Test get_surface invokes subprocess.run without shell=True."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", PDBConstructionWarning)
+            p = PDBParser(PERMISSIVE=1)
+            structure = p.get_structure("example", "PDB/1A8O.pdb")
+
+        def fake_run(cmd, **kwargs):
+            self.assertFalse(kwargs.get("shell", False))
+            self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL)
+            out_prefix = cmd[cmd.index("-of") + 1]
+            with open(out_prefix + ".vert", "w") as handle:
+                handle.write("# header\n1.0 2.0 3.0 0.0 0.0 1.0 1 1 1\n")
+            with open(out_prefix + ".face", "w") as handle:
+                handle.write("# header\n")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch("Bio.PDB.ResidueDepth.subprocess.run", side_effect=fake_run) as m:
+            surface = get_surface(structure[0], MSMS="custom_msms")
+            self.assertEqual(m.call_args[0][0][0], "custom_msms")
+            self.assertEqual(surface.shape, (1, 3))
 
 
 if __name__ == "__main__":
