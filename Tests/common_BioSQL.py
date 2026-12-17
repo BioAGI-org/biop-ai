@@ -1074,6 +1074,70 @@ class DupLoadTest(unittest.TestCase):
             ["IntegrityError", "UniqueViolation", "AttributeError"],
         )
 
+    def test_duplicate_check_quotes(self):
+        """Check the PostgreSQL rules duplicate check copes with quotes.
+
+        With the bioperl-db rules in the schema, load() first runs its own
+        duplicate check. The record id and GI number must reach that SQL as
+        parameters, not as text pasted into the query.
+        """
+        if DBDRIVER in ["mysql.connector"]:
+            # Forced on here, the check would fail under mysql.connector:
+            # _CursorWrapper.fetchone() raises TypeError when there is no row,
+            # as for any record that is not a duplicate, and the connection
+            # has no IntegrityError to raise for one that is.
+            self.skipTest("load() runs this check only with PostgreSQL drivers")
+        self.addCleanup(
+            setattr,
+            BioSeqDatabase,
+            "_POSTGRES_RULES_PRESENT",
+            BioSeqDatabase._POSTGRES_RULES_PRESENT,
+        )
+        BioSeqDatabase._POSTGRES_RULES_PRESENT = True
+        existing = SeqRecord(
+            Seq("ACGT"), id="ABC123", annotations={"molecule_type": "DNA"}
+        )
+        self.assertEqual(self.db.load([existing]), 1)
+        handle = StringIO(
+            ">NEW1'OR'1'='1\nACGT\n>5'UTR_probe\nACGT\n>x');SELECT/**/1;--\nACGT\n"
+        )
+        for record in SeqIO.parse(handle, "fasta"):
+            with self.subTest(id=record.id):
+                self.assertEqual(self.db.load([record]), 1)
+                self.assertEqual(self.db.lookup(accession=record.id).id, record.id)
+        record = SeqRecord(
+            Seq("ACGT"),
+            id="NEW2",
+            annotations={"gi": "1'OR'1'='1", "molecule_type": "DNA"},
+        )
+        with self.subTest(gi=record.annotations["gi"]):
+            self.assertEqual(self.db.load([record]), 1)
+            self.assertEqual(self.db.lookup(gi="1'OR'1'='1").id, "NEW2")
+        # A real duplicate is still caught by the check itself:
+        with self.assertRaises(self.server.adaptor.conn.IntegrityError) as cm:
+            self.db.load([existing])
+        self.assertIn("Duplicate record detected", str(cm.exception))
+        # A GI given as an int is compared as text. PostgreSQL has no
+        # operator for text = integer, so binding the int itself fails there:
+        record = SeqRecord(
+            Seq("ACGT"), id="INT_GI", annotations={"gi": 12345, "molecule_type": "DNA"}
+        )
+        self.assertEqual(self.db.load([record]), 1)
+        # As before the values were bound, a record with no GI is compared
+        # with the identifier "None", so it matches a record with that GI:
+        record = SeqRecord(
+            Seq("ACGT"),
+            id="GI_NONE",
+            annotations={"gi": "None", "molecule_type": "DNA"},
+        )
+        self.assertEqual(self.db.load([record]), 1)
+        record = SeqRecord(
+            Seq("ACGT"), id="NO_GI", annotations={"molecule_type": "DNA"}
+        )
+        with self.assertRaises(self.server.adaptor.conn.IntegrityError) as cm:
+            self.db.load([record])
+        self.assertIn("Duplicate record detected", str(cm.exception))
+
 
 class ClosedLoopTest(SeqRecordTestBaseClass):
     """Test file -> BioSQL -> file."""
