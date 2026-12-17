@@ -248,6 +248,15 @@ AutoSQLTable.default = AutoSQLTable(
 )
 
 
+def _is_point(coordinates):
+    """Return whether the alignment represents a single zero-width interval."""
+    return (
+        coordinates.shape == (2, 2)
+        and coordinates[0, 0] == coordinates[0, 1]
+        and coordinates[1, 0] == coordinates[1, 1]
+    )
+
+
 class AlignmentWriter(interfaces.AlignmentWriter):
     """Alignment file writer for the bigBed file format."""
 
@@ -609,6 +618,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         if bedN > 9:
             steps = np.diff(alignment.coordinates)
             aligned = sum(steps != 0, 0) == 2
+            if _is_point(alignment.coordinates):
+                # BED12 stores a point as one block of size zero.
+                aligned[0] = True
             blockSizes = steps.max(0)[aligned]
             blockCount = len(blockSizes)
             row.append(str(blockCount))
