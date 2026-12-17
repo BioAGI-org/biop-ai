@@ -34,6 +34,30 @@ SITECLASS_PARAMS = {0: 6, 1: 4, 2: 4, 3: 4, 7: 6, 8: 8, 22: 4}
 SITECLASSES = {0: None, 1: 2, 2: 3, 3: 3, 7: 10, 8: 11, 22: 3}
 
 
+class ModelParsingTests(unittest.TestCase):
+    def test_missing_models(self):
+        """Reject multi-model output truncated before the first model."""
+        path = support.DATA / "PAML" / "Results" / "codeml" / "all_NSsites"
+        text = (path / "all_NSsites-4_7.out").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            partial = pathlib.Path(directory) / "partial.out"
+            partial.write_text(text[: text.index("Model 0:")])
+            with self.assertRaisesRegex(ValueError, "Model"):
+                codeml.read(partial)
+
+    def test_incomplete_branch(self):
+        """A branch with missing fields must not produce a partial dictionary."""
+        with self.assertRaises(ValueError):
+            parse_model(["  1..2  0.12  1.23  2.34\n"], {})
+
+    def test_consecutive_tree_headers(self):
+        """Each tree must retain its own label."""
+        lines = ["dS tree:", "dN tree:", "(A:1,B:2);", "(A:3,B:4);"]
+        result = parse_model(lines, {})
+        self.assertEqual(result["dS tree"], lines[2])
+        self.assertEqual(result["dN tree"], lines[3])
+
+
 class ModTest(unittest.TestCase):
     align_dir = support.DATA / "PAML" / "Alignments"
     tree_dir = support.DATA / "PAML" / "Trees"
