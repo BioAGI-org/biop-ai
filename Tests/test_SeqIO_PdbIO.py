@@ -361,9 +361,7 @@ def AtomTestGenerator(extension, parser):
                     SeqIO.parse(support.DATA / "PDB" / f"2XHE.{extension}", parser)
                 )
             actual_seq = (
-                "DRLSRLRQMAAENQ"
-                + "-" * 23
-                + "PEPFMADFFNRVK"
+                "DRLSRLRQMAAENQ" + "-" * 23 + "PEPFMADFFNRVK"
                 "RIRDNIEDIEQAIEQVAQLHTESLVAVSKEDRDRLNEKLQDTMARISALG"
                 "NKIRADLKQIEKENKRAQQEGTFEDGTVSTDLRIRQSQHSSLSRKFVKVM"
                 "TRYNDVQAENKRRYGENVARQCRVVEPSLSDDAIQKVIEHG"
