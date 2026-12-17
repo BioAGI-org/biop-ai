@@ -55,6 +55,17 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.89
 =============================================
 
+biop-ai now includes upstream Biopython 1.89 (``biopython-189``, ``ae2566ef7``).
+Two differences from the upstream 1.89 section below are worth noting. First,
+upstream's stricter ``Bio.SeqIO.TwoBitIO`` checks (which raise ``ValueError``
+for any N or mask block starting or ending past the sequence length) were not
+taken; biop-ai keeps its warn-and-clip behaviour for out-of-range blocks while
+still rejecting 32-bit wraparound with ``ValueError`` (see the twobit entry
+below). Second, two SQL placeholder regressions introduced by upstream 1.89's
+parameterization changes (quoted ``'%s'`` in ``BioSQL.BioSeqDatabase.load()``
+under PostgreSQL rules and SQLite ``(?,?)`` in ``Bio.SCOP.Scop.write_hie_sql()``)
+are fixed here.
+
 A security audit of the code base (a Gemini review of the whole repository,
 with each finding reproduced independently before it was fixed) found many
 places where a small crafted or truncated file could make a parser hang, use

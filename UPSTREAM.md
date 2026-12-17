@@ -602,6 +602,18 @@ they are not fixed here either.
   are right for each; the fault comes from this fork running the suite under
   pytest.
 
+- **`Bio.SeqIO.TwoBitIO` N and mask block bounds (kept fork behaviour in the
+  Biopython 1.89 sync).** Upstream 1.89 (`77db75159`, `29914c9db`) raises
+  `ValueError` for any N or mask block whose start, size, or end exceeds
+  `dnaSize`. In the 2026-12-17 sync ([#714](https://github.com/BioAGI-org/biop-ai/pull/714)),
+  this fork deliberately kept [#680](https://github.com/BioAGI-org/biop-ai/pull/680)'s
+  behaviour: emit `BiopythonParserWarning` and clip out-of-range blocks to
+  `dnaSize` (which `_twoBitIO.c`'s `applyNs`/`applyMask` clip safely), while
+  still raising `ValueError` when a block's 32-bit end wraps past `2**32`.
+  Upstream's six strict-raise tests were not taken; its compatible
+  `test_bad_reserved` was. Not an upstream defect, just a recorded policy
+  difference.
+
 ## Limits of the survey
 
 The duplicate check covered the GitHub issue and pull request tracker only. It
