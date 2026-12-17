@@ -47,6 +47,109 @@ _stable_cpython_refcounts = (
 )
 
 
+def _check_counts(
+    test,
+    counts,
+    aligned,
+    identities,
+    mismatches,
+    gaps,
+    *,
+    score=None,
+    substitution_score=None,
+    gap_score=None,
+    positives=None,
+    left_ins=0,
+    left_del=0,
+    internal_ins=0,
+    internal_del=0,
+    right_ins=0,
+    right_del=0,
+    internal_insertion_opens=1,
+    internal_deletion_opens=1,
+):
+    test.assertEqual(counts.aligned, aligned)
+    test.assertEqual(counts.identities, identities)
+    test.assertEqual(counts.mismatches, mismatches)
+    test.assertEqual(counts.gaps, gaps)
+    # Each nonempty group represents one gap run unless the fixture specifies
+    # separate internal runs. The remaining bases are extensions.
+    for field, total, opens in (
+        ("left_insertions", left_ins, 1),
+        ("left_deletions", left_del, 1),
+        ("internal_insertions", internal_ins, internal_insertion_opens),
+        ("internal_deletions", internal_del, internal_deletion_opens),
+        ("right_insertions", right_ins, 1),
+        ("right_deletions", right_del, 1),
+    ):
+        opens = opens if total else 0
+        test.assertEqual(getattr(counts, field), total, field)
+        test.assertEqual(getattr(counts, f"open_{field}"), opens, field)
+        test.assertEqual(getattr(counts, f"extend_{field}"), total - opens, field)
+    test.assertEqual(counts.insertions, left_ins + internal_ins + right_ins)
+    test.assertEqual(counts.deletions, left_del + internal_del + right_del)
+    if score is None:
+        test.assertIsNone(counts.score)
+    else:
+        test.assertAlmostEqual(counts.score, score)
+    if substitution_score is not None:
+        test.assertAlmostEqual(counts.substitution_score, substitution_score)
+    elif score is None:
+        test.assertIsNone(counts.substitution_score)
+    if gap_score is not None:
+        test.assertAlmostEqual(counts.gap_score, gap_score)
+    elif score is None:
+        test.assertIsNone(counts.gap_score)
+    if positives is None:
+        test.assertIsNone(counts.positives)
+    else:
+        test.assertEqual(counts.positives, positives)
+
+
+class TestGapCounts(unittest.TestCase):
+    def test_gap_openings_and_extensions(self):
+        """Count separate gap runs and their extensions on each sequence."""
+        coordinates = np.array(
+            [
+                [0, 2, 3, 6, 7, 7, 8, 10, 11, 14],
+                [0, 0, 1, 1, 2, 4, 5, 5, 6, 6],
+            ]
+        )
+        target, query = "A" * 14, "A" * 6
+        expected_deletions = [(1, 1), (2, 3), (1, 2)]
+        expected_insertions = [(0, 0), (1, 1), (0, 0)]
+        for alignment, insertions, deletions in (
+            (
+                Align.Alignment([target, query], coordinates),
+                expected_insertions,
+                expected_deletions,
+            ),
+            (
+                Align.Alignment([query, target], coordinates[::-1]),
+                expected_deletions,
+                expected_insertions,
+            ),
+        ):
+            counts = alignment.counts()
+            for region, insertion, deletion in zip(
+                ("left", "internal", "right"), insertions, deletions, strict=True
+            ):
+                with self.subTest(target_length=len(alignment.target), region=region):
+                    self.assertEqual(
+                        getattr(counts, f"open_{region}_insertions"), insertion[0]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"extend_{region}_insertions"), insertion[1]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"open_{region}_deletions"), deletion[0]
+                    )
+                    self.assertEqual(
+                        getattr(counts, f"extend_{region}_deletions"), deletion[1]
+                    )
+            self.assertEqual((counts.open_gaps, counts.extend_gaps), (5, 7))
+
+
 class TestAlignerProperties(unittest.TestCase):
     def test_aligner_property_epsilon(self):
         aligner = Align.PairwiseAligner()
@@ -359,243 +462,63 @@ Pairwise sequence aligner with parameters
 <PairwiseAlignments object (2 alignments; score=1) at {hex(id(alignments))}>""",
         )
         self.assertEqual(len(alignments), 2)
-        alignment = alignments[0]
-        self.assertAlmostEqual(alignment.score, 1.0)
+        self.check_tied_alignments(alignments, start=0, end=3)
+        reverse = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 ||--| 5
-query             0 GA--T 3
-""",
+            repr(reverse),
+            f"<PairwiseAlignments object (2 alignments; score=1) at {hex(id(reverse))}>",
         )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned, np.array([[[0, 2], [4, 5]], [[0, 2], [2, 3]]])
-            )
+        self.assertEqual(len(reverse), 2)
+        self.check_tied_alignments(reverse, start=3, end=0)
+
+    def check_tied_alignments(self, alignments, start, end):
+        """Resolve the same two deleted letters as one long gap or two short gaps."""
+        cases = (
+            ("||--|", "GA--T", [[0, 2], [4, 5]], [[0, 2], [2, 3]], 1, 1),
+            (
+                "|-|-|",
+                "G-A-T",
+                [[0, 1], [2, 3], [4, 5]],
+                [[0, 1], [1, 2], [2, 3]],
+                2,
+                0,
+            ),
         )
-        counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
-        alignment = alignments[1]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 |-|-| 5
-query             0 G-A-T 3
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned,
-                np.array([[[0, 1], [2, 3], [4, 5]], [[0, 1], [1, 2], [2, 3]]]),
-            )
-        )
-        counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
-        alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
-        self.assertEqual(
-            repr(alignments),
-            f"""\
-<PairwiseAlignments object (2 alignments; score=1) at {hex(id(alignments))}>""",
-        )
-        self.assertEqual(len(alignments), 2)
-        alignment = alignments[0]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 ||--| 5
-query             3 GA--T 0
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned, np.array([[[0, 2], [4, 5]], [[3, 1], [1, 0]]])
-            )
-        )
-        counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
-        alignment = alignments[1]
-        self.assertAlmostEqual(alignment.score, 1.0)
-        self.assertEqual(
-            str(alignment),
-            """\
-target            0 GAACT 5
-                  0 |-|-| 5
-query             3 G-A-T 0
-""",
-        )
-        self.assertEqual(alignment.shape, (2, 5))
-        self.assertTrue(
-            np.array_equal(
-                alignment.aligned,
-                np.array([[[0, 1], [2, 3], [4, 5]], [[3, 2], [2, 1], [1, 0]]]),
-            )
-        )
-        counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        for index, (
+            pattern,
+            query,
+            target_blocks,
+            query_blocks,
+            opens,
+            extensions,
+        ) in enumerate(cases):
+            with self.subTest(start=start, index=index):
+                alignment = alignments[index]
+                self.assertAlmostEqual(alignment.score, 1.0)
+                self.assertEqual(alignment.shape, (2, 5))
+                self.assertEqual(
+                    str(alignment),
+                    "target            0 GAACT 5\n"
+                    f"                  0 {pattern} 5\n"
+                    f"query             {start} {query} {end}\n",
+                )
+                if start > end:
+                    query_blocks = start - np.array(query_blocks)
+                np.testing.assert_array_equal(
+                    alignment.aligned, [target_blocks, query_blocks]
+                )
+                counts = alignment.counts()
+                _check_counts(
+                    self,
+                    counts,
+                    3,
+                    3,
+                    0,
+                    2,
+                    internal_del=2,
+                    internal_deletion_opens=opens,
+                )
+                self.assertEqual(counts.extend_internal_deletions, extensions)
 
     def test_align_affine1_score(self):
         seq1 = "CC"
@@ -669,46 +592,7 @@ query             0 GA--T 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
 
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
@@ -734,46 +618,7 @@ query             3 GA--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
 
     def test_fogsaa_affine1(self):
         seq1 = "CC"
@@ -879,46 +724,7 @@ query             1 A-B 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
 
     def test_gotoh_local(self):
         aligner = Align.PairwiseAligner()
@@ -974,46 +780,7 @@ query             1 A-B 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
 
     def test_gotoh_local_score_epsilon(self):
         # The highest score rose only by more than epsilon, so it stayed 0
@@ -1145,131 +912,13 @@ query             0 GA?T 4
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[0, 4]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -1292,131 +941,13 @@ query             4 GA?T 0
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[4, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         seq2 = "GAXT"
         aligner.wildcard = "X"
         score = aligner.score(seq1, seq2)
@@ -1445,131 +976,13 @@ query             0 GAXT 4
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[0, 4]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -1592,131 +1005,13 @@ query             4 GAXT 0
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[4, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         aligner.wildcard = None
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 2.0)
@@ -1744,131 +1039,13 @@ query             0 GAXT 4
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[0, 4]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 1, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -1891,131 +1068,13 @@ query             4 GAXT 0
             np.array_equal(alignment.aligned, np.array([[[0, 4]], [[4, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 1, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 4 aligned letters; 3 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 4, 3, 1, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 2.0)
 
     def test_needlemanwunsch_simple2(self):
         seq1 = "GA?AT"
@@ -2052,131 +1111,13 @@ query             0 GAA?T 5
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -2199,131 +1140,13 @@ query             5 GAA?T 0
             np.array_equal(alignment.aligned, np.array([[[0, 5]], [[5, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         seq1 = "GAXAT"
         seq2 = "GAAXT"
         aligner.wildcard = "X"
@@ -2353,131 +1176,13 @@ query             0 GAAXT 5
             np.array_equal(alignment.aligned, np.array([[[0, 5]], [[0, 5]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -2503,131 +1208,13 @@ query             5 GAAXT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_fogsaa_simple2(self):
         seq1 = "GA?AT"
@@ -2664,131 +1251,13 @@ query             0 GAA?T 5
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -2811,131 +1280,13 @@ query             5 GAA?T 0
             np.array_equal(alignment.aligned, np.array([[[0, 5]], [[5, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("?")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         seq1 = "GAXAT"
         seq2 = "GAAXT"
         aligner.wildcard = "X"
@@ -2965,131 +1316,13 @@ query             0 GAAXT 5
             np.array_equal(alignment.aligned, np.array([[[0, 5]], [[0, 5]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -3112,131 +1345,13 @@ query             5 GAAXT 0
             np.array_equal(alignment.aligned, np.array([[[0, 5]], [[5, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 2, 0)
         counts = alignment.counts("X")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 3, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 5 aligned letters; 3 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 5, 3, 0, 0, score=3.0, substitution_score=3.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 3,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
 
 
 class TestPairwiseOpenPenalty(unittest.TestCase):
@@ -3298,90 +1413,20 @@ query             0 -A 1
             np.array_equal(alignment.aligned, np.array([[[1, 2]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 1, left_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1,
+            1,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            left_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -3397,90 +1442,20 @@ query             0 A- 1
             np.array_equal(alignment.aligned, np.array([[[0, 1]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1,
+            1,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -3503,90 +1478,20 @@ query             1 -A 0
             np.array_equal(alignment.aligned, np.array([[[1, 2]], [[1, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 1, left_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1,
+            1,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            left_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -3602,90 +1507,20 @@ query             1 A- 0
             np.array_equal(alignment.aligned, np.array([[[0, 1]], [[1, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 1 aligned letters; 1 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1,
+            1,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
 
     def test_match_score_open_penalty2(self):
         aligner = Align.PairwiseAligner()
@@ -3747,90 +1582,20 @@ query             0 G-A 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.9)
         self.assertEqual(
@@ -3846,90 +1611,20 @@ query             0 GA- 2
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -3954,90 +1649,20 @@ query             2 G-A 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.9)
         self.assertEqual(
@@ -4053,90 +1678,20 @@ query             2 GA- 0
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
 
     def test_match_score_open_penalty3(self):
         aligner = Align.PairwiseAligner()
@@ -4197,90 +1752,20 @@ query             0 GA--T 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -4305,90 +1790,20 @@ query             3 GA--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
 
     def test_match_score_open_penalty3_fogsaa(self):
         aligner = Align.PairwiseAligner()
@@ -4451,90 +1866,20 @@ query             0 GA--T 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -4559,90 +1904,20 @@ query             3 GA--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.9; substitution score = 3.0; gap score = -0.1; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=2.9,
+            substitution_score=3.0,
+            gap_score=-0.1,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.9:
-        substitution_score = 3.0,
-        gap_score = -0.1.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.9)
 
     def test_match_score_open_penalty4(self):
         aligner = Align.PairwiseAligner()
@@ -4703,90 +1978,24 @@ query             0 GA-TA 4
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 3, internal_ins=1, internal_del=1, right_ins=1
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.30000000000000004; 2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            3,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.30000000000000004,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.30000000000000004.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.7)
         self.assertEqual(
@@ -4804,90 +2013,24 @@ query             0 G-ATA 4
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 3, internal_ins=1, internal_del=1, right_ins=1
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.30000000000000004; 2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            3,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.30000000000000004,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.30000000000000004.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -4912,90 +2055,24 @@ query             4 GA-TA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 3, internal_ins=1, internal_del=1, right_ins=1
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.30000000000000004; 2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            3,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.30000000000000004,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.30000000000000004.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.7)
         self.assertEqual(
@@ -5013,90 +2090,24 @@ query             4 G-ATA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 3, internal_ins=1, internal_del=1, right_ins=1
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.30000000000000004; 2 aligned letters; 2 identities; 0 mismatches; 3 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            3,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.30000000000000004,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.30000000000000004.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 3:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 1:
-                open_right_insertions = 1,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.7)
 
 
 class TestPairwiseExtendPenalty(unittest.TestCase):
@@ -5158,90 +2169,20 @@ query             0 G--T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.3; substitution score = 2.0; gap score = -0.7; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=1.3,
+            substitution_score=2.0,
+            gap_score=-0.7,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.3:
-        substitution_score = 2.0,
-        gap_score = -0.7.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.3)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -5266,90 +2207,20 @@ query             2 G--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.3; substitution score = 2.0; gap score = -0.7; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=1.3,
+            substitution_score=2.0,
+            gap_score=-0.7,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.3:
-        substitution_score = 2.0,
-        gap_score = -0.7.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.3)
 
     def test_extend_penalty2(self):
         aligner = Align.PairwiseAligner()
@@ -5409,90 +2280,21 @@ query             0 -G-T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            left_del=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 0.6)
         self.assertEqual(
@@ -5510,90 +2312,21 @@ query             0 G-T- 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, internal_del=1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            internal_del=1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -5618,90 +2351,21 @@ query             2 -G-T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            left_del=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 0.6)
         self.assertEqual(
@@ -5719,90 +2383,21 @@ query             2 G-T- 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, internal_del=1, right_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            internal_del=1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
 
     def test_extend_penalty2_fogsaa(self):
         aligner = Align.PairwiseAligner()
@@ -5864,90 +2459,21 @@ query             0 -G-T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            left_del=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -5972,90 +2498,21 @@ query             2 -G-T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.6; substitution score = 1.0; gap score = -0.4; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=0.6,
+            substitution_score=1.0,
+            gap_score=-0.4,
+            left_del=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.6:
-        substitution_score = 1.0,
-        gap_score = -0.4.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 0.6)
 
 
 class TestPairwisePenalizeExtendWhenOpening(unittest.TestCase):
@@ -6117,90 +2574,20 @@ query             0 G--T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -1.2000000000000002; substitution score = 2.0; gap score = -3.2; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=-1.2000000000000002,
+            substitution_score=2.0,
+            gap_score=-3.2,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -1.2000000000000002:
-        substitution_score = 2.0,
-        gap_score = -3.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -1.2)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -6225,90 +2612,20 @@ query             2 G--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -1.2000000000000002; substitution score = 2.0; gap score = -3.2; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=-1.2000000000000002,
+            substitution_score=2.0,
+            gap_score=-3.2,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -1.2000000000000002:
-        substitution_score = 2.0,
-        gap_score = -3.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -1.2)
 
     def test_penalize_extend_when_opening_fogsaa(self):
         aligner = Align.PairwiseAligner()
@@ -6370,90 +2687,20 @@ query             0 G--T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -1.2000000000000002; substitution score = 2.0; gap score = -3.2; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=-1.2000000000000002,
+            substitution_score=2.0,
+            gap_score=-3.2,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -1.2000000000000002:
-        substitution_score = 2.0,
-        gap_score = -3.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -1.2)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -6478,90 +2725,20 @@ query             2 G--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -1.2000000000000002; substitution score = 2.0; gap score = -3.2; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=-1.2000000000000002,
+            substitution_score=2.0,
+            gap_score=-3.2,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -1.2000000000000002:
-        substitution_score = 2.0,
-        gap_score = -3.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -1.2)
 
 
 class TestPairwisePenalizeEndgaps(unittest.TestCase):
@@ -6622,90 +2799,20 @@ query             0 --GT 2
             np.array_equal(alignment.aligned, np.array([[[2, 4]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            left_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -6723,90 +2830,20 @@ query             0 G--T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 2.0; gap score = -1.0; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=1.0,
+            substitution_score=2.0,
+            gap_score=-1.0,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 2.0,
-        gap_score = -1.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -6822,90 +2859,20 @@ query             0 GT-- 2
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, right_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -6928,90 +2895,20 @@ query             2 --GT 0
             np.array_equal(alignment.aligned, np.array([[[2, 4]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, left_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            left_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -7029,90 +2926,20 @@ query             2 G--T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 2, internal_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 2.0; gap score = -1.0; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=1.0,
+            substitution_score=2.0,
+            gap_score=-1.0,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 2.0,
-        gap_score = -1.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -7128,90 +2955,20 @@ query             2 GT-- 0
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, right_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
 
     def test_penalize_end_gaps_fogsaa(self):
         aligner = Align.PairwiseAligner()
@@ -7273,90 +3030,20 @@ query             0 GT-- 2
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, right_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
 
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
@@ -7380,90 +3067,20 @@ query             2 GT-- 0
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 1, 1, 2, right_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=1.0,
+            substitution_score=1.0,
+            gap_score=0.0,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.0)
 
 
 class TestPairwiseSeparateGapPenalties(unittest.TestCase):
@@ -7529,90 +3146,20 @@ query             0 GTCT 4
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.3; 3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            1,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.3,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.3.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.7)
         self.assertEqual(
@@ -7630,90 +3177,20 @@ query             0 GTCT 4
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.3; 3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            1,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.3,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.3.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -7738,90 +3215,20 @@ query             4 GTCT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.3; 3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            1,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.3,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.3.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.7)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.7)
         self.assertEqual(
@@ -7839,90 +3246,20 @@ query             4 GTCT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.7; substitution score = 2.0; gap score = -0.3; 3 aligned letters; 2 identities; 1 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            1,
+            score=1.7,
+            substitution_score=2.0,
+            gap_score=-0.3,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.7:
-        substitution_score = 2.0,
-        gap_score = -0.3.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 1.7)
 
     def test_separate_gap_penalties2(self):
         aligner = Align.PairwiseAligner()
@@ -7984,90 +3321,20 @@ query             0 G-T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.8; substitution score = 2.0; gap score = -0.2; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=1.8,
+            substitution_score=2.0,
+            gap_score=-0.2,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.8:
-        substitution_score = 2.0,
-        gap_score = -0.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.8)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -8092,90 +3359,20 @@ query             4 G-T 2
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.8; substitution score = 2.0; gap score = -0.2; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=1.8,
+            substitution_score=2.0,
+            gap_score=-0.2,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.8:
-        substitution_score = 2.0,
-        gap_score = -0.2.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.8)
 
 
 class TestPairwiseSeparateGapPenaltiesWithExtension(unittest.TestCase):
@@ -8240,90 +3437,20 @@ query             0 GTCCT 5
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -8341,90 +3468,20 @@ query             0 GTCCT 5
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -8442,90 +3499,20 @@ query             0 GTCCT 5
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -8550,90 +3537,20 @@ query             5 GTCCT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -8651,90 +3568,20 @@ query             5 GTCCT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, 1.9)
         self.assertEqual(
@@ -8752,90 +3599,20 @@ query             5 GTCCT 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 4, 2, 2, 1, internal_ins=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 4 aligned letters; 2 identities; 2 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            2,
+            2,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_ins=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 4:
-        identities = 2,
-        mismatches = 2.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 2)
-        self.assertAlmostEqual(counts.score, 1.9)
 
 
 class TestPairwiseMatchDictionary(unittest.TestCase):
@@ -8900,130 +3677,22 @@ query             0 ATT 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 3.0)
         self.assertEqual(
@@ -9041,130 +3710,33 @@ query             0 AT-T 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 1, internal_del=1)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.5,
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            substitution_score=3.5,
+            positives=3,
+            internal_del=1,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.5; gap score = -0.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            score=3.0,
+            substitution_score=3.5,
+            gap_score=-0.5,
+            positives=3,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.5,
-        gap_score = -0.5.
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -9187,130 +3759,22 @@ query             3 ATT 0
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[3, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 3.0)
         self.assertEqual(
@@ -9328,130 +3792,33 @@ query             3 AT-T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 1, internal_del=1)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.5,
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            substitution_score=3.5,
+            positives=3,
+            internal_del=1,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.5; gap score = -0.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            score=3.0,
+            substitution_score=3.5,
+            gap_score=-0.5,
+            positives=3,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.5,
-        gap_score = -0.5.
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         self.assertEqual(alignment.sequences[0], "ATAT")
         alignment.sequences[0] = "ATCG"
         with self.assertRaises(ValueError) as cm:
@@ -9518,130 +3885,22 @@ query             0 ATT 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -9664,130 +3923,22 @@ query             3 ATT 0
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[3, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_match_dictionary3(self):
         try:
@@ -9847,130 +3998,22 @@ query             0 ATA 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -9993,130 +4036,22 @@ query             4 ATA 1
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[4, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_match_dictionary4(self):
         try:
@@ -10179,130 +4114,22 @@ query             0 ATT 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 3.0)
         self.assertEqual(
@@ -10320,130 +4147,33 @@ query             0 AT-T 3
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 1, internal_del=1)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.5,
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            substitution_score=3.5,
+            positives=3,
+            internal_del=1,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.5; gap score = -0.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            score=3.0,
+            substitution_score=3.5,
+            gap_score=-0.5,
+            positives=3,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.5,
-        gap_score = -0.5.
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -10466,130 +4196,22 @@ query             3 ATT 0
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[3, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 3.0)
         self.assertEqual(
@@ -10607,130 +4229,33 @@ query             3 AT-T 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 1, internal_del=1)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.5,
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            substitution_score=3.5,
+            positives=3,
+            internal_del=1,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.5; gap score = -0.5; 3 aligned letters; 3 identities; 0 mismatches; 3 positives; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            1,
+            score=3.0,
+            substitution_score=3.5,
+            gap_score=-0.5,
+            positives=3,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.5,
-        gap_score = -0.5.
-    aligned = 3:
-        identities = 3,
-        positives = 3,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_match_dictionary5(self):
         try:
@@ -10792,130 +4317,22 @@ query             0 ATT 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -10938,130 +4355,22 @@ query             3 ATT 0
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[3, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_match_dictionary6(self):
         try:
@@ -11123,130 +4432,22 @@ query             0 ATA 3
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[0, 3]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -11269,130 +4470,22 @@ query             4 ATA 1
             np.array_equal(alignment.aligned, np.array([[[0, 3]], [[4, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 2, 1, 0)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 3.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 3.0,
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=3.0, positives=3)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 3 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            positives=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 3,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 3.0)
 
 
 class TestPairwiseOneCharacter(unittest.TestCase):
@@ -11448,90 +4541,11 @@ query             0 c 1
             np.array_equal(alignment.aligned, np.array([[[2, 3]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 1, 1, 0, 0, score=1.0, substitution_score=1.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
 
     def test_align_one_char2(self):
         aligner = Align.PairwiseAligner()
@@ -11585,90 +4599,11 @@ query             0 c 1
             np.array_equal(alignment.aligned, np.array([[[2, 3]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 1, 1, 0, 0, score=1.0, substitution_score=1.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -11684,90 +4619,11 @@ query             0 c 1
             np.array_equal(alignment.aligned, np.array([[[3, 4]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 1 aligned letters; 1 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 1, 1, 0, 0, score=1.0, substitution_score=1.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
 
     def test_align_one_char3(self):
         aligner = Align.PairwiseAligner()
@@ -11823,90 +4679,21 @@ query             0 --c-- 1
             np.array_equal(alignment.aligned, np.array([[[2, 3]], [[0, 1]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (1 aligned letters; 1 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 1, 1, 0, 4, left_del=2, right_del=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 0.20000000000000007; substitution score = 1.0; gap score = -0.7999999999999999; 1 aligned letters; 1 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1,
+            1,
+            0,
+            4,
+            score=0.20000000000000007,
+            substitution_score=1.0,
+            gap_score=-0.7999999999999999,
+            left_del=2,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 0.20000000000000007:
-        substitution_score = 1.0,
-        gap_score = -0.7999999999999999.
-    aligned = 1:
-        identities = 1,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 1)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 0.2)
 
     def test_align_one_char_score3(self):
         aligner = Align.PairwiseAligner()
@@ -12045,90 +4832,24 @@ query             0 --AABBBAAAACC----------CCAAAABBBAA-- 22
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (22 aligned letters; 22 identities; 0 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 22, 22, 0, 14, left_del=2, internal_del=10, right_del=2
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 22:
-        identities = 22,
-        mismatches = 0.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 22)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 22.0; gap score = -17.0; 22 aligned letters; 22 identities; 0 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            22,
+            22,
+            0,
+            14,
+            score=5.0,
+            substitution_score=22.0,
+            gap_score=-17.0,
+            left_del=2,
+            internal_del=10,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 22.0,
-        gap_score = -17.0.
-    aligned = 22:
-        identities = 22,
-        mismatches = 0.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 22)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 5.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -12154,90 +4875,24 @@ query            22 --AABBBAAAACC----------CCAAAABBBAA--  0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (22 aligned letters; 22 identities; 0 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 22, 22, 0, 14, left_del=2, internal_del=10, right_del=2
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 22:
-        identities = 22,
-        mismatches = 0.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 22)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 22.0; gap score = -17.0; 22 aligned letters; 22 identities; 0 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            22,
+            22,
+            0,
+            14,
+            score=5.0,
+            substitution_score=22.0,
+            gap_score=-17.0,
+            left_del=2,
+            internal_del=10,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 22.0,
-        gap_score = -17.0.
-    aligned = 22:
-        identities = 22,
-        mismatches = 0.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 22)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 5.0)
 
     def test_gap_here_only_2(self):
         # Force a bad alignment.
@@ -12308,90 +4963,24 @@ query             0 --AAB----------BBAAAACCCCAAAABBBAA-- 22
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (22 aligned letters; 16 identities; 6 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 22, 16, 6, 14, left_del=2, internal_del=10, right_del=2
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 22:
-        identities = 16,
-        mismatches = 6.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 16)
-        self.assertEqual(counts.mismatches, 6)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 10.0; gap score = -17.0; 22 aligned letters; 16 identities; 6 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            22,
+            16,
+            6,
+            14,
+            score=-7.0,
+            substitution_score=10.0,
+            gap_score=-17.0,
+            left_del=2,
+            internal_del=10,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 10.0,
-        gap_score = -17.0.
-    aligned = 22:
-        identities = 16,
-        mismatches = 6.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 16)
-        self.assertEqual(counts.mismatches, 6)
-        self.assertAlmostEqual(counts.score, -7.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -12416,90 +5005,24 @@ query            22 --AABBBAAAACCCCAAAABB----------BAA--  0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (22 aligned letters; 16 identities; 6 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 22, 16, 6, 14, left_del=2, internal_del=10, right_del=2
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 22:
-        identities = 16,
-        mismatches = 6.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 16)
-        self.assertEqual(counts.mismatches, 6)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 10.0; gap score = -17.0; 22 aligned letters; 16 identities; 6 mismatches; 14 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            22,
+            16,
+            6,
+            14,
+            score=-7.0,
+            substitution_score=10.0,
+            gap_score=-17.0,
+            left_del=2,
+            internal_del=10,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 10.0,
-        gap_score = -17.0.
-    aligned = 22:
-        identities = 16,
-        mismatches = 6.
-    gaps = 14:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 10:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 10:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 9;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 22)
-        self.assertEqual(counts.identities, 16)
-        self.assertEqual(counts.mismatches, 6)
-        self.assertAlmostEqual(counts.score, -7.0)
 
     def test_gap_here_only_3(self):
         # Check if gap open and gap extend penalties are handled correctly.
@@ -12566,90 +5089,32 @@ query             0 TTG--GAA 6
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 4.0; gap score = -2.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=2.0,
+            substitution_score=4.0,
+            gap_score=-2.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 4.0,
-        gap_score = -2.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -12674,90 +5139,32 @@ query             6 TTG--GAA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 4.0; gap score = -2.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=2.0,
+            substitution_score=4.0,
+            gap_score=-2.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 4.0,
-        gap_score = -2.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         aligner.deletion_score = gap_score
         self.assertEqual(
             str(aligner),
@@ -12799,90 +5206,21 @@ query             0 TTGG-AA 6
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 4, 1, 2, internal_ins=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = -6.0; gap score = -2.0; 5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            2,
+            score=-8.0,
+            substitution_score=-6.0,
+            gap_score=-2.0,
+            internal_ins=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = -6.0,
-        gap_score = -2.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -12900,90 +5238,32 @@ query             0 TT-GG-AA 6
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = 4.0; gap score = -12.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=-8.0,
+            substitution_score=4.0,
+            gap_score=-12.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = 4.0,
-        gap_score = -12.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -13002,90 +5282,21 @@ query             0 TT-GGAA 6
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 4, 1, 2, internal_ins=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = -6.0; gap score = -2.0; 5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            2,
+            score=-8.0,
+            substitution_score=-6.0,
+            gap_score=-2.0,
+            internal_ins=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = -6.0,
-        gap_score = -2.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[3]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -13103,90 +5314,32 @@ query             0 TTG--GAA 6
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = 4.0; gap score = -12.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=-8.0,
+            substitution_score=4.0,
+            gap_score=-12.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = 4.0,
-        gap_score = -12.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -13212,90 +5365,21 @@ query             6 TTGG-AA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 4, 1, 2, internal_ins=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = -6.0; gap score = -2.0; 5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            2,
+            score=-8.0,
+            substitution_score=-6.0,
+            gap_score=-2.0,
+            internal_ins=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = -6.0,
-        gap_score = -2.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -13313,90 +5397,32 @@ query             6 TT-GG-AA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = 4.0; gap score = -12.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=-8.0,
+            substitution_score=4.0,
+            gap_score=-12.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_deletion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = 4.0,
-        gap_score = -12.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[2]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -13415,90 +5441,21 @@ query             6 TT-GGAA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 5, 4, 1, 2, internal_ins=1, internal_del=1)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = -6.0; gap score = -2.0; 5 aligned letters; 4 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            2,
+            score=-8.0,
+            substitution_score=-6.0,
+            gap_score=-2.0,
+            internal_ins=1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = -6.0,
-        gap_score = -2.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, -8.0)
         alignment = alignments[3]
         self.assertAlmostEqual(alignment.score, -8.0)
         self.assertEqual(
@@ -13516,90 +5473,32 @@ query             6 TTG--GAA 0
             )
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -8.0; substitution score = 4.0; gap score = -12.0; 4 aligned letters; 4 identities; 0 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            4,
+            0,
+            4,
+            score=-8.0,
+            substitution_score=4.0,
+            gap_score=-12.0,
+            internal_ins=2,
+            internal_del=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -8.0:
-        substitution_score = 4.0,
-        gap_score = -12.0.
-    aligned = 4:
-        identities = 4,
-        mismatches = 0.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, -8.0)
 
     def test_gap_here_only_local_1(self):
         seq1 = "AAAABBBAAAACCCCCCCCCCCCCCAAAABBBAAAA"
@@ -13663,90 +5562,19 @@ query             0 AABBBAAAACCCC 13
             np.array_equal(alignment.aligned, np.array([[[2, 15]], [[0, 13]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 13.0)
         self.assertEqual(
@@ -13762,90 +5590,19 @@ query             9 CCCCAAAABBBAA 22
             np.array_equal(alignment.aligned, np.array([[[21, 34]], [[9, 22]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -13868,90 +5625,19 @@ query            22 AABBBAAAACCCC  9
             np.array_equal(alignment.aligned, np.array([[[2, 15]], [[22, 9]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 13)
         self.assertEqual(
@@ -13967,90 +5653,19 @@ query            13 CCCCAAAABBBAA  0
             np.array_equal(alignment.aligned, np.array([[[21, 34]], [[13, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
 
     def test_gap_here_only_local_2(self):
         # Force a bad alignment.
@@ -14119,90 +5734,19 @@ query             0 AABBBAAAACCCC 13
             np.array_equal(alignment.aligned, np.array([[[2, 15]], [[0, 13]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 13.0)
         self.assertEqual(
@@ -14218,90 +5762,19 @@ query             9 CCCCAAAABBBAA 22
             np.array_equal(alignment.aligned, np.array([[[21, 34]], [[9, 22]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -14324,90 +5797,19 @@ query            22 AABBBAAAACCCC  9
             np.array_equal(alignment.aligned, np.array([[[2, 15]], [[22, 9]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 13)
         self.assertEqual(
@@ -14423,90 +5825,19 @@ query            13 CCCCAAAABBBAA  0
             np.array_equal(alignment.aligned, np.array([[[21, 34]], [[13, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 13, 13, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 13 aligned letters; 13 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            13,
+            13,
+            0,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 13:
-        identities = 13,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 13)
-        self.assertEqual(counts.identities, 13)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 13.0)
 
     def test_gap_here_only_local_3(self):
         # Check if gap open and gap extend penalties are handled correctly.
@@ -14571,90 +5902,11 @@ query             0 TT 2
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.0)
         self.assertEqual(
@@ -14691,90 +5943,11 @@ query             6 TT 4
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[6, 4]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.0)
         self.assertEqual(
@@ -14790,90 +5963,11 @@ query             2 AA 0
             np.array_equal(alignment.aligned, np.array([[[4, 6]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         aligner.deletion_score = gap_score
         self.assertEqual(
             str(aligner),
@@ -14912,90 +6006,11 @@ query             0 TT 2
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[0, 2]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.0)
         self.assertEqual(
@@ -15011,90 +6026,11 @@ query             4 AA 6
             np.array_equal(alignment.aligned, np.array([[[4, 6]], [[4, 6]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -15117,90 +6053,11 @@ query             6 TT 4
             np.array_equal(alignment.aligned, np.array([[[0, 2]], [[6, 4]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 2.0)
         self.assertEqual(
@@ -15216,90 +6073,11 @@ query             2 AA 0
             np.array_equal(alignment.aligned, np.array([[[4, 6]], [[2, 0]]]))
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 2, 2, 0, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 2, 2, 0, 0, score=2.0, substitution_score=2.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertAlmostEqual(counts.score, 2.0)
 
     def test_broken_gap_function(self):
         # Check if an Exception is propagated if the gap function raises one
@@ -15389,51 +6167,19 @@ query             0 TTAA------AAA  7
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 5.0; gap score = 0.0; 5 aligned letters; 5 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            5,
+            0,
+            8,
+            score=5.0,
+            substitution_score=5.0,
+            gap_score=0.0,
+            left_ins=2,
+            internal_del=6,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 5.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 5,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 6:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 6:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 5;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 5)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertEqual(counts.deletions, 6)
-        self.assertAlmostEqual(counts.score, 5.0)
         seqA = "AAAAAAAAAAA"
         seqB = "AAAAATT"
         alignments = aligner.align(seqA, seqB)
@@ -15449,51 +6195,19 @@ query             0 AAAA------ATT  7
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 5.0; gap score = 0.0; 5 aligned letters; 5 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            5,
+            0,
+            8,
+            score=5.0,
+            substitution_score=5.0,
+            gap_score=0.0,
+            internal_del=6,
+            right_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 5.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 5,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 6:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 6:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 5;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 5)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertEqual(counts.deletions, 6)
-        self.assertAlmostEqual(counts.score, 5.0)
 
         # Same thing, switching A and B:
         aligner = Align.PairwiseAligner()
@@ -15516,51 +6230,19 @@ query             0 --AAAAAAAAAAA 11
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 5.0; gap score = 0.0; 5 aligned letters; 5 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            5,
+            0,
+            8,
+            score=5.0,
+            substitution_score=5.0,
+            gap_score=0.0,
+            left_del=2,
+            internal_ins=6,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 5.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 5,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 6:
-            internal_insertions = 6:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 5;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 5)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.insertions, 6)
-        self.assertEqual(counts.deletions, 2)
-        self.assertAlmostEqual(counts.score, 5.0)
         seqA = "AAAAATT"
         seqB = "AAAAAAAAAAA"
         alignments = aligner.align(seqA, seqB)
@@ -15576,51 +6258,19 @@ query             0 AAAAAAAAAAA-- 11
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 5.0; substitution score = 5.0; gap score = 0.0; 5 aligned letters; 5 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            5,
+            0,
+            8,
+            score=5.0,
+            substitution_score=5.0,
+            gap_score=0.0,
+            internal_ins=6,
+            right_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 5.0:
-        substitution_score = 5.0,
-        gap_score = 0.0.
-    aligned = 5:
-        identities = 5,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 6:
-            internal_insertions = 6:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 5;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 2:
-                open_right_deletions = 1,
-                extend_right_deletions = 1.
-""",
-        )
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 5)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.insertions, 6)
-        self.assertEqual(counts.deletions, 2)
-        self.assertAlmostEqual(counts.score, 5.0)
 
 
 class TestAlignerInput(unittest.TestCase):
@@ -15719,92 +6369,22 @@ Pro Pro Gly Ala --- --- Thr --- ---
         )
         self.assertEqual(alignment[1, ::2], [None, "Gly", "Ala", "Thr", "Asn"])
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (3 aligned letters; 3 identities; 0 mismatches; 6 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 6:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 2:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.score)
+        _check_counts(self, counts, 3, 3, 0, 6, left_del=2, internal_ins=2, right_ins=2)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 6 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            6,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            left_del=2,
+            internal_ins=2,
+            right_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 6:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 2:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 2)
-        self.assertEqual(counts.insertions, 4)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertEqual(
             str(alignment),
@@ -15837,51 +6417,21 @@ Pro Pro Gly --- Ala --- Thr --- ---
         )
         self.assertEqual(alignment[1, 1::2], [None, "Ala", "Cys", "Asn"])
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 6 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            6,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            left_del=2,
+            internal_ins=2,
+            right_ins=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 6:
-        left_gaps = 2:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 2:
-                open_left_deletions = 1,
-                extend_left_deletions = 1;
-        internal_gaps = 2:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 2)
-        self.assertEqual(counts.insertions, 4)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_three_letter_amino_acids_local(self):
         seq1 = ["Asn", "Asn", "Gly", "Ala", "Thr", "Glu", "Glu"]
@@ -15919,51 +6469,18 @@ Gly Ala Ala Cys Thr
         self.assertEqual(alignment[1, :-1], ["Gly", "Ala", "Ala", "Cys"])
         self.assertEqual(alignment[1, ::2], ["Gly", "Ala", "Thr"])
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            internal_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignment = alignments[1]
         self.assertEqual(
             str(alignment),
@@ -15985,51 +6502,19 @@ Gly Ala Ala Cys Thr
         self.assertEqual(alignment[1, :-1], ["Gly", "Ala", "Ala", "Cys"])
         self.assertEqual(alignment[1, ::2], ["Gly", "Ala", "Thr"])
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            internal_ins=2,
+            internal_insertion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 2:
-                open_internal_insertions = 2,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertAlmostEqual(counts.score, 3.0)
 
     def test_str_seq_seqrecord(self):
         """Test aligning sequences provided as str, Seq, or SeqRecord objects."""
@@ -16066,53 +6551,18 @@ CGTT
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = -7.0; gap score = 0.0; 4 aligned letters; 1 identities; 3 mismatches; 1 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            1,
+            3,
+            0,
+            score=-7.0,
+            substitution_score=-7.0,
+            gap_score=0.0,
+            positives=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = -7.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 1,
-        positives = 1,
-        mismatches = 3.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 3)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertEqual(counts.positives, 1)
-        self.assertAlmostEqual(counts.score, -7.0)
         alignments = aligner.align(s1, s2)
         self.assertEqual(
             repr(alignments),
@@ -16139,53 +6589,18 @@ CGTT
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = -7.0; gap score = 0.0; 4 aligned letters; 1 identities; 3 mismatches; 1 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            1,
+            3,
+            0,
+            score=-7.0,
+            substitution_score=-7.0,
+            gap_score=0.0,
+            positives=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = -7.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 1,
-        positives = 1,
-        mismatches = 3.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 3)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertEqual(counts.positives, 1)
-        self.assertAlmostEqual(counts.score, -7.0)
         alignments = aligner.align(r1, r2)
         self.assertEqual(
             repr(alignments),
@@ -16212,52 +6627,18 @@ CGTT
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = -7.0; gap score = 0.0; 4 aligned letters; 1 identities; 3 mismatches; 1 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            4,
+            1,
+            3,
+            0,
+            score=-7.0,
+            substitution_score=-7.0,
+            gap_score=0.0,
+            positives=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = -7.0,
-        gap_score = 0.0.
-    aligned = 4:
-        identities = 1,
-        positives = 1,
-        mismatches = 3.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 4)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 3)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, -7.0)
 
     def representations(self, text):
         """Return text in each form that score() and align() accept."""
@@ -16555,51 +6936,19 @@ G  -- G  G
         )
         self.assertAlmostEqual(alignment.score, 2.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 2.0; substitution score = 2.0; gap score = 0.0; 2 aligned letters; 2 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            2,
+            score=2.0,
+            substitution_score=2.0,
+            gap_score=0.0,
+            internal_ins=1,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 2.0:
-        substitution_score = 2.0,
-        gap_score = 0.0.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 1)
-        self.assertEqual(counts.insertions, 1)
-        self.assertAlmostEqual(counts.score, 2.0)
 
         s2 = np.array([1.0, 0.0, 1.0])
         message = "^sequence has incorrect data type 'd'$"
@@ -16637,51 +6986,9 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 4.0; substitution score = 4.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 3, 2, 1, 0, score=4.0, substitution_score=4.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 4.0:
-        substitution_score = 4.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 4.0)
         # alignments are valid as we are using match/mismatch scores
         # instead of a substitution matrix:
         score = aligner.score(s1, s2a)
@@ -16702,51 +7009,9 @@ AlignmentCounts object with
         score = aligner.score(s1, s2b)
         self.assertAlmostEqual(score, 4.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 1.0; gap score = 0.0; 3 aligned letters; 1 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 3, 1, 1, 0, score=1.0, substitution_score=1.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 1.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 1,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignments = aligner.align(s1, s2b)
         self.assertEqual(len(alignments), 1)
         self.assertAlmostEqual(alignments.score, 4.0)
@@ -16762,51 +7027,9 @@ AlignmentCounts object with
         )
         self.assertAlmostEqual(score, 4.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 4.0; substitution score = 4.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self, counts, 3, 2, 1, 0, score=4.0, substitution_score=4.0, gap_score=0.0
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 4.0:
-        substitution_score = 4.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 4.0)
         # when using a substitution matrix, all indices should be between 0
         # and the size of the substitution matrix:
         m = 5 * np.eye(10)
@@ -16827,91 +7050,20 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 10.0; substitution score = 10.0; gap score = 0.0; 3 aligned letters; 2 identities; 1 mismatches; 2 positives; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            2,
+            1,
+            0,
+            score=10.0,
+            substitution_score=10.0,
+            gap_score=0.0,
+            positives=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 10.0:
-        substitution_score = 10.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 2,
-        positives = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 10.0)
         counts = alignment.counts(m)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 10.0; 3 aligned letters; 2 identities; 1 mismatches; 2 positives; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 10.0,
-    aligned = 3:
-        identities = 2,
-        positives = 2,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
+        _check_counts(self, counts, 3, 2, 1, 0, substitution_score=10.0, positives=2)
         alignment.sequences[1] = s2b
         with self.assertRaises(ValueError) as cm:
             alignment.counts(m)
@@ -17105,51 +7257,21 @@ query          1534 CCTCCTT---A 1542
         self.assertEqual(alignment.shape, (2, 1811))
         self.assertAlmostEqual(alignment.score, 1286.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1286.0; substitution score = 1286.0; gap score = 0.0; 1286 aligned letters; 1286 identities; 0 mismatches; 525 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1286,
+            1286,
+            0,
+            525,
+            score=1286.0,
+            substitution_score=1286.0,
+            gap_score=0.0,
+            internal_ins=256,
+            internal_del=269,
+            internal_insertion_opens=202,
+            internal_deletion_opens=199,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1286.0:
-        substitution_score = 1286.0,
-        gap_score = 0.0.
-    aligned = 1286:
-        identities = 1286,
-        mismatches = 0.
-    gaps = 525:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 525:
-            internal_insertions = 256:
-                open_internal_insertions = 202,
-                extend_internal_insertions = 54;
-            internal_deletions = 269:
-                open_internal_deletions = 199,
-                extend_internal_deletions = 70;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1286)
-        self.assertEqual(counts.identities, 1286)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 269)
-        self.assertEqual(counts.insertions, 256)
-        self.assertAlmostEqual(counts.score, 1286.0)
         alignments = aligner.align(seq1, reverse_complement(seq2), strand="-")
         self.assertEqual(
             repr(alignments),
@@ -17296,51 +7418,21 @@ query             8 CCTCCTT---A    0
         self.assertAlmostEqual(alignment.score, 1286.0)
         self.assertEqual(alignment.shape, (2, 1811))
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1286.0; substitution score = 1286.0; gap score = 0.0; 1286 aligned letters; 1286 identities; 0 mismatches; 525 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            1286,
+            1286,
+            0,
+            525,
+            score=1286.0,
+            substitution_score=1286.0,
+            gap_score=0.0,
+            internal_ins=256,
+            internal_del=269,
+            internal_insertion_opens=202,
+            internal_deletion_opens=199,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1286.0:
-        substitution_score = 1286.0,
-        gap_score = 0.0.
-    aligned = 1286:
-        identities = 1286,
-        mismatches = 0.
-    gaps = 525:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 525:
-            internal_insertions = 256:
-                open_internal_insertions = 202,
-                extend_internal_insertions = 54;
-            internal_deletions = 269:
-                open_internal_deletions = 199,
-                extend_internal_deletions = 70;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 1286)
-        self.assertEqual(counts.identities, 1286)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 269)
-        self.assertEqual(counts.insertions, 256)
-        self.assertAlmostEqual(counts.score, 1286.0)
 
     def test_count_past_overflow(self):
         # With every score 0, every path is optimal, and an n by n global
@@ -17569,51 +7661,18 @@ class TestUnicodeStrings(unittest.TestCase):
             )
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 3.0; gap score = -2.0; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=1.0,
+            substitution_score=3.0,
+            gap_score=-2.0,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 3.0,
-        gap_score = -2.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 2)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
         alignment = alignments[1]
         self.assertAlmostEqual(alignment.score, 1.0)
         self.assertEqual(
@@ -17632,51 +7691,19 @@ AlignmentCounts object with
             )
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 3.0; gap score = -2.0; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=1.0,
+            substitution_score=3.0,
+            gap_score=-2.0,
+            internal_del=2,
+            internal_deletion_opens=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 3.0,
-        gap_score = -2.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 2,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 2)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
 
     def test_needlemanwunsch_simple1_fogsaa(self):
         seq1 = "ĞĀĀČŦ"
@@ -17712,51 +7739,18 @@ AlignmentCounts object with
             )
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.0; substitution score = 3.0; gap score = -2.0; 3 aligned letters; 3 identities; 0 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            2,
+            score=1.0,
+            substitution_score=3.0,
+            gap_score=-2.0,
+            internal_del=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.0:
-        substitution_score = 3.0,
-        gap_score = -2.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 2:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 1;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 2)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.0)
 
     def test_align_affine1_score(self):
         aligner = Align.PairwiseAligner()
@@ -17780,51 +7774,18 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = -1.0; gap score = -6.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=-7.0,
+            substitution_score=-1.0,
+            gap_score=-6.0,
+            left_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = -1.0,
-        gap_score = -6.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertAlmostEqual(counts.score, -7.0)
         alignment = alignments[1]
         self.assertEqual(
             str(alignment),
@@ -17835,51 +7796,18 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = -1.0; gap score = -6.0; 2 aligned letters; 1 identities; 1 mismatches; 2 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            1,
+            1,
+            2,
+            score=-7.0,
+            substitution_score=-1.0,
+            gap_score=-6.0,
+            right_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = -1.0,
-        gap_score = -6.0.
-    aligned = 2:
-        identities = 1,
-        mismatches = 1.
-    gaps = 2:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertEqual(counts.deletions, 0)
-        self.assertEqual(counts.insertions, 2)
-        self.assertAlmostEqual(counts.score, -7.0)
 
     def test_align_affine1_score_fogsaa(self):
         aligner = Align.PairwiseAligner()
@@ -17925,51 +7853,18 @@ AlignmentCounts object with
             )
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 1)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
 
     def test_gotoh_local(self):
         aligner = Align.PairwiseAligner()
@@ -18003,51 +7898,18 @@ AlignmentCounts object with
             )
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1.9; substitution score = 2.0; gap score = -0.1; 2 aligned letters; 2 identities; 0 mismatches; 1 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            2,
+            2,
+            0,
+            1,
+            score=1.9,
+            substitution_score=2.0,
+            gap_score=-0.1,
+            internal_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1.9:
-        substitution_score = 2.0,
-        gap_score = -0.1.
-    aligned = 2:
-        identities = 2,
-        mismatches = 0.
-    gaps = 1:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 2)
-        self.assertEqual(counts.identities, 2)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertEqual(counts.deletions, 1)
-        self.assertEqual(counts.insertions, 0)
-        self.assertAlmostEqual(counts.score, 1.9)
 
 
 class TestAlignerPickling(unittest.TestCase):
@@ -18661,129 +8523,21 @@ query             0 ACGATCGAGCNGCTACG 17
         )
         self.assertEqual(alignment.shape, (2, 17))
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 0)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(
             alignment.format("psl"),
             """\
@@ -18820,129 +8574,21 @@ query            22 ACGATCGAGCNGCTACG  5
         )
         self.assertEqual(alignment.shape, (2, 17))
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 0)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(
             alignment.format("psl"),
             """\
@@ -18980,129 +8626,21 @@ query             0 ACGATCGAGCNGCTACG 17
         )
         self.assertEqual(alignment.shape, (2, 17))
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 0)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(
             alignment.format("psl"),
             """\
@@ -19140,129 +8678,21 @@ query            22 ACGATCGAGCNGCTACG  5
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 0)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 0 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            0,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 0:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(alignment.shape, (2, 17))
         self.assertEqual(
             alignment.format("psl"),
@@ -19303,129 +8733,23 @@ query             0 ------ACGATCGAGCNGCTACGCCCNC 22
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 11, left_del=6, right_ins=5)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 11, left_del=6, right_ins=5)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            11,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
+            left_del=6,
+            right_ins=5,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(alignment.shape, (2, 28))
         self.assertEqual(
             alignment.format("psl"),
@@ -19462,129 +8786,23 @@ query            22 ------ACGATCGAGCNGCTACGCCCNC  0
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 11, left_del=6, right_ins=5)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 11, left_del=6, right_ins=5)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            11,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
+            left_del=6,
+            right_ins=5,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(alignment.shape, (2, 28))
         self.assertEqual(
             alignment.format("psl"),
@@ -19622,129 +8840,23 @@ query             0 ------ACGATCGAGCNGCTACGCCCNC 22
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 11, left_del=6, right_ins=5)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 11, left_del=6, right_ins=5)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            11,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
+            left_del=6,
+            right_ins=5,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(alignment.shape, (2, 28))
         self.assertEqual(
             alignment.format("psl"),
@@ -19783,129 +8895,23 @@ query            22 ------ACGATCGAGCNGCTACGCCCNC  0
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 2 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 2.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 2)
+        _check_counts(self, counts, 17, 15, 2, 11, left_del=6, right_ins=5)
         counts = alignment.counts("N")
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
+        _check_counts(self, counts, 17, 15, 1, 11, left_del=6, right_ins=5)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 13.0; substitution score = 13.0; gap score = 0.0; 17 aligned letters; 15 identities; 1 mismatches; 11 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            17,
+            15,
+            1,
+            11,
+            score=13.0,
+            substitution_score=13.0,
+            gap_score=0.0,
+            left_del=6,
+            right_ins=5,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 13.0:
-        substitution_score = 13.0,
-        gap_score = 0.0.
-    aligned = 17:
-        identities = 15,
-        mismatches = 1.
-    gaps = 11:
-        left_gaps = 6:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 6:
-                open_left_deletions = 1,
-                extend_left_deletions = 5;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 5:
-            right_insertions = 5:
-                open_right_insertions = 1,
-                extend_right_insertions = 4;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.aligned, 17)
-        self.assertEqual(counts.identities, 15)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertAlmostEqual(counts.score, 13.0)
         self.assertEqual(alignment.shape, (2, 28))
         self.assertEqual(
             alignment.format("psl"),
@@ -20849,44 +9855,19 @@ AlignmentCounts object with
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(b"TTACGTCCCCCCC", "ACTTTGT")
@@ -20900,82 +9881,24 @@ A C T  T  T  -- G  T  -- -- -- -- -- -- --
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(b"TTACGTCCCCCCC", b"ACTTTGT")
@@ -20989,82 +9912,24 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(Seq("TTACGTCCCCCCC"), Seq("ACTTTGT"))
@@ -21078,82 +9943,24 @@ query             0 ACTTT-GT-------  7
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(Seq("TTACGTCCCCCCC"), "ACTTTGT")
@@ -21167,82 +9974,24 @@ query             0 ACTTT-GT-------  7
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align("TTACGTCCCCCCC", Seq("ACTTTGT"))
@@ -21256,82 +10005,24 @@ query             0 ACTTT-GT-------  7
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(Seq("TTACGTCCCCCCC"), b"ACTTTGT")
@@ -21345,82 +10036,24 @@ AlignmentCounts object with
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
         alignments = aligner.align(b"TTACGTCCCCCCC", Seq("ACTTTGT"))
@@ -21434,82 +10067,24 @@ A C T  T  T  -- G  T  -- -- -- -- -- -- --
 """,
         )
         counts = alignment.counts()
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self, counts, 5, 4, 1, 10, left_ins=2, internal_del=1, right_del=7
         )
         self.check_counts(counts)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -7.0; substitution score = 3.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 10 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -7.0:
-        substitution_score = 3.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 10:
-        left_gaps = 2:
-            left_insertions = 2:
-                open_left_insertions = 1,
-                extend_left_insertions = 1;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 1:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 7:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 7:
-                open_right_deletions = 1,
-                extend_right_deletions = 6.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            10,
+            score=-7.0,
+            substitution_score=3.0,
+            gap_score=-10.0,
+            left_ins=2,
+            internal_del=1,
+            right_del=7,
         )
         self.check_counts_and_score(counts)
 
@@ -21551,88 +10126,34 @@ query             0 TTACGT----CCCTCCC 13
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 8.0)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertEqual(counts.positives, 12)
@@ -21647,87 +10168,33 @@ query            10 TTACGT????CCCCCCC 27
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 4:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 3;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_ins=4,
         )
         self.check_incomplete_nucleotide_sequence_switched(counts)
         self.assertIsNone(counts.positives)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 4:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 3;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_ins=4,
         )
         self.check_incomplete_nucleotide_sequence_switched(counts)
         self.assertEqual(counts.positives, 12)
@@ -21744,88 +10211,34 @@ query           100 TTACGT----CCCCCCC 113
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 8.0)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertEqual(counts.positives, 12)
@@ -21844,88 +10257,34 @@ query           100 TTACGT----CCCCCCC 113
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 8.0)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertEqual(counts.positives, 12)
@@ -21942,88 +10301,34 @@ query           100 TTACGT----CCCCCCC 87
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 8.0)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertEqual(counts.positives, 12)
@@ -22041,88 +10346,34 @@ query           100 TTACGT----CCCCCCC 87
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 12.0; gap score = -4.0; 13 aligned letters; 12 identities; 1 mismatches; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 12.0,
-        gap_score = -4.0.
-    aligned = 13:
-        identities = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=12.0,
+            gap_score=-4.0,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 8.0)
         counts = alignment.counts(aligner_blastn)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.0; substitution score = 21.0; gap score = -13.0; 13 aligned letters; 12 identities; 1 mismatches; 12 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.0:
-        substitution_score = 21.0,
-        gap_score = -13.0.
-    aligned = 13:
-        identities = 12,
-        positives = 12,
-        mismatches = 1.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 4:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 4:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 3;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            13,
+            12,
+            1,
+            4,
+            score=8.0,
+            substitution_score=21.0,
+            gap_score=-13.0,
+            positives=12,
+            internal_del=4,
         )
         self.check_incomplete_nucleotide_sequence(counts)
         self.assertEqual(counts.positives, 12)
@@ -22196,88 +10447,38 @@ query           582
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 201.0; substitution score = 237.0; gap score = -36.0; 444 aligned letters; 237 identities; 207 mismatches; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 201.0:
-        substitution_score = 237.0,
-        gap_score = -36.0.
-    aligned = 444:
-        identities = 237,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=201.0,
+            substitution_score=237.0,
+            gap_score=-36.0,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         self.assertIsNone(counts.positives)
         self.assertAlmostEqual(counts.score, 201.0)
         counts = alignment.counts(aligner_blastp)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1071.0; substitution score = 1184.0; gap score = -113.0; 444 aligned letters; 237 identities; 207 mismatches; 306 positives; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1071.0:
-        substitution_score = 1184.0,
-        gap_score = -113.0.
-    aligned = 444:
-        identities = 237,
-        positives = 306,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=1071.0,
+            substitution_score=1184.0,
+            gap_score=-113.0,
+            positives=306,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         self.assertEqual(counts.positives, 306)
@@ -22285,177 +10486,77 @@ AlignmentCounts object with
         sequences = [Seq(seqA), Seq(seqB)]
         alignment = Align.Alignment(sequences, coordinates)
         counts = alignment.counts(aligner_blastp)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1071.0; substitution score = 1184.0; gap score = -113.0; 444 aligned letters; 237 identities; 207 mismatches; 306 positives; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1071.0:
-        substitution_score = 1184.0,
-        gap_score = -113.0.
-    aligned = 444:
-        identities = 237,
-        positives = 306,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=1071.0,
+            substitution_score=1184.0,
+            gap_score=-113.0,
+            positives=306,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(seqA), Seq(sB, length=len(seqB))]
         alignment = Align.Alignment(sequences, coordinates)
         counts = alignment.counts(aligner_blastp)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1071.0; substitution score = 1184.0; gap score = -113.0; 444 aligned letters; 237 identities; 207 mismatches; 306 positives; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1071.0:
-        substitution_score = 1184.0,
-        gap_score = -113.0.
-    aligned = 444:
-        identities = 237,
-        positives = 306,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=1071.0,
+            substitution_score=1184.0,
+            gap_score=-113.0,
+            positives=306,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(sA, length=len(seqA)), Seq(seqB)]
         alignment = Align.Alignment(sequences, coordinates)
         counts = alignment.counts(aligner_blastp)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1071.0; substitution score = 1184.0; gap score = -113.0; 444 aligned letters; 237 identities; 207 mismatches; 306 positives; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1071.0:
-        substitution_score = 1184.0,
-        gap_score = -113.0.
-    aligned = 444:
-        identities = 237,
-        positives = 306,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=1071.0,
+            substitution_score=1184.0,
+            gap_score=-113.0,
+            positives=306,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
         sequences = [Seq(sA, length=len(seqA)), Seq(sB, length=len(seqB))]
         alignment = Align.Alignment(sequences, coordinates)
         counts = alignment.counts(aligner_blastp)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 1071.0; substitution score = 1184.0; gap score = -113.0; 444 aligned letters; 237 identities; 207 mismatches; 306 positives; 36 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 1071.0:
-        substitution_score = 1184.0,
-        gap_score = -113.0.
-    aligned = 444:
-        identities = 237,
-        positives = 306,
-        mismatches = 207.
-    gaps = 36:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 36:
-            internal_insertions = 2:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 1;
-            internal_deletions = 34:
-                open_internal_deletions = 6,
-                extend_internal_deletions = 28;
-        right_gaps = 0:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            444,
+            237,
+            207,
+            36,
+            score=1071.0,
+            substitution_score=1184.0,
+            gap_score=-113.0,
+            positives=306,
+            internal_ins=2,
+            internal_del=34,
+            internal_deletion_opens=6,
         )
         self.check_blastp(counts)
 
@@ -22471,56 +10572,20 @@ AlignmentCounts object with
         self.assertEqual(alignment[1], "-いう---きあけ-")
         self.assertAlmostEqual(alignment.score, -6.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = -6.0; substitution score = 4.0; gap score = -10.0; 5 aligned letters; 4 identities; 1 mismatches; 5 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            4,
+            1,
+            5,
+            score=-6.0,
+            substitution_score=4.0,
+            gap_score=-10.0,
+            left_del=1,
+            internal_del=3,
+            right_del=1,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = -6.0:
-        substitution_score = 4.0,
-        gap_score = -10.0.
-    aligned = 5:
-        identities = 4,
-        mismatches = 1.
-    gaps = 5:
-        left_gaps = 1:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 1:
-                open_left_deletions = 1,
-                extend_left_deletions = 0;
-        internal_gaps = 3:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 3:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 2;
-        right_gaps = 1:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 1:
-                open_right_deletions = 1,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.left_insertions, 0)
-        self.assertEqual(counts.left_deletions, 1)
-        self.assertEqual(counts.internal_insertions, 0)
-        self.assertEqual(counts.internal_deletions, 3)
-        self.assertEqual(counts.right_insertions, 0)
-        self.assertEqual(counts.right_deletions, 1)
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 4)
-        self.assertEqual(counts.mismatches, 1)
-        self.assertIsNone(counts.positives)
-        self.assertAlmostEqual(counts.score, -6.0)
 
     def test_greek(self):
         aligner = Align.PairwiseAligner()
@@ -22539,56 +10604,19 @@ ABCBAαβγ---
         )
         self.assertAlmostEqual(alignment.score, 3.0)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            8,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            left_ins=5,
+            right_del=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 5:
-            left_insertions = 5:
-                open_left_insertions = 1,
-                extend_left_insertions = 4;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 3:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 3:
-                open_right_deletions = 1,
-                extend_right_deletions = 2.
-""",
-        )
-        self.assertEqual(counts.left_insertions, 5)
-        self.assertEqual(counts.left_deletions, 0)
-        self.assertEqual(counts.internal_insertions, 0)
-        self.assertEqual(counts.internal_deletions, 0)
-        self.assertEqual(counts.right_insertions, 0)
-        self.assertEqual(counts.right_deletions, 3)
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.positives)
-        self.assertAlmostEqual(counts.score, 3.0)
         alignments = aligner.align(seqA, seqB)
         alignment = alignments[0]
         self.assertEqual(
@@ -22600,56 +10628,19 @@ ABCBAαβγ---
 """,
         )
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 3.0; substitution score = 3.0; gap score = 0.0; 3 aligned letters; 3 identities; 0 mismatches; 8 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            3,
+            3,
+            0,
+            8,
+            score=3.0,
+            substitution_score=3.0,
+            gap_score=0.0,
+            left_ins=5,
+            right_del=3,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 3.0:
-        substitution_score = 3.0,
-        gap_score = 0.0.
-    aligned = 3:
-        identities = 3,
-        mismatches = 0.
-    gaps = 8:
-        left_gaps = 5:
-            left_insertions = 5:
-                open_left_insertions = 1,
-                extend_left_insertions = 4;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 0:
-            internal_insertions = 0:
-                open_internal_insertions = 0,
-                extend_internal_insertions = 0;
-            internal_deletions = 0:
-                open_internal_deletions = 0,
-                extend_internal_deletions = 0;
-        right_gaps = 3:
-            right_insertions = 0:
-                open_right_insertions = 0,
-                extend_right_insertions = 0;
-            right_deletions = 3:
-                open_right_deletions = 1,
-                extend_right_deletions = 2.
-""",
-        )
-        self.assertEqual(counts.left_insertions, 5)
-        self.assertEqual(counts.left_deletions, 0)
-        self.assertEqual(counts.internal_insertions, 0)
-        self.assertEqual(counts.internal_deletions, 0)
-        self.assertEqual(counts.right_insertions, 0)
-        self.assertEqual(counts.right_deletions, 3)
-        self.assertEqual(counts.aligned, 3)
-        self.assertEqual(counts.identities, 3)
-        self.assertEqual(counts.mismatches, 0)
-        self.assertIsNone(counts.positives)
-        self.assertAlmostEqual(counts.score, 3.0)
         substitution_matrix = Array("ABCαβγ", dims=2)
         alphabet = substitution_matrix.alphabet
         for c in alphabet:
@@ -22687,95 +10678,34 @@ ABC-BAαβγ
         )
         self.assertAlmostEqual(alignment.score, 8.9)
         counts = alignment.counts(aligner)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (score = 8.9; substitution score = 12.9; gap score = -4.0; 5 aligned letters; 1 identities; 4 mismatches; 4 positives; 4 gaps) at 0x%x>"
-            % id(counts),
+        _check_counts(
+            self,
+            counts,
+            5,
+            1,
+            4,
+            4,
+            score=8.9,
+            substitution_score=12.9,
+            gap_score=-4.0,
+            positives=4,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=2,
         )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    score = 8.9:
-        substitution_score = 12.9,
-        gap_score = -4.0.
-    aligned = 5:
-        identities = 1,
-        positives = 4,
-        mismatches = 4.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
-        )
-        self.assertEqual(counts.left_insertions, 0)
-        self.assertEqual(counts.left_deletions, 0)
-        self.assertEqual(counts.internal_insertions, 1)
-        self.assertEqual(counts.internal_deletions, 1)
-        self.assertEqual(counts.right_insertions, 2)
-        self.assertEqual(counts.right_deletions, 0)
-        self.assertEqual(counts.aligned, 5)
-        self.assertEqual(counts.identities, 1)
-        self.assertEqual(counts.mismatches, 4)
-        self.assertEqual(counts.positives, 4)
-        self.assertAlmostEqual(counts.score, 8.9)
         counts = alignment.counts(substitution_matrix)
-        self.assertEqual(
-            repr(counts),
-            "<AlignmentCounts object (substitution score = 12.9; 5 aligned letters; 1 identities; 4 mismatches; 4 positives; 4 gaps) at 0x%x>"
-            % id(counts),
-        )
-        self.assertEqual(
-            str(counts),
-            """\
-AlignmentCounts object with
-    substitution_score = 12.9,
-    aligned = 5:
-        identities = 1,
-        positives = 4,
-        mismatches = 4.
-    gaps = 4:
-        left_gaps = 0:
-            left_insertions = 0:
-                open_left_insertions = 0,
-                extend_left_insertions = 0;
-            left_deletions = 0:
-                open_left_deletions = 0,
-                extend_left_deletions = 0;
-        internal_gaps = 2:
-            internal_insertions = 1:
-                open_internal_insertions = 1,
-                extend_internal_insertions = 0;
-            internal_deletions = 1:
-                open_internal_deletions = 1,
-                extend_internal_deletions = 0;
-        right_gaps = 2:
-            right_insertions = 2:
-                open_right_insertions = 1,
-                extend_right_insertions = 1;
-            right_deletions = 0:
-                open_right_deletions = 0,
-                extend_right_deletions = 0.
-""",
+        _check_counts(
+            self,
+            counts,
+            5,
+            1,
+            4,
+            4,
+            substitution_score=12.9,
+            positives=4,
+            internal_ins=1,
+            internal_del=1,
+            right_ins=2,
         )
 
 
