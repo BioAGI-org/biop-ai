@@ -8857,9 +8857,8 @@ class TestPairwiseMatchDictionary(unittest.TestCase):
         self.assertEqual(aligner.algorithm, "Gotoh local alignment algorithm")
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -0.500000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -0.500000
@@ -8873,8 +8872,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -0.500000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -9477,9 +9475,8 @@ AlignmentCounts object with
         aligner.extend_gap_score = 0.0
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -1.000000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -1.000000
@@ -9493,8 +9490,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -1.000000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -9808,9 +9804,8 @@ AlignmentCounts object with
         aligner.extend_gap_score = 0.0
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -1.000000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -1.000000
@@ -9824,8 +9819,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -1.000000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -10142,9 +10136,8 @@ AlignmentCounts object with
         self.assertEqual(aligner.algorithm, "Gotoh local alignment algorithm")
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -0.500000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -0.500000
@@ -10158,8 +10151,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -0.500000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -10757,9 +10749,8 @@ AlignmentCounts object with
         aligner.extend_gap_score = 0.0
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -1.000000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -1.000000
@@ -10773,8 +10764,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -1.000000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -11090,9 +11080,8 @@ AlignmentCounts object with
         aligner.extend_gap_score = 0.0
         self.assertEqual(
             str(aligner),
-            """\
-Pairwise sequence aligner with parameters
-  substitution_matrix: <Array object at 0x%x>
+            f"""Pairwise sequence aligner with parameters
+  substitution_matrix: <Array object at 0x{id(substitution_matrix):x}>
   open_internal_insertion_score: -1.000000
   extend_internal_insertion_score: 0.000000
   open_left_insertion_score: -1.000000
@@ -11106,8 +11095,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -1.000000
   extend_right_deletion_score: 0.000000
   mode: local
-"""
-            % id(substitution_matrix),
+""",
         )
         score = aligner.score(seq1, seq2)
         self.assertAlmostEqual(score, 3.0)
@@ -17423,8 +17411,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -7.000000
   extend_right_deletion_score: -2.000000
   mode: global
-"""
-            % id(aligner.substitution_matrix),
+""" % id(aligner.substitution_matrix),
         )
         self.assertEqual(
             str(aligner.substitution_matrix[:, :]),
@@ -17468,8 +17455,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -2.500000
   extend_right_deletion_score: -2.500000
   mode: global
-"""
-            % id(aligner.substitution_matrix),
+""" % id(aligner.substitution_matrix),
         )
         self.assertEqual(
             str(aligner.substitution_matrix[:, :]),
@@ -17513,8 +17499,7 @@ Pairwise sequence aligner with parameters
   open_right_deletion_score: -12.000000
   extend_right_deletion_score: -1.000000
   mode: global
-"""
-            % id(aligner.substitution_matrix),
+""" % id(aligner.substitution_matrix),
         )
         self.assertEqual(
             str(aligner.substitution_matrix[:, :]),
@@ -20129,8 +20114,7 @@ class TestReconfigureDuringCall(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
 
     def test_gap_function_reconfigures_aligner(self):
-        self.run_child(
-            """
+        self.run_child("""
 from Bio import Align
 from Bio.Align import substitution_matrices
 
@@ -20191,12 +20175,10 @@ assert str(alignments[0]) == str(expected_alignment), alignments[0]
 counts = summary(expected_alignment.counts(make_aligner(True)))
 assert counts == expected_counts, (counts, expected_counts)
 assert len(reconfigured) == 3, reconfigured
-"""
-        )
+""")
 
     def test_str_gap_function_repr_reconfigures_aligner(self):
-        self.run_child(
-            """
+        self.run_child("""
 from Bio import Align
 
 
@@ -20230,16 +20212,14 @@ text = str(aligner)
 assert "insertion_score_function: <insertion function>" in text, text
 assert "deletion_score_function: <deletion function>" in text, text
 assert aligner.deletion_score == -1.0, aligner.deletion_score
-"""
-        )
+""")
 
     @unittest.skipUnless(
         platform.python_implementation() == "CPython",
         "requires finalizers to run as soon as the last reference goes",
     )
     def test_finalizer_uses_aligner_during_setter(self):
-        self.run_child(
-            """
+        self.run_child("""
 import numpy as np
 
 from Bio import Align
@@ -20305,16 +20285,14 @@ aligner.substitution_matrix = np.eye(4).view(Matrix)
 del scores[:]
 aligner.substitution_matrix = 2 * np.eye(4)
 assert scores == [8.0], scores
-"""
-        )
+""")
 
     @unittest.skipUnless(
         platform.python_implementation() == "CPython" and sys.version_info >= (3, 12),
         "requires __release_buffer__, new in Python 3.12",
     )
     def test_release_buffer_uses_aligner_during_setter(self):
-        self.run_child(
-            """
+        self.run_child("""
 import sys
 import sysconfig
 
@@ -20361,8 +20339,7 @@ for name, value in [
     # The method must have seen the whole new setting.
     expected = aligner.score(sequence, sequence)
     assert scores == [expected], (name, scores, expected)
-"""
-        )
+""")
 
     @unittest.skipUnless(
         _stable_cpython_refcounts,
@@ -22948,8 +22925,7 @@ class TestGotohGlobalUnreachable(unittest.TestCase):
 
     def test_no_alignments(self):
         # Every alignment scores -inf or NaN, so there are none.
-        self.run_child(
-            """
+        self.run_child("""
 import itertools
 import math
 
@@ -22975,13 +22951,11 @@ for scores, seqA, seqB in [
         pass
     else:
         raise AssertionError(scores)
-"""
-        )
+""")
 
     def test_infinite_epsilon(self):
         # An infinite epsilon makes every alignment a tie.
-        self.run_child(
-            """
+        self.run_child("""
 import math
 
 from Bio import Align
@@ -22994,8 +22968,7 @@ assert alignments.score == -1
 assert alignments[0].coordinates.tolist() == [[0, 1, 4], [0, 0, 3]]
 paths = {str(alignment.coordinates.tolist()) for alignment in alignments}
 assert len(alignments) == len(paths) == 129, (len(alignments), len(paths))
-"""
-        )
+""")
 
 
 if __name__ == "__main__":

@@ -981,9 +981,11 @@ the polar angle is 0. Adding `0.0` to z turns -0.0 into +0.0; the zero-radius
 test gains that hedron, which fails with the bare upstream line and passes on
 main and here.
 
-**Upstream status:** as of 2026-11-09 the pull request is open and not a
-draft, with no reviews and only a codecov comment; its CI passes. The licence
-box is ticked. The author is already in `CONTRIB.rst`.
+**Upstream status:** merged in Biopython 1.89 (`181089689`, "PDB deprecation
+warnings"), with the same single commit (`PDBMLParser.py` and `vectors.py`).
+The 2026-12-17 sync kept the fork's `p[:, 2] + 0.0` guard for `-0.0` in
+`vectors.py` and its `test_PDB_PDBMLParser` tests. The licence box is ticked.
+The author is already in `CONTRIB.rst`.
 
 ### [#5365](https://github.com/biopython/biopython/pull/5365) — Angus Barlow
 
@@ -1637,7 +1639,8 @@ They already know. peterjc posted mypy's output on the pull request on
 See `UPSTREAM.md` for the two details it does not have.
 
 Upstream closed this pull request unmerged on 2026-10-23, and 33 minutes
-later the same author opened #5389, which changes the same line another way.
+later the same author opened #5389, which changes the same line another way
+(merged in Biopython 1.89).
 Its `out=` line has since been replaced here by #5389's `arctan2` form. See
 that entry above.
 

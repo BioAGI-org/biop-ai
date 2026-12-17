@@ -108,7 +108,7 @@ static char Point_index__doc__[] =
 "index";
 
 static PyObject*
-Point_getindex(Point* self, void* closure)
+Point_getindex(Point* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->index);
 }
@@ -116,15 +116,19 @@ Point_getindex(Point* self, void* closure)
 static char Point_radius__doc__[] = "the radius";
 
 static PyObject*
-Point_getradius(Point* self, void* closure)
+Point_getradius(Point* self, void* Py_UNUSED(closure))
 {
     const double value = self->radius;
     return PyFloat_FromDouble(value);
 }
 
 static PyGetSetDef Point_getset[] = {
-    {"index", (getter)Point_getindex, NULL, Point_index__doc__, NULL},
-    {"radius", (getter)Point_getradius, NULL, Point_radius__doc__, NULL},
+    {"index",
+     .get = (getter)Point_getindex,
+     .doc = Point_index__doc__},
+    {"radius",
+     .get = (getter)Point_getradius,
+     .doc = Point_radius__doc__},
     {NULL, NULL, NULL, NULL, NULL}  /* Sentinel */
 };
 
@@ -185,7 +189,7 @@ static char Neighbor_index1__doc__[] =
 "index of the first neighbor";
 
 static PyObject*
-Neighbor_getindex1(Neighbor* self, void* closure)
+Neighbor_getindex1(Neighbor* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->index1);
 }
@@ -194,7 +198,7 @@ static char Neighbor_index2__doc__[] =
 "index of the second neighbor";
 
 static PyObject*
-Neighbor_getindex2(Neighbor* self, void* closure)
+Neighbor_getindex2(Neighbor* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->index2);
 }
@@ -202,17 +206,23 @@ Neighbor_getindex2(Neighbor* self, void* closure)
 static char Neighbor_radius__doc__[] = "the radius";
 
 static PyObject*
-Neighbor_getradius(Neighbor* self, void* closure)
+Neighbor_getradius(Neighbor* self, void* Py_UNUSED(closure))
 {
     const double value = self->radius;
     return PyFloat_FromDouble(value);
 }
 
 static PyGetSetDef Neighbor_getset[] = {
-    {"index1", (getter)Neighbor_getindex1, NULL, Neighbor_index1__doc__, NULL},
-    {"index2", (getter)Neighbor_getindex2, NULL, Neighbor_index2__doc__, NULL},
-    {"radius", (getter)Neighbor_getradius, NULL, Neighbor_radius__doc__, NULL},
-    {NULL}  /* Sentinel */
+    {"index1",
+     .get = (getter)Neighbor_getindex1,
+     .doc = Neighbor_index1__doc__},
+    {"index2",
+     .get = (getter)Neighbor_getindex2,
+     .doc = Neighbor_index2__doc__},
+    {"radius",
+     .get = (getter)Neighbor_getradius,
+     .doc = Neighbor_radius__doc__},
+    {NULL, NULL, NULL, NULL, NULL}  /* Sentinel */
 };
 
 static char Neighbor_doc[] =
