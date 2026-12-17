@@ -52,8 +52,19 @@ What has **not** changed:
 The distribution name on PyPI is ``biopaithon`` rather than ``biopython``,
 and the default branch is now ``main`` rather than ``master``.
 
-(In progress, not yet released): biop-ai 1.89
-=============================================
+17 December 2026: biop-ai 1.89
+==============================
+
+biop-ai 1.89 is Biopython 1.89 plus the fork's own changes since 1.88. It
+supports Python 3.10 to 3.14, including the free-threaded build of Python
+3.14. Most of the fork's changes in this release come from a security audit of
+the whole code base. Crafted or truncated files that used to make a parser
+hang, exhaust memory, crash the interpreter or read or write outside its
+buffers now raise ``ValueError`` or are handled correctly. The audit also
+fixed many smaller bugs, listed below by module. One of the fixes, for a heap
+overflow in the ``.2bit`` reader, is published as security advisory
+GHSA-3x22-f6hm-9q2q. Upgrade if you read ``.2bit`` files from untrusted
+sources.
 
 biop-ai now includes upstream Biopython 1.89 (``biopython-189``, ``ae2566ef7``).
 Two differences from the upstream 1.89 section below are worth noting. First,
