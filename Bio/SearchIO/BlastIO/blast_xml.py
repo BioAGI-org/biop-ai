@@ -6,6 +6,7 @@
 # package.
 
 """Bio.SearchIO parser for BLAST+ XML output formats."""
+
 # for more info: http://www.ncbi.nlm.nih.gov/dtd/NCBI_BlastOutput.mod.dtd
 
 import re
@@ -634,7 +635,7 @@ class BlastXmlIndexer(SearchIndexer):
                     )
                 block = b"".join(block)
             assert block.count(qstart_mark) == 1, (  # noqa: S101
-                "XML without line breaks? %r" % block
+                f"XML without line breaks? {block!r}"
             )
             if block.count(qend_mark) != 1:
                 raise ValueError(
