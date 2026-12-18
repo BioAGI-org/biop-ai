@@ -591,7 +591,8 @@ class _BaseExonerateIndexer(SearchIndexer):
                     qresult_offset = start_offset
                     length = 0
             elif not line:
-                yield qresult_key, qresult_offset, length
+                if qresult_key is not None:
+                    yield qresult_key, qresult_offset, length
                 break
             length += len(line)
 
