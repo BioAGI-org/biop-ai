@@ -21,6 +21,7 @@ __all__ = [
 ]
 
 import json
+import operator
 import re
 import urllib.parse
 from http.client import HTTPResponse
@@ -108,20 +109,17 @@ class _UniProtSearchResults:
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            start, stop, step = index.indices(len(self))
-            if step > 0:
-                # A forward slice is empty unless start < stop
-                if start < stop:
-                    self._fetch_for(stop - 1)
-            else:
-                # A reverse slice is empty unless start > stop; start is its
-                # largest index, and may be 0, as in results[0::-1]
-                if start > stop:
-                    self._fetch_for(start)
-        elif isinstance(index, int):
-            if index not in range(-len(self), len(self)):
-                raise IndexError("Index out of bounds.")
-            self._fetch_for(index % len(self))
+            indices = range(*index.indices(len(self)))
+            if not indices:
+                return []
+            self._fetch_for(max(indices[0], indices[-1]))
+            return [self.results_cache[i] for i in indices]
+
+        index = operator.index(index)
+        if index not in range(-len(self), len(self)):
+            raise IndexError("Index out of bounds.")
+        index %= len(self)
+        self._fetch_for(index)
         return self.results_cache[index]
 
 
