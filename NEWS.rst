@@ -69,6 +69,16 @@ PostgreSQL fail with "operator does not exist". A record with no GI was
 compared with the text "None", so it could miss a real duplicate or match an
 unrelated record.
 
+The bigBed, bigPsl and bigMaf writers in ``Bio.Align`` no longer change the
+alignments passed to them. The bigMaf writer used to rename the reference
+sequence of each alignment it wrote, so writing the same alignments twice
+failed. The writers now also accept a single alignment or a one-pass
+iterator, taking the chromosome sizes from the ``targets`` argument, and
+raise ``ValueError`` if no chromosome sizes are given. The bigPsl writer no
+longer ignores its ``extraIndex`` argument. The bigMaf writer raises
+``ValueError`` if the blocks name more than one reference genome, or if
+there are no blocks.
+
 17 December 2026: biop-ai 1.89
 ==============================
 

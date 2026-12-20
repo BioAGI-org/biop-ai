@@ -1,0 +1,174 @@
+# This file is part of the Biopython distribution and governed by your
+# choice of the "Biopython License Agreement" or the "BSD 3-Clause License".
+# Please see the LICENSE file that should have been included as part of this
+# package.
+"""Input ownership and record counts for the binary alignment writers."""
+
+import tempfile
+import unittest
+from io import StringIO
+
+from Bio import Align
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
+
+try:
+    import numpy as np
+except ImportError:
+    from Bio import MissingPythonDependencyError
+
+    raise MissingPythonDependencyError("Install NumPy to use Bio.Align.") from None
+
+
+class TestBinaryWriting(unittest.TestCase):
+    def setUp(self):
+        self.target = SeqRecord(Seq("G" * 40), id="ref.chr1")
+        self.query = SeqRecord(Seq("A" * 10), id="alt.chr2")
+
+    def make_alignment(self, start):
+        return Align.Alignment(
+            [self.target, self.query], np.array([[start, start + 4], [0, 4]])
+        )
+
+    def test_explicit_targets(self):
+        """A single record or a one-pass iterator can use the targets argument."""
+        for fmt in ("bigbed", "bigpsl", "bigmaf"):
+            for starts in ([10], [10, 20]):
+                with (
+                    self.subTest(fmt=fmt, starts=starts),
+                    tempfile.TemporaryFile() as out,
+                ):
+                    if len(starts) == 1:
+                        records = self.make_alignment(10)
+                    else:
+                        records = (self.make_alignment(i) for i in starts)
+                    count = Align.write(records, out, fmt, targets=[self.target])
+                    self.assertEqual(count, len(starts))
+                    out.seek(0)
+                    with Align.parse(out, fmt) as reader:
+                        self.assertEqual(len(reader), count)
+                        self.assertEqual(
+                            [(a.target.id, a.coordinates[0, 0]) for a in reader],
+                            [("ref.chr1", i) for i in starts],
+                        )
+                    self.assertFalse(out.closed)
+                    self.assertEqual(self.target.id, "ref.chr1")
+
+    def test_repeat_write(self):
+        """The writer must not edit caller-owned records, even when shared."""
+        for fmt in ("bigbed", "bigpsl", "bigmaf"):
+            with self.subTest(fmt=fmt):
+                record = self.make_alignment(10)
+                if fmt == "bigpsl":
+                    # The BED index needs the opposite orientation to this record.
+                    record.query = SeqRecord(
+                        Seq("A" * 10),
+                        id="protein",
+                        annotations={"molecule_type": "protein"},
+                    )
+                    record.coordinates = np.array([[22, 16, 13, 7], [1, 3, 3, 5]])
+                record.annotations = {"match": "original"}
+                original = record.coordinates.copy()
+                records = Align.Alignments([record])
+                records.targets = [self.target]
+                outputs = []
+                for _ in range(2):
+                    with tempfile.TemporaryFile() as out:
+                        count = Align.write(records, out, fmt)
+                        self.assertEqual(record.target.id, "ref.chr1")
+                        self.assertEqual(record.annotations, {"match": "original"})
+                        np.testing.assert_array_equal(record.coordinates, original)
+                        self.assertEqual(count, 1)
+                        out.seek(0)
+                        outputs.append(out.read())
+                        out.seek(0)
+                        result = Align.read(out, fmt)
+                        np.testing.assert_array_equal(result.coordinates, original)
+                self.assertEqual(outputs[0], outputs[1])
+
+    def test_invalid_reference(self):
+        """An unsuccessful write must also leave the source record intact."""
+        record = self.make_alignment(10)
+        record.coordinates = record.coordinates[:, ::-1]
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "forward strand"):
+                Align.write(record, out, "bigmaf", targets=[self.target])
+        self.assertEqual(record.target.id, "ref.chr1")
+
+    def test_empty(self):
+        """Empty BED and PSL indexes are valid. MAF needs a reference block."""
+        for fmt in ("bigbed", "bigpsl"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryFile() as out:
+                self.assertEqual(Align.write([], out, fmt, targets=[self.target]), 0)
+                out.seek(0)
+                self.assertEqual(len(Align.parse(out, fmt)), 0)
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "reference alignment"):
+                Align.write([], out, "bigmaf", targets=[self.target])
+            self.assertEqual(out.tell(), 0)
+
+    def test_multiple_chromosomes(self):
+        """All bigMaf targets retain their reference name, including after rewind."""
+        second = SeqRecord(Seq("C" * 40), id="ref.chr2")
+        records = [self.make_alignment(10), self.make_alignment(20)]
+        records[1].target = second
+        with tempfile.TemporaryFile() as out:
+            count = Align.write(
+                records, out, "bigmaf", targets=[self.target, second], itemsPerSlot=1
+            )
+            self.assertEqual(count, 2)
+            out.seek(0)
+            with Align.parse(out, "bigmaf") as reader:
+                self.assertEqual(reader.itemsPerSlot, 1)
+                self.assertEqual(
+                    [r.target.id for r in reader], ["ref.chr1", "ref.chr2"]
+                )
+                self.assertEqual(
+                    [r.id for r in reader.targets], ["ref.chr1", "ref.chr2"]
+                )
+
+    def test_mixed_references(self):
+        """A single bigMaf index cannot name two different references."""
+        records = [self.make_alignment(10), self.make_alignment(20)]
+        records[1].target = SeqRecord(Seq("C" * 40), id="other.chr1")
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "same reference"):
+                Align.write(records, out, "bigmaf", targets=[self.target])
+            self.assertEqual(out.tell(), 0)
+
+    def test_forward_only(self):
+        """Indexing a stream must retain the data for subsequent passes."""
+
+        class Pipe(StringIO):
+            def seekable(self):
+                return False
+
+        source = Pipe("ref.chr1\t10\t14\tq1\nref.chr1\t20\t24\tq2\n")
+        records = Align.parse(source, "bed")
+        with tempfile.TemporaryFile() as out:
+            count = Align.write(records, out, "bigbed", targets=[self.target], bedN=4)
+            self.assertEqual(count, 2)
+            out.seek(0)
+            with Align.parse(out, "bigbed") as reader:
+                self.assertEqual([a.query.id for a in reader], ["q1", "q2"])
+        self.assertFalse(source.closed)
+
+    def test_no_targets(self):
+        """The writer needs chromosome sizes to construct the index."""
+        for fmt in ("bigbed", "bigpsl", "bigmaf"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryFile() as out:
+                with self.assertRaisesRegex(ValueError, "Specify targets"):
+                    Align.write(self.make_alignment(10), out, fmt)
+                self.assertEqual(out.tell(), 0)
+
+    def test_unknown_extra_index(self):
+        """Do not silently discard a requested bigPsl index."""
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "extraIndex"):
+                Align.write(
+                    self.make_alignment(10),
+                    out,
+                    "bigpsl",
+                    targets=[self.target],
+                    extraIndex=["missing"],
+                )

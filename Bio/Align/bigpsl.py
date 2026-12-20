@@ -18,6 +18,8 @@ See http://genome.ucsc.edu/goldenPath/help/bigPsl.html for more information.
 You are expected to use this module via the Bio.Align functions.
 """
 
+from copy import copy
+
 import numpy as np
 
 from Bio.Align import Alignment
@@ -242,6 +244,10 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             coordinates = alignment.coordinates
             if not coordinates.size:  # alignment consists of gaps only
                 continue
+            # Only the BED representation needs oriented coordinates and
+            # the extra PSL columns. Leave the original alignment untouched.
+            alignment = copy(alignment)
+            alignment.annotations = {}
             target, query = alignment.sequences
             try:
                 query = query.seq
@@ -436,10 +442,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         fixed_alignments.sort(
             key=lambda alignment: (alignment.target.id, alignment.coordinates[0, 0])
         )
-        fixed_alignments.targets = alignments.targets
-        bigbed.AlignmentWriter(
-            stream, bedN=12, declaration=declaration, compress=self.compress
-        ).write(fixed_alignments)
+        targets = self._get_targets(alignments)
+        return self._write_file(stream, fixed_alignments, targets)
 
 
 class AlignmentIterator(bigbed.AlignmentIterator):
