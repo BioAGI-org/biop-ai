@@ -52,6 +52,9 @@ What has **not** changed:
 The distribution name on PyPI is ``biopaithon`` rather than ``biopython``,
 and the default branch is now ``main`` rather than ``master``.
 
+(In progress, not yet released): biop-ai 1.90
+=============================================
+
 17 December 2026: biop-ai 1.89
 ==============================
 
