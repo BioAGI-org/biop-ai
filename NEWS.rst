@@ -55,12 +55,12 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
-``Bio.SCOP`` can now read SCOP and ASTRAL data back from a MySQL database
-with the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every lookup passed
-its value to the driver bare rather than in a tuple, which only pymysql
-accepted, and the CLA and ASTRAL tables stored ``Residues`` and ``Seq``
-objects that mysql.connector cannot convert. Looking up the ancestor of a node
-above the domain level also failed with mysql.connector.
+``Bio.SCOP`` can now read SCOP and ASTRAL data back from a MySQL database with
+the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every
+lookup passed its value to the driver bare rather than in a tuple, which only
+pymysql accepted, and the CLA and ASTRAL tables stored ``Residues`` and
+``Seq`` objects that mysql.connector cannot convert. Looking up the ancestor
+of a node above the domain level also failed with mysql.connector.
 
 ``BioSQL``: with the bioperl-db PostgreSQL rules present, the duplicate check
 in ``load()`` now compares the identifier the loader will store: the GI number
