@@ -57,11 +57,13 @@ import struct
 import sys
 import zlib
 from collections import namedtuple
+from collections.abc import Iterator
 from io import BytesIO
 
 import numpy as np
 
 from Bio.Align import Alignment
+from Bio.Align import AlignmentsAbstractBaseClass
 from Bio.Align import interfaces
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
@@ -303,6 +305,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         """
         if bedN < 3 or bedN > 12:
             raise ValueError("bedN must be between 3 and 12")
+        if blockSize < 2:
+            # The B+ and R tree builders never finish with one item per block.
+            raise ValueError("blockSize must be at least 2")
         super().__init__(target)
         self.bedN = bedN
         self.declaration = declaration
@@ -318,21 +323,39 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         alignments - A list or iterator returning Alignment objects
         stream     - Output file stream.
         """
-        if self.targets is None:
-            targets = alignments.targets
-        else:
-            targets = self.targets
-        header = _Header()
-        header.definedFieldCount = self.bedN
+        targets = self._get_targets(alignments)
+        # Read the declaration first, as a buffered copy would not keep it.
         if self.declaration is None:
             try:
                 self.declaration = alignments.declaration[: self.bedN]
             except AttributeError:
                 self.declaration = AutoSQLTable.default[: self.bedN]
+        # The chromosome index, data blocks and zoom levels need separate
+        # passes. Keep seekable readers streaming, even for large inputs.
+        if isinstance(alignments, interfaces.AlignmentIterator):
+            if not interfaces._can_seek(alignments._stream):
+                alignments = list(alignments)
+        elif isinstance(alignments, Iterator) and not isinstance(
+            alignments, AlignmentsAbstractBaseClass
+        ):
+            alignments = list(alignments)
+        return self._write_file(stream, alignments, targets)
+
+    def _get_targets(self, alignments):
+        if self.targets is not None:
+            return self.targets
+        targets = getattr(alignments, "targets", None)
+        if targets is None:
+            raise ValueError("Specify targets when the alignments have none")
+        return targets
+
+    def _write_file(self, stream, alignments, targets):
+        header = _Header()
+        header.definedFieldCount = self.bedN
         declaration = self.declaration
         header.fieldCount = len(declaration)
         extra_indices = _ExtraIndices(self.extraIndexNames, declaration)
-        chromUsageList, aveSize = self._get_chrom_usage(
+        chromUsageList, aveSize, count = self._get_chrom_usage(
             alignments, targets, extra_indices
         )
         stream.write(bytes(header.size))
@@ -349,8 +372,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         )
         header.fullDataOffset = stream.tell()
         reductions = _ZoomLevels.calculate_reductions(aveSize)
-        stream.write(len(alignments).to_bytes(8, sys.byteorder))
-        extra_indices.initialize(len(alignments))
+        stream.write(count.to_bytes(8, sys.byteorder))
+        extra_indices.initialize(count)
         maxBlockSize, regions = self.write_alignments(
             alignments,
             stream,
@@ -389,6 +412,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         stream.seek(0, io.SEEK_END)
         data = header.signature.to_bytes(4, sys.byteorder)
         stream.write(data)
+        return count
 
     def _get_chrom_usage(cls, alignments, targets, extra_indices):
         aveSize = 0
@@ -426,6 +450,10 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                     if target.id == chrom:
                         break
                 else:
+                    if not targets:
+                        raise ValueError(
+                            "Specify targets when the alignments have none"
+                        )
                     raise ValueError(
                         f"failed to find target '{chrom}' in target list at alignment [{bedCount}]"
                     )
@@ -454,15 +482,14 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         )
         if bedCount > 0:
             aveSize = totalBases / bedCount
-        alignments._len = bedCount
-        return chromUsageList, aveSize
+        return chromUsageList, aveSize, bedCount
 
     def _write_zoom_levels(
         self, alignments, output, dataSize, chromUsageList, reductions
     ):
         zoomList = _ZoomLevels()
         totalSum = _Summary()
-        if len(alignments) == 0:
+        if len(chromUsageList) == 0:
             zoomList.clear()
             totalSum.minVal = 0.0
             totalSum.maxVal = 0.0
