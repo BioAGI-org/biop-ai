@@ -454,6 +454,10 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                     if target.id == chrom:
                         break
                 else:
+                    if not targets:
+                        raise ValueError(
+                            "Specify targets when the alignments have none"
+                        )
                     raise ValueError(
                         f"failed to find target '{chrom}' in target list at alignment [{bedCount}]"
                     )

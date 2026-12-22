@@ -184,6 +184,8 @@ class TestBinaryWriting(unittest.TestCase):
             with self.subTest(fmt=fmt), tempfile.TemporaryFile() as out:
                 with self.assertRaisesRegex(ValueError, "Specify targets"):
                     Align.write(self.make_alignment(10), out, fmt)
+                with self.assertRaisesRegex(ValueError, "Specify targets"):
+                    Align.write(self.make_alignment(10), out, fmt, targets=[])
                 self.assertEqual(out.tell(), 0)
 
     def test_extra_index(self):
