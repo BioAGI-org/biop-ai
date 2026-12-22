@@ -426,6 +426,18 @@ TTT	0.886
             with self.assertRaises(ValueError):
                 molecular_weight("", seq_type)
 
+    def test_Tm_GC_empty_sequence(self):
+        """Test Tm_GC raises ValueError when no usable bases remain."""
+        for seq in ("", "   ", "!@#", Seq(""), MutableSeq("")):
+            with self.assertRaisesRegex(ValueError, "at least one usable base"):
+                mt.Tm_GC(seq)
+
+    def test_Tm_NN_empty_sequence(self):
+        """Test Tm_NN raises ValueError when no usable bases remain."""
+        for seq in ("", "NNN", "   ", "!@#", Seq(""), MutableSeq("")):
+            with self.assertRaisesRegex(ValueError, "at least one usable base"):
+                mt.Tm_NN(seq)
+
     def test_lcc_simp(self):
         s = "ACGATAGC"
         seq = Seq(s)
