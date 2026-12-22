@@ -59,12 +59,15 @@ and the default branch is now ``main`` rather than ``master``.
 with the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every lookup passed
 its value to the driver bare rather than in a tuple, which only pymysql
 accepted, and the CLA and ASTRAL tables stored ``Residues`` and ``Seq``
-objects that mysql.connector cannot convert.
+objects that mysql.connector cannot convert. Looking up the ancestor of a node
+above the domain level also failed with mysql.connector.
 
-``BioSQL``: with the bioperl-db PostgreSQL rules present, ``load()`` compares
-the GI number as text again, as it did before 1.89. Binding an integer GI
-made PostgreSQL fail with "operator does not exist", and a record with no GI
-no longer matched an identifier stored as "None".
+``BioSQL``: with the bioperl-db PostgreSQL rules present, the duplicate check
+in ``load()`` now compares the identifier the loader will store: the GI number
+as text, or the record id when there is no GI. Since 1.89 an integer GI made
+PostgreSQL fail with "operator does not exist". A record with no GI was
+compared with the text "None", so it could miss a real duplicate or match an
+unrelated record.
 
 17 December 2026: biop-ai 1.89
 ==============================

@@ -788,9 +788,9 @@ class BioSeqDatabase:
                 else:
                     accession = cur_record.id
                     version = 0
-                # The identifier column is text, and gi may be an int. As when
-                # this was pasted into the SQL, a missing gi is "None"
-                gi = str(cur_record.annotations.get("gi"))
+                # Loader stores the gi as identifier, or the record id if there
+                # is none. The column is text, and gi may be an int.
+                gi = str(cur_record.annotations.get("gi", cur_record.id))
                 sql = (
                     "SELECT bioentry_id FROM bioentry "
                     "WHERE (identifier = %s AND biodatabase_id = %s) "

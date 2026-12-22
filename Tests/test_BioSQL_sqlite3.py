@@ -86,7 +86,7 @@ class BackwardsCompatibilityTest(SeqRecordTestBaseClass):
         adaptor.cursor.fetchone.return_value = None
         adaptor.fetch_dbid_by_dbname.return_value = 7
         db = BioSeqDatabase.BioSeqDatabase(adaptor, "testdb")
-        record = SeqRecord(Seq("ACGT"), id="X55053.1", annotations={"gi": "12345"})
+        record = SeqRecord(Seq("ACGT"), id="X55053.1", annotations={"gi": 12345})
 
         with (
             mock.patch.object(BioSeqDatabase, "_POSTGRES_RULES_PRESENT", True),

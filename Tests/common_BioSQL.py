@@ -1123,8 +1123,8 @@ class DupLoadTest(unittest.TestCase):
             Seq("ACGT"), id="INT_GI", annotations={"gi": 12345, "molecule_type": "DNA"}
         )
         self.assertEqual(self.db.load([record]), 1)
-        # As before the values were bound, a record with no GI is compared
-        # with the identifier "None", so it matches a record with that GI:
+        # With no GI, the loader stores the record id as the identifier, so
+        # the check compares that, not the text "None":
         record = SeqRecord(
             Seq("ACGT"),
             id="GI_NONE",
@@ -1133,6 +1133,16 @@ class DupLoadTest(unittest.TestCase):
         self.assertEqual(self.db.load([record]), 1)
         record = SeqRecord(
             Seq("ACGT"), id="NO_GI", annotations={"molecule_type": "DNA"}
+        )
+        self.assertEqual(self.db.load([record]), 1)
+        record = SeqRecord(
+            Seq("ACGT"),
+            id="HAS_GI",
+            annotations={"gi": "ID_AS_GI", "molecule_type": "DNA"},
+        )
+        self.assertEqual(self.db.load([record]), 1)
+        record = SeqRecord(
+            Seq("ACGT"), id="ID_AS_GI", annotations={"molecule_type": "DNA"}
         )
         with self.assertRaises(self.server.adaptor.conn.IntegrityError) as cm:
             self.db.load([record])

@@ -438,10 +438,9 @@ class Scop:
             return None
 
         cur = self.db_handle.cursor()
-        cur.execute(
-            "SELECT " + type + " from cla WHERE " + node.type + "=%s",  # noqa: S608
-            (node.sunid,),
-        )
+        # One row per domain under node, all with the same ascendent
+        sql = f"SELECT {type} from cla WHERE {node.type}=%s LIMIT 1"  # noqa: S608
+        cur.execute(sql, (node.sunid,))
         result = cur.fetchone()
         if result is not None:
             return self.getNodeBySunid(result[0])

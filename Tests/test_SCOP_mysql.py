@@ -39,8 +39,9 @@ class ScopMySQLTests(unittest.TestCase):
         admin = db.connect(**login)
         self.addCleanup(admin.close)
         testdb = f"scop_test_{os.getpid()}"
+        admin.cursor().execute("DROP DATABASE IF EXISTS " + testdb)
+        self.addCleanup(admin.cursor().execute, "DROP DATABASE IF EXISTS " + testdb)
         admin.cursor().execute("CREATE DATABASE " + testdb)
-        self.addCleanup(admin.cursor().execute, "DROP DATABASE " + testdb)
         conn = db.connect(database=testdb, **login)
         self.addCleanup(conn.close)
 
@@ -64,6 +65,8 @@ class ScopMySQLTests(unittest.TestCase):
         self.assertEqual(family.description, "Globins")
         self.assertEqual(family.parent, 46458)
         self.assertEqual(family.children, [46464])
+        # cla has a row per domain, so this matches all 14 of the family.
+        self.assertEqual(family.getAscendent("cf").sunid, 46457)
         self.assertEqual(len(family.getDescendents("px")), 14)
 
         astral = Astral(scop=scop, db_handle=conn)
