@@ -324,6 +324,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         stream     - Output file stream.
         """
         targets = self._get_targets(alignments)
+        # Read the declaration first, as a buffered copy would not keep it.
+        self._get_declaration(alignments)
         # The chromosome index, data blocks and zoom levels need separate
         # passes. Keep seekable readers streaming, even for large inputs.
         if isinstance(alignments, interfaces.AlignmentIterator):
@@ -343,15 +345,18 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             raise ValueError("Specify targets when the alignments have none")
         return targets
 
-    def _write_file(self, stream, alignments, targets):
-        header = _Header()
-        header.definedFieldCount = self.bedN
+    def _get_declaration(self, alignments):
         if self.declaration is None:
             try:
                 self.declaration = alignments.declaration[: self.bedN]
             except AttributeError:
                 self.declaration = AutoSQLTable.default[: self.bedN]
-        declaration = self.declaration
+        return self.declaration
+
+    def _write_file(self, stream, alignments, targets):
+        header = _Header()
+        header.definedFieldCount = self.bedN
+        declaration = self._get_declaration(alignments)
         header.fieldCount = len(declaration)
         extra_indices = _ExtraIndices(self.extraIndexNames, declaration)
         chromUsageList, aveSize, count = self._get_chrom_usage(

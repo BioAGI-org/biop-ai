@@ -154,6 +154,30 @@ class TestBinaryWriting(unittest.TestCase):
                 self.assertEqual([a.query.id for a in reader], ["q1", "q2"])
         self.assertFalse(source.closed)
 
+    def test_one_pass_declaration(self):
+        """A one-pass iterator keeps its own AutoSQL declaration."""
+        from Bio.Align.bigbed import AutoSQLTable
+
+        declaration = AutoSQLTable("custom", "My table", AutoSQLTable.default[:3])
+
+        class Records:
+            def __init__(self, alignments):
+                self.alignments = iter(alignments)
+                self.declaration = declaration
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.alignments)
+
+        records = Records([self.make_alignment(10), self.make_alignment(20)])
+        with tempfile.TemporaryFile() as out:
+            Align.write(records, out, "bigbed", targets=[self.target], bedN=3)
+            out.seek(0)
+            with Align.parse(out, "bigbed") as reader:
+                self.assertEqual(reader.declaration.name, "custom")
+
     def test_no_targets(self):
         """The writer needs chromosome sizes to construct the index."""
         for fmt in ("bigbed", "bigpsl", "bigmaf"):
