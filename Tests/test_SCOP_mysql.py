@@ -9,8 +9,8 @@ and runs once for each MySQL driver that is installed.
 """
 
 import importlib
-import os
 import unittest
+import uuid
 
 import support
 from common_BioSQL import load_biosql_ini
@@ -38,10 +38,9 @@ class ScopMySQLTests(unittest.TestCase):
         # biosql.ini enables MySQL, so a failure to connect is a failure.
         admin = db.connect(**login)
         self.addCleanup(admin.close)
-        testdb = f"scop_test_{os.getpid()}"
-        admin.cursor().execute("DROP DATABASE IF EXISTS " + testdb)
-        self.addCleanup(admin.cursor().execute, "DROP DATABASE IF EXISTS " + testdb)
+        testdb = f"scop_test_{uuid.uuid4().hex}"
         admin.cursor().execute("CREATE DATABASE " + testdb)
+        self.addCleanup(admin.cursor().execute, "DROP DATABASE " + testdb)
         conn = db.connect(database=testdb, **login)
         self.addCleanup(conn.close)
 

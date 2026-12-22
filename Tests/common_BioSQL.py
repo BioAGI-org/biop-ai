@@ -1135,6 +1135,11 @@ class DupLoadTest(unittest.TestCase):
             Seq("ACGT"), id="NO_GI", annotations={"molecule_type": "DNA"}
         )
         self.assertEqual(self.db.load([record]), 1)
+        # An explicit None GI is stored as NULL, which matches nothing:
+        record = SeqRecord(
+            Seq("ACGT"), id="NULL_GI", annotations={"gi": None, "molecule_type": "DNA"}
+        )
+        self.assertEqual(self.db.load([record]), 1)
         record = SeqRecord(
             Seq("ACGT"),
             id="HAS_GI",
