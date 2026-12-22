@@ -55,6 +55,17 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
+``Bio.SCOP`` can now read SCOP and ASTRAL data back from a MySQL database
+with the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every lookup passed
+its value to the driver bare rather than in a tuple, which only pymysql
+accepted, and the CLA and ASTRAL tables stored ``Residues`` and ``Seq``
+objects that mysql.connector cannot convert.
+
+``BioSQL``: with the bioperl-db PostgreSQL rules present, ``load()`` compares
+the GI number as text again, as it did before 1.89. Binding an integer GI
+made PostgreSQL fail with "operator does not exist", and a record with no GI
+no longer matched an identifier stored as "None".
+
 17 December 2026: biop-ai 1.89
 ==============================
 
