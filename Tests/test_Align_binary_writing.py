@@ -207,16 +207,40 @@ class TestBinaryWriting(unittest.TestCase):
                 self.assertEqual(int.from_bytes(out.read(2), sys.byteorder), count)
 
     def test_block_size(self):
-        """A block size of one would never finish building the index."""
+        """bigMaf passes blockSize on; one would never finish the index."""
+        for fmt in ("bigbed", "bigmaf"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryFile() as out:
+                with self.assertRaisesRegex(ValueError, "blockSize"):
+                    Align.write(
+                        self.make_alignment(10),
+                        out,
+                        fmt,
+                        targets=[self.target],
+                        blockSize=1,
+                    )
         with tempfile.TemporaryFile() as out:
-            with self.assertRaisesRegex(ValueError, "blockSize"):
-                Align.write(
-                    self.make_alignment(10),
-                    out,
-                    "bigbed",
-                    targets=[self.target],
-                    blockSize=1,
-                )
+            Align.write(
+                self.make_alignment(10),
+                out,
+                "bigmaf",
+                targets=[self.target],
+                blockSize=7,
+            )
+            # The header gives the R tree offset; its block size follows
+            # the tree's signature.
+            out.seek(24)
+            offset = int.from_bytes(out.read(8), sys.byteorder)
+            out.seek(offset + 4)
+            self.assertEqual(int.from_bytes(out.read(4), sys.byteorder), 7)
+
+    def test_no_targets_keeps_iterator(self):
+        """A missing targets error comes before reading a one-pass iterator."""
+        for fmt in ("bigbed", "bigpsl", "bigmaf"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryFile() as out:
+                records = iter([self.make_alignment(10)])
+                with self.assertRaisesRegex(ValueError, "Specify targets"):
+                    Align.write(records, out, fmt)
+                self.assertIsNotNone(next(records, None))
 
     def test_unknown_extra_index(self):
         """Do not silently discard a requested bigPsl index."""

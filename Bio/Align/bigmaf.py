@@ -108,6 +108,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
 
     def write_file(self, stream, alignments):
         """Write the file."""
+        # Check before reading, so that a one-pass iterator is not used up.
+        targets = self._get_targets(alignments)
         fixed_alignments = Alignments()
         reference = None
         chromosomes = {}
@@ -150,7 +152,7 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         )
         targets = [
             SeqRecord(record.seq, id=record.id.removeprefix(reference + "."))
-            for record in self._get_targets(alignments)
+            for record in targets
         ]
         return self._write_file(stream, fixed_alignments, targets)
 

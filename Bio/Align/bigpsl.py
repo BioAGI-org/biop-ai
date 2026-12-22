@@ -235,6 +235,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
 
     def write_file(self, stream, alignments):
         """Write the file."""
+        # Check before reading, so that a one-pass iterator is not used up.
+        targets = self._get_targets(alignments)
         fixed_alignments = Alignments()
         cds = self.cds
         fa = self.fa
@@ -442,7 +444,6 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         fixed_alignments.sort(
             key=lambda alignment: (alignment.target.id, alignment.coordinates[0, 0])
         )
-        targets = self._get_targets(alignments)
         return self._write_file(stream, fixed_alignments, targets)
 
 
