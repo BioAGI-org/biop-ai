@@ -75,9 +75,12 @@ sequence of each alignment it wrote, so writing the same alignments twice
 failed. The writers now also accept a single alignment or a one-pass
 iterator, taking the chromosome sizes from the ``targets`` argument, and
 raise ``ValueError`` if no chromosome sizes are given. The bigPsl writer no
-longer ignores its ``extraIndex`` argument. The bigMaf writer raises
+longer ignores its ``extraIndex`` argument, and the bigMaf writer no longer
+ignores ``blockSize`` and ``itemsPerSlot``. ``Align.write`` now returns the
+number of records written for all three formats. The bigMaf writer raises
 ``ValueError`` if the blocks name more than one reference genome, or if
-there are no blocks.
+there are no blocks. The bigMaf reader now gives every target the reference
+prefix (for example ``hg19.chr2``), not only the first.
 
 17 December 2026: biop-ai 1.89
 ==============================

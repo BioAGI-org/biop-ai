@@ -124,7 +124,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             elif reference != prefix:
                 raise ValueError(
                     f"Expected the same reference {reference!r} in every block, "
-                    f"found {prefix!r}"
+                    f"found {prefix!r} (the reference must be the first row of "
+                    f"each block)"
                 )
             if coordinates[0, 0] >= coordinates[0, -1]:
                 raise ValueError(
