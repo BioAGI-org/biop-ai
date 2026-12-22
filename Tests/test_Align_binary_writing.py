@@ -4,6 +4,7 @@
 # package.
 """Input ownership and record counts for the binary alignment writers."""
 
+import sys
 import tempfile
 import unittest
 from io import StringIO
@@ -160,6 +161,36 @@ class TestBinaryWriting(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Specify targets"):
                     Align.write(self.make_alignment(10), out, fmt)
                 self.assertEqual(out.tell(), 0)
+
+    def test_extra_index(self):
+        """A requested bigPsl index is written to the file."""
+        for extra_index, count in (([], 0), (["name"], 1)):
+            with self.subTest(extraIndex=extra_index), tempfile.TemporaryFile() as out:
+                Align.write(
+                    self.make_alignment(10),
+                    out,
+                    "bigpsl",
+                    targets=[self.target],
+                    extraIndex=extra_index,
+                )
+                # The header gives the extension offset, and the extension
+                # starts with its size and the number of extra indexes.
+                out.seek(56)
+                offset = int.from_bytes(out.read(8), sys.byteorder)
+                out.seek(offset + 2)
+                self.assertEqual(int.from_bytes(out.read(2), sys.byteorder), count)
+
+    def test_block_size(self):
+        """A block size of one would never finish building the index."""
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "blockSize"):
+                Align.write(
+                    self.make_alignment(10),
+                    out,
+                    "bigbed",
+                    targets=[self.target],
+                    blockSize=1,
+                )
 
     def test_unknown_extra_index(self):
         """Do not silently discard a requested bigPsl index."""

@@ -305,6 +305,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         """
         if bedN < 3 or bedN > 12:
             raise ValueError("bedN must be between 3 and 12")
+        if blockSize < 2:
+            # The B+ and R tree builders never finish with one item per block.
+            raise ValueError("blockSize must be at least 2")
         super().__init__(target)
         self.bedN = bedN
         self.declaration = declaration
@@ -335,12 +338,10 @@ class AlignmentWriter(interfaces.AlignmentWriter):
     def _get_targets(self, alignments):
         if self.targets is not None:
             return self.targets
-        try:
-            return alignments.targets
-        except AttributeError:
-            raise ValueError(
-                "Specify targets when the alignments have no targets attribute"
-            ) from None
+        targets = getattr(alignments, "targets", None)
+        if targets is None:
+            raise ValueError("Specify targets when the alignments have none")
+        return targets
 
     def _write_file(self, stream, alignments, targets):
         header = _Header()
