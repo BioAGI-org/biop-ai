@@ -621,9 +621,7 @@ lnL(ntime:  5  np:  8):   -1000.000000      +0.000000
    0.10000  0.20000  0.30000  0.40000  0.50000  2.00000  0.80000  0.30000
    6..1      0.100   200.0    100.0   0.3000  0.0200  0.0700   4.0   7.0
    6..2      0.200   200.0    100.0   0.3000  0.0400  0.1400   8.0  14.0
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         params = parse_model(lines, {})["parameters"]
         self.assertEqual(
             params["parameter list"],
@@ -659,9 +657,7 @@ SEs for parameters:
   0.01000  0.02000  0.03000
 
 (1: 0.10000, 2: 0.20000, 3: 0.30000);
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results = parse_model(lines, {})
         params = results["parameters"]
         self.assertNotIn("parameter list", params)
@@ -682,9 +678,7 @@ SEs for parameters:
   0.01000      nan  0.03000
 
 (1: 0.10000, 2: 0.20000, 3: 0.30000);
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results = parse_model(lines, {})
         params = results["parameters"]
         self.assertEqual(params["parameter list"], "0.10000  0.20000  0.30000")
@@ -702,9 +696,7 @@ SEs for parameters:
   0.01000  0.02000  0.03000
 
 (1: 0.10000, 2: 0.20000, 3: 0.30000);
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results = parse_model(lines, {})
         self.assertEqual(results["parameters"]["SEs"], "0.01000  0.02000  0.03000")
         self.assertEqual(results["tree"], "(1: 0.10000, 2: 0.20000, 3: 0.30000);")
@@ -720,9 +712,7 @@ lnL(ntime:  3  np:  3):   -100.000000      +0.000000
   0.10000  0.20000  0.30000
 SEs for parameters:
 (1: 0.10000, 2: 0.20000, 3: 0.30000);
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results = parse_model(lines, {})
         self.assertNotIn("SEs", results["parameters"])
         self.assertEqual(results["tree"], "(1: 0.10000, 2: 0.20000, 3: 0.30000);")
@@ -739,9 +729,7 @@ lnL(ntime:  0  np:  0):   -100.000000      +0.000000
 Note: Branch length is defined as number of nucleotide substitutions per codon.
 
 tree length =   0.00000
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results = parse_model(lines, {})
         self.assertNotIn("parameter list", results.get("parameters", {}))
         self.assertEqual(results["tree length"], 0.0)
