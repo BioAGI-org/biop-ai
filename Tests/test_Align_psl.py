@@ -11785,7 +11785,7 @@ AlignmentCounts object with
 class TestAlign_dnax_prot(unittest.TestCase):
     @classmethod
     def read_dna(cls, assembly, sequence):
-        path = support.DATA / "Blat" / ("%s.fa" % assembly)
+        path = support.DATA / "Blat" / f"{assembly}.fa"
         with SeqIO.parse(path, "fasta") as records:
             for record in records:
                 name, start_end = record.id.split(":")
