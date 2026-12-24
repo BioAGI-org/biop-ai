@@ -249,7 +249,7 @@ Parser_feed_impl(Parser* self, PyObject* line, Py_ssize_t offset)
  * shape each hold its lock.  Their arguments are converted first, outside
  * the lock, as converting them can call into Python. */
 static PyObject*
-Parser_feed(Parser* self, PyObject* args, PyObject *kwds)
+Parser_feed(Parser* self, PyObject* args, PyObject *Py_UNUSED(kwds))
 {
     PyObject* line = NULL;
     PyObject* result;
@@ -461,7 +461,7 @@ Parser_get_shape_impl(Parser* self)
 }
 
 static PyObject*
-Parser_get_shape(Parser* self, void* closure)
+Parser_get_shape(Parser* self, void* Py_UNUSED(closure))
 {
     PyObject* shape;
     Py_BEGIN_CRITICAL_SECTION(self);
@@ -471,12 +471,11 @@ Parser_get_shape(Parser* self, void* closure)
 }
 
 static PyGetSetDef Parser_getset[] = {
-    {"shape", (getter)Parser_get_shape,
-     NULL,
-     Parser_shape__doc__,
-     NULL,
+    {"shape",
+     .get = (getter)Parser_get_shape,
+     .doc = Parser_shape__doc__,
     },
-    {NULL, NULL, 0, NULL}  /* Sentinel */
+    {NULL, NULL, NULL, NULL, NULL}  /* Sentinel */
 };
 
 static PyMethodDef Parser_methods[] = {

@@ -232,7 +232,7 @@ static char AlignmentCounts_doc[] =
 static char AlignmentCounts_aligned__doc__[] = "number of aligned characters in the alignment";
 
 static PyObject*
-AlignmentCounts_get_aligned(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_aligned(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->aligned);
 }
@@ -240,7 +240,7 @@ AlignmentCounts_get_aligned(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_identities__doc__[] = "number of matched letters in the alignment";
 
 static PyObject*
-AlignmentCounts_get_identities(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_identities(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->identities);
 }
@@ -248,7 +248,7 @@ AlignmentCounts_get_identities(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_mismatches__doc__[] = "number of mismatched letters in the alignment";
 
 static PyObject*
-AlignmentCounts_get_mismatches(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_mismatches(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->mismatches);
 }
@@ -256,7 +256,7 @@ AlignmentCounts_get_mismatches(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_positives__doc__[] = "number of aligned letters with a positive substitution score";
 
 static PyObject*
-AlignmentCounts_get_positives(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_positives(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t positives = self->positives;
     if (positives == -1) {
@@ -269,7 +269,7 @@ AlignmentCounts_get_positives(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_score__doc__[] = "alignment score, or None if unknown";
 
 static PyObject*
-AlignmentCounts_get_score(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_score(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const double score = self->gap_score + self->substitution_score;
     if (isnan(score)) {
@@ -282,7 +282,7 @@ AlignmentCounts_get_score(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_gap_score__doc__[] = "total gap score, or None if unknown";
 
 static PyObject*
-AlignmentCounts_get_gap_score(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_gap_score(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const double gap_score = self->gap_score;
     if (isnan(gap_score)) {
@@ -295,7 +295,7 @@ AlignmentCounts_get_gap_score(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_substitution_score__doc__[] = "total substitution score of letters aligned to each other, or None if unknown";
 
 static PyObject*
-AlignmentCounts_get_substitution_score(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_substitution_score(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const double substitution_score = self->substitution_score;
     if (isnan(substitution_score)) {
@@ -308,7 +308,7 @@ AlignmentCounts_get_substitution_score(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_left_insertions__doc__[] = "number of insertion gaps opened on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_left_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_left_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_left_insertions);
 }
@@ -316,7 +316,7 @@ AlignmentCounts_get_open_left_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_left_insertions__doc__[] = "number of insertion gap extensions on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_left_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_left_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_left_insertions);
 }
@@ -324,7 +324,7 @@ AlignmentCounts_get_extend_left_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_left_insertions__doc__[] = "number of letters inserted on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_left_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_left_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
@@ -334,7 +334,7 @@ AlignmentCounts_get_left_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_left_deletions__doc__[] = "the number of deletion gaps opened on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_left_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_left_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_left_deletions);
 }
@@ -342,7 +342,7 @@ AlignmentCounts_get_open_left_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_left_deletions__doc__[] = "number of deletion gap extensions on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_left_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_left_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_left_deletions);
 }
@@ -350,7 +350,7 @@ AlignmentCounts_get_extend_left_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_left_deletions__doc__[] = "number of characters deleted on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_left_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_left_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_deletions = self->open_left_deletions;
     const Py_ssize_t extend_left_deletions = self->extend_left_deletions;
@@ -360,7 +360,7 @@ AlignmentCounts_get_left_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_left_gaps__doc__[] = "number of gaps opened on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_left_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_left_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t open_left_deletions = self->open_left_deletions;
@@ -370,7 +370,7 @@ AlignmentCounts_get_open_left_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_left_gaps__doc__[] = "number of gap extensions on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_left_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_left_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
     const Py_ssize_t extend_left_deletions = self->extend_left_deletions;
@@ -380,7 +380,7 @@ AlignmentCounts_get_extend_left_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_left_gaps__doc__[] = "total gap length on the left side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_left_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_left_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
@@ -395,7 +395,7 @@ AlignmentCounts_get_left_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_internal_insertions__doc__[] = "number of insertion gaps opened in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_internal_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_internal_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_internal_insertions);
 }
@@ -403,7 +403,7 @@ AlignmentCounts_get_open_internal_insertions(AlignmentCounts* self, void* closur
 static char AlignmentCounts_extend_internal_insertions__doc__[] = "number of insertion gas extensions in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_internal_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_internal_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_internal_insertions);
 }
@@ -411,7 +411,7 @@ AlignmentCounts_get_extend_internal_insertions(AlignmentCounts* self, void* clos
 static char AlignmentCounts_internal_insertions__doc__[] = "number of letters inserted in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_internal_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_internal_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_internal_insertions = self->open_internal_insertions;
     const Py_ssize_t extend_internal_insertions = self->extend_internal_insertions;
@@ -421,7 +421,7 @@ AlignmentCounts_get_internal_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_internal_deletions__doc__[] = "number of deletion gaps opened in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_internal_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_internal_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_internal_deletions);
 }
@@ -429,7 +429,7 @@ AlignmentCounts_get_open_internal_deletions(AlignmentCounts* self, void* closure
 static char AlignmentCounts_extend_internal_deletions__doc__[] = "number of deletion gap exensions  in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_internal_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_internal_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_internal_deletions);
 }
@@ -437,7 +437,7 @@ AlignmentCounts_get_extend_internal_deletions(AlignmentCounts* self, void* closu
 static char AlignmentCounts_internal_deletions__doc__[] = "number of characters deleted from the alignment";
 
 static PyObject*
-AlignmentCounts_get_internal_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_internal_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_internal_deletions = self->open_internal_deletions;
     const Py_ssize_t extend_internal_deletions = self->extend_internal_deletions;
@@ -445,7 +445,7 @@ AlignmentCounts_get_internal_deletions(AlignmentCounts* self, void* closure)
 }
 
 static PyObject*
-AlignmentCounts_get_open_internal_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_internal_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_internal_insertions = self->open_internal_insertions;
     const Py_ssize_t open_internal_deletions = self->open_internal_deletions;
@@ -456,7 +456,7 @@ AlignmentCounts_get_open_internal_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_internal_gaps__doc__[] = "number of gaps opened in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_internal_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_internal_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_internal_insertions = self->extend_internal_insertions;
     const Py_ssize_t extend_internal_deletions = self->extend_internal_deletions;
@@ -467,7 +467,7 @@ AlignmentCounts_get_extend_internal_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_internal_gaps__doc__[] = "number of gap extensions in the interior of the alignment";
 
 static PyObject*
-AlignmentCounts_get_internal_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_internal_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_internal_insertions = self->open_internal_insertions;
     const Py_ssize_t extend_internal_insertions = self->extend_internal_insertions;
@@ -484,7 +484,7 @@ static char AlignmentCounts_internal_gaps__doc__[] = "total length of gaps withi
 static char AlignmentCounts_open_right_insertions__doc__[] = "the number of insertion gaps opened on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_right_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_right_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_right_insertions);
 }
@@ -492,7 +492,7 @@ AlignmentCounts_get_open_right_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_right_insertions__doc__[] = "the number of insertion gap extensions on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_right_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_right_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_right_insertions);
 }
@@ -500,7 +500,7 @@ AlignmentCounts_get_extend_right_insertions(AlignmentCounts* self, void* closure
 static char AlignmentCounts_right_insertions__doc__[] = "number of letters inserted on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_right_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_right_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_right_insertions = self->open_right_insertions;
     const Py_ssize_t extend_right_insertions = self->extend_right_insertions;
@@ -510,7 +510,7 @@ AlignmentCounts_get_right_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_right_deletions__doc__[] = "number of deletion gaps opened on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_right_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_right_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->open_right_deletions);
 }
@@ -518,7 +518,7 @@ AlignmentCounts_get_open_right_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_right_deletions__doc__[] = "number of deletion gap extensions on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_right_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_right_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     return PyLong_FromSsize_t(self->extend_right_deletions);
 }
@@ -526,7 +526,7 @@ AlignmentCounts_get_extend_right_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_right_deletions__doc__[] = "number of letters deleted on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_right_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_right_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_right_deletions = self->open_right_deletions;
     const Py_ssize_t extend_right_deletions = self->extend_right_deletions;
@@ -536,7 +536,7 @@ AlignmentCounts_get_right_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_right_gaps__doc__[] = "number of gaps opened on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_right_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_right_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_right_insertions = self->open_right_insertions;
     const Py_ssize_t open_right_deletions = self->open_right_deletions;
@@ -546,7 +546,7 @@ AlignmentCounts_get_open_right_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_right_gaps__doc__[] = "number of gap extensions on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_right_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_right_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_right_insertions = self->extend_right_insertions;
     const Py_ssize_t extend_right_deletions = self->extend_right_deletions;
@@ -556,7 +556,7 @@ AlignmentCounts_get_extend_right_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_right_gaps__doc__[] = "total gap length on the right side of the alignment";
 
 static PyObject*
-AlignmentCounts_get_right_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_right_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_right_insertions = self->open_right_insertions;
     const Py_ssize_t extend_right_insertions = self->extend_right_insertions;
@@ -571,7 +571,7 @@ AlignmentCounts_get_right_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_gaps__doc__[] = "number of geps opened in the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t open_left_deletions = self->open_left_deletions;
@@ -591,7 +591,7 @@ AlignmentCounts_get_open_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_gaps__doc__[] = "number of gep extensions in the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
     const Py_ssize_t extend_left_deletions = self->extend_left_deletions;
@@ -611,7 +611,7 @@ AlignmentCounts_get_extend_gaps(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_insertions__doc__[] = "total number of letters inserted";
 
 static PyObject*
-AlignmentCounts_get_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
@@ -630,7 +630,7 @@ AlignmentCounts_get_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_insertions__doc__[] = "number of insertion geps opened in the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t open_internal_insertions = self->open_internal_insertions;
@@ -644,7 +644,7 @@ AlignmentCounts_get_open_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_insertions__doc__[] = "number of insertion gap extensions in the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_insertions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_insertions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
     const Py_ssize_t extend_internal_insertions = self->extend_internal_insertions;
@@ -658,7 +658,7 @@ AlignmentCounts_get_extend_insertions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_deletions__doc__[] = "total number of letters deleted";
 
 static PyObject*
-AlignmentCounts_get_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_deletions = self->open_left_deletions;
     const Py_ssize_t extend_left_deletions = self->extend_left_deletions;
@@ -677,7 +677,7 @@ AlignmentCounts_get_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_open_deletions__doc__[] = "number of deletion geps opened in the alignment";
 
 static PyObject*
-AlignmentCounts_get_open_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_open_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_deletions = self->open_left_deletions;
     const Py_ssize_t open_internal_deletions = self->open_internal_deletions;
@@ -691,7 +691,7 @@ AlignmentCounts_get_open_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_extend_deletions__doc__[] = "number of deletion gep extensions in the alignment";
 
 static PyObject*
-AlignmentCounts_get_extend_deletions(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_extend_deletions(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t extend_left_deletions = self->extend_left_deletions;
     const Py_ssize_t extend_internal_deletions = self->extend_internal_deletions;
@@ -705,7 +705,7 @@ AlignmentCounts_get_extend_deletions(AlignmentCounts* self, void* closure)
 static char AlignmentCounts_gaps__doc__[] = "total gap length";
 
 static PyObject*
-AlignmentCounts_get_gaps(AlignmentCounts* self, void* closure)
+AlignmentCounts_get_gaps(AlignmentCounts* self, void* Py_UNUSED(closure))
 {
     const Py_ssize_t open_left_insertions = self->open_left_insertions;
     const Py_ssize_t extend_left_insertions = self->extend_left_insertions;
@@ -736,135 +736,135 @@ AlignmentCounts_get_gaps(AlignmentCounts* self, void* closure)
 
 static PyGetSetDef AlignmentCounts_getset[] = {
     {"score",
-        (getter)AlignmentCounts_get_score, NULL,
-        AlignmentCounts_score__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_score,
+     .doc = AlignmentCounts_score__doc__},
     {"aligned",
-        (getter)AlignmentCounts_get_aligned, NULL,
-        AlignmentCounts_aligned__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_aligned,
+     .doc = AlignmentCounts_aligned__doc__},
     {"substitution_score",
-        (getter)AlignmentCounts_get_substitution_score, NULL,
-        AlignmentCounts_substitution_score__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_substitution_score,
+     .doc = AlignmentCounts_substitution_score__doc__},
     {"identities",
-        (getter)AlignmentCounts_get_identities, NULL,
-        AlignmentCounts_identities__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_identities,
+     .doc = AlignmentCounts_identities__doc__},
     {"mismatches",
-        (getter)AlignmentCounts_get_mismatches, NULL,
-        AlignmentCounts_mismatches__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_mismatches,
+     .doc = AlignmentCounts_mismatches__doc__},
     {"positives",
-        (getter)AlignmentCounts_get_positives, NULL,
-        AlignmentCounts_positives__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_positives,
+     .doc = AlignmentCounts_positives__doc__},
     {"gap_score",
-        (getter)AlignmentCounts_get_gap_score, NULL,
-        AlignmentCounts_gap_score__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_gap_score,
+     .doc = AlignmentCounts_gap_score__doc__},
     {"gaps",
-        (getter)AlignmentCounts_get_gaps, NULL,
-        AlignmentCounts_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_gaps,
+     .doc = AlignmentCounts_gaps__doc__},
     {"open_gaps",
-        (getter)AlignmentCounts_get_open_gaps, NULL,
-        AlignmentCounts_open_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_gaps,
+     .doc = AlignmentCounts_open_gaps__doc__},
     {"extend_gaps",
-        (getter)AlignmentCounts_get_extend_gaps, NULL,
-        AlignmentCounts_extend_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_gaps,
+     .doc = AlignmentCounts_extend_gaps__doc__},
     {"open_left_gaps",
-        (getter)AlignmentCounts_get_open_left_gaps, NULL,
-        AlignmentCounts_open_left_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_left_gaps,
+     .doc = AlignmentCounts_open_left_gaps__doc__},
     {"open_right_gaps",
-        (getter)AlignmentCounts_get_open_right_gaps, NULL,
-        AlignmentCounts_open_right_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_right_gaps,
+     .doc = AlignmentCounts_open_right_gaps__doc__},
     {"open_internal_gaps",
-        (getter)AlignmentCounts_get_open_internal_gaps, NULL,
-        AlignmentCounts_open_internal_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_internal_gaps,
+     .doc = AlignmentCounts_open_internal_gaps__doc__},
     {"extend_left_gaps",
-        (getter)AlignmentCounts_get_extend_left_gaps, NULL,
-        AlignmentCounts_extend_left_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_left_gaps,
+     .doc = AlignmentCounts_extend_left_gaps__doc__},
     {"extend_right_gaps",
-        (getter)AlignmentCounts_get_extend_right_gaps, NULL,
-        AlignmentCounts_extend_right_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_right_gaps,
+     .doc = AlignmentCounts_extend_right_gaps__doc__},
     {"extend_internal_gaps",
-        (getter)AlignmentCounts_get_extend_internal_gaps, NULL,
-        AlignmentCounts_extend_internal_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_internal_gaps,
+     .doc = AlignmentCounts_extend_internal_gaps__doc__},
     {"open_left_insertions",
-        (getter)AlignmentCounts_get_open_left_insertions, NULL,
-        AlignmentCounts_open_left_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_left_insertions,
+     .doc = AlignmentCounts_open_left_insertions__doc__},
     {"open_left_deletions",
-        (getter)AlignmentCounts_get_open_left_deletions, NULL,
-        AlignmentCounts_open_left_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_left_deletions,
+     .doc = AlignmentCounts_open_left_deletions__doc__},
     {"open_right_insertions",
-        (getter)AlignmentCounts_get_open_right_insertions, NULL,
-        AlignmentCounts_open_right_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_right_insertions,
+     .doc = AlignmentCounts_open_right_insertions__doc__},
     {"open_right_deletions",
-        (getter)AlignmentCounts_get_open_right_deletions, NULL,
-        AlignmentCounts_open_right_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_right_deletions,
+     .doc = AlignmentCounts_open_right_deletions__doc__},
     {"open_internal_insertions",
-        (getter)AlignmentCounts_get_open_internal_insertions, NULL,
-        AlignmentCounts_open_internal_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_internal_insertions,
+     .doc = AlignmentCounts_open_internal_insertions__doc__},
     {"open_internal_deletions",
-        (getter)AlignmentCounts_get_open_internal_deletions, NULL,
-        AlignmentCounts_open_internal_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_internal_deletions,
+     .doc = AlignmentCounts_open_internal_deletions__doc__},
     {"extend_left_insertions",
-        (getter)AlignmentCounts_get_extend_left_insertions, NULL,
-        AlignmentCounts_extend_left_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_left_insertions,
+     .doc = AlignmentCounts_extend_left_insertions__doc__},
     {"extend_left_deletions",
-        (getter)AlignmentCounts_get_extend_left_deletions, NULL,
-        AlignmentCounts_extend_left_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_left_deletions,
+     .doc = AlignmentCounts_extend_left_deletions__doc__},
     {"extend_right_insertions",
-        (getter)AlignmentCounts_get_extend_right_insertions, NULL,
-        AlignmentCounts_extend_right_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_right_insertions,
+     .doc = AlignmentCounts_extend_right_insertions__doc__},
     {"extend_right_deletions",
-        (getter)AlignmentCounts_get_extend_right_deletions, NULL,
-        AlignmentCounts_extend_right_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_right_deletions,
+     .doc = AlignmentCounts_extend_right_deletions__doc__},
     {"extend_internal_insertions",
-        (getter)AlignmentCounts_get_extend_internal_insertions, NULL,
-        AlignmentCounts_extend_internal_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_internal_insertions,
+     .doc = AlignmentCounts_extend_internal_insertions__doc__},
     {"extend_internal_deletions",
-        (getter)AlignmentCounts_get_extend_internal_deletions, NULL,
-        AlignmentCounts_extend_internal_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_internal_deletions,
+     .doc = AlignmentCounts_extend_internal_deletions__doc__},
     {"left_insertions",
-        (getter)AlignmentCounts_get_left_insertions, NULL,
-        AlignmentCounts_left_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_left_insertions,
+     .doc = AlignmentCounts_left_insertions__doc__},
     {"left_deletions",
-        (getter)AlignmentCounts_get_left_deletions, NULL,
-        AlignmentCounts_left_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_left_deletions,
+     .doc = AlignmentCounts_left_deletions__doc__},
     {"right_insertions",
-        (getter)AlignmentCounts_get_right_insertions, NULL,
-        AlignmentCounts_right_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_right_insertions,
+     .doc = AlignmentCounts_right_insertions__doc__},
     {"right_deletions",
-        (getter)AlignmentCounts_get_right_deletions, NULL,
-        AlignmentCounts_right_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_right_deletions,
+     .doc = AlignmentCounts_right_deletions__doc__},
     {"internal_insertions",
-        (getter)AlignmentCounts_get_internal_insertions, NULL,
-        AlignmentCounts_internal_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_internal_insertions,
+     .doc = AlignmentCounts_internal_insertions__doc__},
     {"internal_deletions",
-        (getter)AlignmentCounts_get_internal_deletions, NULL,
-        AlignmentCounts_internal_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_internal_deletions,
+     .doc = AlignmentCounts_internal_deletions__doc__},
     {"insertions",
-        (getter)AlignmentCounts_get_insertions, NULL,
-        AlignmentCounts_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_insertions,
+     .doc = AlignmentCounts_insertions__doc__},
     {"open_insertions",
-        (getter)AlignmentCounts_get_open_insertions, NULL,
-        AlignmentCounts_open_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_insertions,
+     .doc = AlignmentCounts_open_insertions__doc__},
     {"extend_insertions",
-        (getter)AlignmentCounts_get_extend_insertions, NULL,
-        AlignmentCounts_extend_insertions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_insertions,
+     .doc = AlignmentCounts_extend_insertions__doc__},
     {"deletions",
-        (getter)AlignmentCounts_get_deletions, NULL,
-        AlignmentCounts_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_deletions,
+     .doc = AlignmentCounts_deletions__doc__},
     {"open_deletions",
-        (getter)AlignmentCounts_get_open_deletions, NULL,
-        AlignmentCounts_open_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_open_deletions,
+     .doc = AlignmentCounts_open_deletions__doc__},
     {"extend_deletions",
-        (getter)AlignmentCounts_get_extend_deletions, NULL,
-        AlignmentCounts_extend_deletions__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_extend_deletions,
+     .doc = AlignmentCounts_extend_deletions__doc__},
     {"left_gaps",
-        (getter)AlignmentCounts_get_left_gaps, NULL,
-        AlignmentCounts_left_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_left_gaps,
+     .doc = AlignmentCounts_left_gaps__doc__},
     {"right_gaps",
-        (getter)AlignmentCounts_get_right_gaps, NULL,
-        AlignmentCounts_right_gaps__doc__, NULL},
+     .get = (getter)AlignmentCounts_get_right_gaps,
+     .doc = AlignmentCounts_right_gaps__doc__},
     {"internal_gaps",
-        (getter)AlignmentCounts_get_internal_gaps, NULL,
-        AlignmentCounts_internal_gaps__doc__, NULL},
-    {NULL, NULL, 0, NULL}  /* Sentinel */
+     .get = (getter)AlignmentCounts_get_internal_gaps,
+     .doc = AlignmentCounts_internal_gaps__doc__},
+    {NULL, NULL, NULL, NULL, NULL}  /* Sentinel */
 };
 
 static int
@@ -993,7 +993,7 @@ substitution_matrix_converter(PyObject* argument, void* pointer)
     return Py_CLEANUP_SUPPORTED;
 }
 
-static bool inline
+static inline bool
 check_indices(int c, Py_ssize_t j, Py_ssize_t l, Py_ssize_t m)
 {
     if (c < 0) {
@@ -1010,7 +1010,7 @@ check_indices(int c, Py_ssize_t j, Py_ssize_t l, Py_ssize_t m)
     return true;
 }
 
-static bool inline
+static inline bool
 map_indices(int* cA, int* cB, int* mapping)
 {
     *cA = mapping[*cA];
@@ -1047,7 +1047,7 @@ static inline void reset_lazy_data(PyObject* obj, char** b) {
     }
 }
 
-static void inline
+static inline void
 add_identities_mismatches(int cA, int cB, int wildcard,
                           Py_ssize_t* identities, Py_ssize_t* mismatches)
 {
@@ -1056,7 +1056,7 @@ add_identities_mismatches(int cA, int cB, int wildcard,
     else (*mismatches)++;
 }
 
-static void inline
+static inline void
 add_identities_mismatches_score(int cA, int cB, int wildcard,
                                 Py_buffer* substitution_matrix,
                                 Py_ssize_t* identities,
@@ -1321,7 +1321,7 @@ AlignmentCounts_new(PyTypeObject *type, PyObject *args, PyObject *keywords)
         deletion_score_function = aligner->deletion_score_function;
     }
 
-    counts = (AlignmentCounts*)PyType_GenericAlloc(&AlignmentCounts_Type, 0);
+    counts = (AlignmentCounts*)type->tp_alloc(type, 0);
     if (!counts) goto exit;
 
     if (substitution_matrix.obj) {

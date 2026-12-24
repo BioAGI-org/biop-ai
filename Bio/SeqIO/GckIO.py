@@ -127,7 +127,7 @@ class GckIterator(SequenceIterator):
             raise ValueError("Premature end of file")
         if len(packet) < 6:
             raise ValueError("Features packet too short")
-        (seq_length, num_features) = unpack(">IH", packet[:6])
+        seq_length, num_features = unpack(">IH", packet[:6])
         # Check that length in the features packet matches the actual
         # length of the sequence
         if seq_length != len(sequence):
@@ -143,7 +143,7 @@ class GckIterator(SequenceIterator):
 
             # There's probably more stuff to unpack in that structure,
             # but those values are the only ones I understand.
-            (start, end, type, strand, has_name, has_comment, version) = unpack(
+            start, end, type, strand, has_name, has_comment, version = unpack(
                 ">II6xH14xB17xII35xB", feature_data
             )
 
@@ -193,7 +193,7 @@ class GckIterator(SequenceIterator):
             raise ValueError("Premature end of file")
         if len(packet) < 6:
             raise ValueError("Sites packet too short")
-        (seq_length, num_sites) = unpack(">IH", packet[:6])
+        seq_length, num_sites = unpack(">IH", packet[:6])
         # Each site is stored in a 88-bytes structure
         if len(packet) - 6 != num_sites * 88:
             raise ValueError("Sites packet size inconsistent with number of sites")
@@ -201,7 +201,7 @@ class GckIterator(SequenceIterator):
             offset = 6 + i * 88
             site_data = packet[offset : offset + 88]
 
-            (start, end, has_name, has_comment) = unpack(">II24xII48x", site_data)
+            start, end, has_name, has_comment = unpack(">II24xII48x", site_data)
 
             # Skip names and comments
             if has_name:

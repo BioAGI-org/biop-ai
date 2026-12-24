@@ -61,6 +61,7 @@ test_Phylo_CDAO                             # Install RDFlib if you want to use 
 test_Phylo_igraph                           # Install igraph if you wish to use it with Bio.Phylo
 test_Phylo_matplotlib                       # Install matplotlib if you want to use Bio.Phylo._utils.
 test_Phylo_networkx                         # Install networkx if you wish to use it with Bio.Phylo
+test_SCOP_mysql                             # BioSQL test configuration file biosql.ini missing (see biosql.ini.sample)
 test_SeqIO_online                           # internet not available
 test_TogoWS                                 # internet not available
 test_UniProt                                # internet not available

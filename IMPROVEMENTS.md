@@ -330,7 +330,8 @@ propagate; hoist the writer lookup out of the `try`.
 > **Status: fixed** in PR #3. Every unpack function in
 > `Bio/PDB/bcifhelpermodule.c` now reads `out_view->shape[0]` and bounds
 > `out_index` against it, failing cleanly when the two file fields disagree
-> in either direction.
+> in either direction. Upstream later fixed this in Biopython 1.89 from the
+> fork's private report (see `UPSTREAM.md`).
 
 **This is the most serious item in this document and should be fixed first.**
 
@@ -1583,8 +1584,10 @@ duplicated `--source`.
 > `float | None`). **The ruff half is fixed** by adopting upstream PR #5386
 > (peterjc; merged upstream on 2026-11-26; see `ADOPTED.md`). The settings moved from the
 > pre-commit CLI args into `[tool.ruff.lint]` in `pyproject.toml`, so a bare
-> `ruff check` now agrees with the hook. **Still open:** `ci-dependencies.txt:10`
-> still pins `black==22.12.0` against pre-commit's `24.10.0`,
+> `ruff check` now agrees with the hook. The stale `black==22.12.0` pin in
+> `ci-dependencies.txt` is also gone (replaced here by `-e .[test]` in PR #64
+> and dropped upstream in Biopython 1.89, `6c3ed72e8`, alongside pre-commit's
+> bump to `black 26.12.0` in `f64dfe203`). **Still open:**
 > `ci-dependencies.txt` has not been replaced by `[dependency-groups]`, and
 > there is no scheduled full-tree `pre-commit run --all-files`.
 
@@ -2544,7 +2547,8 @@ on 2026-10-13 as a segfault or an abort; the other two were read.
   also used as a format string. Upstream too. (PR #173)
 - `Bio/Cluster/clustermodule.c`: `PyTree_length` returns `int` but is
   installed as a `lenfunc`. It is undefined behaviour in principle, and
-  harmless on x86-64 and arm64. Upstream too. (PR #189)
+  harmless on x86-64 and arm64. Upstream too. (PR #189) *(Fixed upstream in
+  Biopython 1.89, commit `5821e37e3`; merged here in the 2026-12-17 sync.)*
 
 ### Sequences and SeqIO
 
@@ -2612,7 +2616,8 @@ on 2026-10-13 as a segfault or an abort; the other two were read.
 
 - `Bio/Align/emboss.py:33,44,89,108`:
   `raise ValueError("Unexpected line: %s") % line` raises `TypeError`.
-  Upstream too. (PRs #155 and #182)
+  Upstream too. (PRs #155 and #182) *(Fixed upstream in Biopython 1.89,
+  commit `6ba358c8b`; merged here in the 2026-12-17 sync.)*
 - `Bio/Align/exonerate.py:209`: an error message never gets its `%`
   arguments. Upstream too. (PR #155)
 - `Bio/Align/sam.py:97`: the writer writes topology as `PP:` instead of

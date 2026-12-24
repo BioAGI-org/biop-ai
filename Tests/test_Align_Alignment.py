@@ -46,7 +46,7 @@ class TestAlignment(unittest.TestCase):
         alignment = Align.Alignment([])
         self.assertEqual(
             repr(alignment),
-            "<Alignment object (0 rows x 0 columns) at 0x%x>" % id(alignment),
+            f"<Alignment object (0 rows x 0 columns) at 0x{id(alignment):x}>",
         )
         self.assertEqual(len(alignment), 0)
         self.assertEqual(len(alignment.sequences), 0)
@@ -158,7 +158,7 @@ class TestPairwiseAlignment(unittest.TestCase):
         msg = f"{cls.__name__}, {strand} strand"
         self.assertEqual(
             repr(alignment),
-            "<Alignment object (2 rows x 12 columns) at 0x%x>" % id(alignment),
+            f"<Alignment object (2 rows x 12 columns) at 0x{id(alignment):x}>",
         )
         if strand == "forward":
             self.assertEqual(
@@ -1557,10 +1557,10 @@ class TestMultipleAlignment(unittest.TestCase):
         self.assertGreaterEqual(other, alignment)
 
     def check_indexing_slicing(self, alignment, strand):
-        msg = "%s strand" % strand
+        msg = f"{strand} strand"
         self.assertEqual(
             repr(alignment),
-            "<Alignment object (7 rows x 156 columns) at 0x%x>" % id(alignment),
+            f"<Alignment object (7 rows x 156 columns) at 0x{id(alignment):x}>",
         )
         if strand == "forward":
             self.assertEqual(
@@ -3960,7 +3960,7 @@ class TestAlign_mapall(unittest.TestCase):
             path = support.DATA / "Blat" / filename
             alignment = Align.read(path, "chain")
             alignments.append(alignment)
-            filename = "%s.fa" % new_assembly
+            filename = f"{new_assembly}.fa"
             path = support.DATA / "Align" / filename
             record = SeqIO.read(path, "fasta")
             chromosome, location = record.id.split(":")
@@ -4363,8 +4363,7 @@ if traced < 10**6:
             setup,
         ]
         for expression in expressions:
-            lines.append(
-                f"""
+            lines.append(f"""
 result = {expression}  # once first, so caches and imports are not counted
 del result
 tracemalloc.start()
@@ -4378,8 +4377,7 @@ elif isinstance(result, list):
 else:
     print(peak, result.nbytes, result.shape)
 del result
-"""
-            )
+""")
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(filter(None, sys.path))
         process = subprocess.run(
@@ -4468,16 +4466,16 @@ assert coordinates.shape == (50, 1986), coordinates.shape
             "many.indices",
             "gapped.frequencies",
         )
-        (peak, size, shape) = results[0]
+        peak, size, shape = results[0]
         self.assertEqual(shape, "(8, 150000)")
         self.assertLess(peak, 1.25 * size)
-        (peak, size, keys) = results[1]
+        peak, size, keys = results[1]
         self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
         self.assertLess(peak, 1.25 * size)
-        (peak, size, keys) = results[2]
+        peak, size, keys = results[2]
         self.assertEqual(keys, "['A']")
         self.assertLess(peak, 1.25 * size)
-        (peak, size, shape) = results[3]
+        peak, size, shape = results[3]
         self.assertEqual(shape, "(1, 500000)")
         self.assertLess(peak, 1.25 * size)
         # The rows share the boundaries of the 1,985 blocks; each used to
@@ -4485,7 +4483,7 @@ assert coordinates.shape == (50, 1986), coordinates.shape
         # loop. Allow the output plus the coordinate-sized arrays that the
         # strand normalisation makes (the steps, a copy of the coordinates,
         # and the aligned steps), as the loop needs those as well.
-        (peak, size, keys) = results[4]
+        peak, size, keys = results[4]
         self.assertEqual(keys, "['-', 'A', 'C', 'G', 'T']")
         self.assertLess(peak, 1.25 * size + 3 * 50 * 1986 * 8)
 
@@ -4543,25 +4541,25 @@ weighted = Align.MultipleSeqAlignment(
             "msa.substitutions",
             "weighted.substitutions",
         )
-        (peak, size, shape) = results[0]
+        peak, size, shape = results[0]
         self.assertEqual(shape, "(2, 1000010)")
         self.assertLess(peak, 1.75 * size)  # the loop copies a block at a time
         # The letters of one sequence are read as text to find the alphabet.
-        (peak, size, shape) = results[1]
+        peak, size, shape = results[1]
         self.assertEqual(shape, "(2, 2)")
         self.assertLess(peak, 1.25 * 1_000_000)
-        (peak, size, count) = results[2]
+        peak, size, count = results[2]
         self.assertEqual(count, "101")
         self.assertEqual(size, (200_000 + 100 * 150) * np.dtype(int).itemsize)
         # allow a few coordinate-sized arrays, as for the frequencies
         self.assertLess(peak, 1.25 * size + 3 * 101 * 201 * np.dtype(int).itemsize)
-        (peak, size, shape) = results[3]
+        peak, size, shape = results[3]
         self.assertEqual(shape, "(4, 4)")
         self.assertLess(peak, 1_000_000)  # 8 bytes per cell would be 8 MB
-        (peak, size, shape) = results[4]
+        peak, size, shape = results[4]
         self.assertEqual(shape, "(20, 20)")
         self.assertLess(peak, 4 * 100 * 2000)  # 8 bytes per cell would be 1.6 MB
-        (peak, size, shape) = results[5]
+        peak, size, shape = results[5]
         self.assertEqual(shape, "(20, 20)")
         self.assertLess(peak, 2 * 30 * 2000)  # less than a byte per cell
 
