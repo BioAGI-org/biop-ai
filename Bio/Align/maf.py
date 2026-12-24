@@ -114,7 +114,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             else:
                 continue
             if " " in value:
-                value = '"%s"' % value
+                value = f'"{value}"'
             stream.write(f" {key}={value}")
         stream.write("\n")
 
@@ -131,7 +131,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 raise ValueError("MAF version must be 1")
             header_key = _META_TO_HEADER.get(key)
             if header_key is None:
-                raise ValueError("Unexpected key '%s' for header" % key)
+                raise ValueError(f"Unexpected key '{key}' for header")
             stream.write(f" {header_key}={value}")
         stream.write("\n")
         comments = metadata.get("Comments")
@@ -242,7 +242,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif key == "speciesOrder":
                 value = value.split()
             else:
-                raise ValueError("Unexpected variable '%s' in track line" % key)
+                raise ValueError(f"Unexpected variable '{key}' in track line")
             metadata[key] = value
 
     def _read_header(self, stream):
@@ -258,7 +258,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             key, value = word.split("=")
             meta_key = _HEADER_TO_META.get(key)
             if meta_key is None:
-                raise ValueError("Unexpected variable '%s' in header line" % key)
+                raise ValueError(f"Unexpected variable '{key}' in header line")
             metadata[meta_key] = value
         if metadata.get("MAF Version") != "1":
             raise ValueError("MAF version must be 1")
@@ -297,7 +297,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                     )
                 annotations["pass"] = pass_val
             else:
-                raise ValueError("Unknown annotation variable '%s'" % key)
+                raise ValueError(f"Unknown annotation variable '{key}'")
         return score
 
     @staticmethod

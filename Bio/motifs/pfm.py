@@ -37,7 +37,7 @@ def read(handle, pfm_format):
         record = _read_pfm_four_rows(handle)
         return record
     else:
-        raise ValueError("Unknown Position Frequency matrix format '%s'" % pfm_format)
+        raise ValueError(f"Unknown Position Frequency matrix format '{pfm_format}'")
 
 
 def _read_pfm_four_columns(handle):
@@ -390,7 +390,7 @@ def _read_pfm_four_rows(handle):
             motif_name = name_match.group(1)
             continue
         if row_match_with_nucleotide_letter:
-            (nucleotide, counts_str) = row_match_with_nucleotide_letter.group(1, 2)
+            nucleotide, counts_str = row_match_with_nucleotide_letter.group(1, 2)
             nucleotide = nucleotide.upper()
         elif row_match_without_nucleotide_letter:
             nucleotide = nucleotides[row_count]

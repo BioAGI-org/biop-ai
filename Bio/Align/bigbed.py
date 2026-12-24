@@ -57,11 +57,13 @@ import struct
 import sys
 import zlib
 from collections import namedtuple
+from collections.abc import Iterator
 from io import BytesIO
 
 import numpy as np
 
 from Bio.Align import Alignment
+from Bio.Align import AlignmentsAbstractBaseClass
 from Bio.Align import interfaces
 from Bio.Align.bed import _parse_bed_coordinates
 from Bio.Align.bed import _set_bed_attributes
@@ -192,11 +194,12 @@ class AutoSQLTable(list):
         return cls.from_bytes(data.encode() + b"\0")
 
     def __str__(self):
+        """Return the AutoSQLTable as a formatted string."""
         type_width = max(len(str(field.as_type)) for field in self)
         name_width = max(len(field.name) for field in self) + 1
         lines = []
-        lines.append("table %s\n" % self.name)
-        lines.append('"%s"\n' % self.comment)
+        lines.append(f"table {self.name}\n")
+        lines.append(f'"{self.comment}"\n')
         lines.append("(\n")
         for field in self:
             name = field.name + ";"
@@ -212,9 +215,11 @@ class AutoSQLTable(list):
         return "".join(lines)
 
     def __bytes__(self):
+        """Return the AutoSQLTable as null-terminated UTF-8 bytes."""
         return str(self).encode() + b"\0"
 
     def __getitem__(self, i):
+        """Return a Field for an index, or an AutoSQLTable for a slice."""
         if isinstance(i, slice):
             fields = super().__getitem__(i)
             return AutoSQLTable(self.name, self.comment, fields)
@@ -372,6 +377,9 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         """
         if bedN < 3 or bedN > 12:
             raise ValueError("bedN must be between 3 and 12")
+        if blockSize < 2:
+            # The B+ and R tree builders never finish with one item per block.
+            raise ValueError("blockSize must be at least 2")
         super().__init__(target)
         self.bedN = bedN
         self.declaration = declaration
@@ -387,21 +395,39 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         alignments - A list or iterator returning Alignment objects
         stream     - Output file stream.
         """
-        if self.targets is None:
-            targets = alignments.targets
-        else:
-            targets = self.targets
-        header = _Header()
-        header.definedFieldCount = self.bedN
+        targets = self._get_targets(alignments)
+        # Read the declaration first, as a buffered copy would not keep it.
         if self.declaration is None:
             try:
                 self.declaration = alignments.declaration[: self.bedN]
             except AttributeError:
                 self.declaration = AutoSQLTable.default[: self.bedN]
+        # The chromosome index, data blocks and zoom levels need separate
+        # passes. Keep seekable readers streaming, even for large inputs.
+        if isinstance(alignments, interfaces.AlignmentIterator):
+            if not interfaces._can_seek(alignments._stream):
+                alignments = list(alignments)
+        elif isinstance(alignments, Iterator) and not isinstance(
+            alignments, AlignmentsAbstractBaseClass
+        ):
+            alignments = list(alignments)
+        return self._write_file(stream, alignments, targets)
+
+    def _get_targets(self, alignments):
+        if self.targets is not None:
+            return self.targets
+        targets = getattr(alignments, "targets", None)
+        if targets is None:
+            raise ValueError("Specify targets when the alignments have none")
+        return targets
+
+    def _write_file(self, stream, alignments, targets):
+        header = _Header()
+        header.definedFieldCount = self.bedN
         declaration = self.declaration
         header.fieldCount = len(declaration)
         extra_indices = _ExtraIndices(self.extraIndexNames, declaration)
-        chromUsageList, aveSize = self._get_chrom_usage(
+        chromUsageList, aveSize, count = self._get_chrom_usage(
             alignments, targets, extra_indices
         )
         stream.write(bytes(header.size))
@@ -418,8 +444,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         )
         header.fullDataOffset = stream.tell()
         reductions = _ZoomLevels.calculate_reductions(aveSize)
-        stream.write(len(alignments).to_bytes(8, sys.byteorder))
-        extra_indices.initialize(len(alignments))
+        stream.write(count.to_bytes(8, sys.byteorder))
+        extra_indices.initialize(count)
         maxBlockSize, regions = self.write_alignments(
             alignments,
             stream,
@@ -462,6 +488,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         stream.seek(0, io.SEEK_END)
         data = header.signature.to_bytes(4, sys.byteorder)
         stream.write(data)
+        return count
 
     def _get_chrom_usage(cls, alignments, targets, extra_indices):
         aveSize = 0
@@ -498,6 +525,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 if name:
                     chromUsageList.append((name, chromId, chromSize))
                     chromId += 1
+                if not target_sizes:
+                    raise ValueError("Specify targets when the alignments have none")
                 if chrom not in target_sizes:
                     raise ValueError(
                         f"failed to find target '{chrom}' in target list at alignment [{bedCount}]"
@@ -521,15 +550,14 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         )
         if bedCount > 0:
             aveSize = totalBases / bedCount
-        alignments._len = bedCount
-        return chromUsageList, aveSize
+        return chromUsageList, aveSize, bedCount
 
     def _write_zoom_levels(
         self, alignments, output, dataSize, chromUsageList, reductions
     ):
         zoomList = _ZoomLevels()
         totalSum = _Summary()
-        if len(alignments) == 0:
+        if len(chromUsageList) == 0:
             zoomList.clear()
             totalSum.minVal = 0.0
             totalSum.maxVal = 0.0
@@ -885,7 +913,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 field_type = field_type.split("[", 1)[0].strip()
             converter = _AUTOSQL_FIELD_CONVERTERS.get(field_type)
             if converter is None:
-                raise ValueError("Unknown field type %s" % field_type)
+                raise ValueError(f"Unknown field type {field_type}")
             if make_array:
                 item_converter = converter
 
@@ -1103,6 +1131,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         return alignment
 
     def __len__(self):
+        """Return the number of alignments in the bigBed file."""
         return self._length
 
     def search(self, chromosome=None, start=None, end=None):
@@ -1133,7 +1162,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 if target.id == chromosome:
                     break
             else:
-                raise ValueError("Failed to find %s in alignments" % chromosome)
+                raise ValueError(f"Failed to find {chromosome} in alignments")
             if start is None:
                 if end is None:
                     start = 0

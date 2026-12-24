@@ -260,7 +260,7 @@ class TestDisordered(unittest.TestCase):
             s = self.parser.get_structure("a", support.DATA / "PDB" / "a_structure.pdb")
 
         # Residue 10 of chain A is disordered
-        disres = s[1]["A"][(" ", 10, " ")]
+        disres = s[1]["A"][" ", 10, " "]
         self.assertEqual(disres.is_disordered(), 2)
         self.assertEqual(len(disres.child_dict), 2)  # GLY and SER
 
@@ -278,7 +278,7 @@ class TestDisordered(unittest.TestCase):
 
         # Should still be in chain with the same id though
         # Up to the user to detach the DisorderedResidue from its parent.
-        disres = s[1]["A"][(" ", 10, " ")]
+        disres = s[1]["A"][" ", 10, " "]
 
     def test_add_duplicate_disordered_residue(self):
         """Adding a residue name twice raises PDBConstructionException."""
@@ -297,7 +297,7 @@ class TestDisordered(unittest.TestCase):
             s = self.parser.get_structure("a", support.DATA / "PDB" / "a_structure.pdb")
 
         # Residue 3 of chain A is disordered
-        disres = s[1]["A"][(" ", 3, " ")]
+        disres = s[1]["A"][" ", 3, " "]
         self.assertEqual(disres.is_disordered(), 1)
 
         disatom = disres["N"]
@@ -325,7 +325,7 @@ class TestDisordered(unittest.TestCase):
 
         self.assertEqual(str(disatom), "<Empty DisorderedAtom N>")
 
-        disatm = s[1]["A"][(" ", 3, " ")]["N"]
+        disatm = s[1]["A"][" ", 3, " "]["N"]
 
 
 if __name__ == "__main__":

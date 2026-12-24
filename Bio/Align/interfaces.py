@@ -108,6 +108,15 @@ class AlignmentIterator(AlignmentsAbstractBaseClass):
             if stream is not source:
                 stream.close()
             raise exc from None
+        # A full slice keeps the public header, not attributes acquired later
+        # while reading records or added by the caller.
+        self._header_fields = tuple(
+            name
+            for name in vars(self)
+            if name != "source"
+            and not name.startswith("_")
+            and not hasattr(Alignments, name)
+        )
         self._started = False
 
     def __next__(self):
@@ -157,15 +166,13 @@ class AlignmentIterator(AlignmentsAbstractBaseClass):
             if alignments is not None:
                 # Only the parser knows how to read its header. Keep its public
                 # fields before a later record can start a new query header.
-                for name, value in vars(self).items():
-                    if name != "source" and not name.startswith("_"):
-                        setattr(alignments, name, value)
+                for name in self._header_fields:
+                    setattr(alignments, name, getattr(self, name))
             # iter(self) would rewind again, and extend(self) may call len(self).
             while (alignment := next(self, None)) is not None:
                 if alignments is not None:
                     alignments.append(alignment)
-            self._len = self._index
-            return self._len
+            return self._index
         finally:
             self.rewind()
             for _ in range(index):
@@ -330,7 +337,7 @@ class AlignmentWriter(ABC):  # noqa: B024
                 else:
                     stream = target
             else:
-                raise RuntimeError("Unknown mode '%s'" % self.mode)
+                raise RuntimeError(f"Unknown mode '{self.mode}'")
             self._stream = stream
         self._target = target
 
