@@ -32,7 +32,7 @@ def _parse_header(line):
             return int(words[0]), int(words[1])
         except ValueError:
             pass
-    raise ValueError("Expected two integers in the first line, received '%s'" % line)
+    raise ValueError(f"Expected two integers in the first line, received '{line}'")
 
 
 def _sanitize_name(name):
@@ -203,7 +203,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
 
     def _read_next_alignment(self, stream):
         try:
-            self._number_of_seqs
+            self._number_of_seqs  # noqa: B018
         except AttributeError:
             # Not the first alignment; skip blank lines to the next header.
             line = stream.readline()
