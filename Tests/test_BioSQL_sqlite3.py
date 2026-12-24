@@ -6,6 +6,7 @@
 
 import os
 import unittest
+from unittest import mock
 
 # Import these explicitly to avoid flake8 F405 below:
 import support
@@ -17,6 +18,8 @@ from common_BioSQL import temp_db_filename
 from seq_tests_common import SeqRecordTestBaseClass
 
 from Bio import SeqIO
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 from BioSQL import BioSeqDatabase
 
 # Constants for the database driver
@@ -71,6 +74,42 @@ class BackwardsCompatibilityTest(SeqRecordTestBaseClass):
         # And check they agree
         self.compare_records(original_records, biosql_records)
         server.close()
+
+    def test_postgres_rules_duplicate_check_sql(self):
+        """Check PostgreSQL RULES duplicate check uses unquoted %s placeholders."""
+
+        class DummyIntegrityError(Exception):
+            pass
+
+        adaptor = mock.Mock()
+        adaptor.conn.IntegrityError = DummyIntegrityError
+        adaptor.cursor.fetchone.return_value = None
+        adaptor.fetch_dbid_by_dbname.return_value = 7
+        db = BioSeqDatabase.BioSeqDatabase(adaptor, "testdb")
+        record = SeqRecord(Seq("ACGT"), id="X55053.1", annotations={"gi": 12345})
+
+        with (
+            mock.patch.object(BioSeqDatabase, "_POSTGRES_RULES_PRESENT", True),
+            mock.patch.object(BioSeqDatabase.Loader, "DatabaseLoader") as loader_cls,
+        ):
+            count = db.load([record])
+
+        self.assertEqual(count, 1)
+        adaptor.execute.assert_called_once()
+        sql, params = adaptor.execute.call_args.args
+        self.assertNotIn("'%s'", sql)
+        self.assertEqual(sql.count("%s"), 5)
+        self.assertEqual(params, ("12345", 7, "X55053", 1, 7))
+        loader_cls.return_value.load_seqrecord.assert_called_once_with(record)
+
+        adaptor.execute.reset_mock()
+        adaptor.cursor.fetchone.return_value = (42,)
+        with (
+            mock.patch.object(BioSeqDatabase, "_POSTGRES_RULES_PRESENT", True),
+            mock.patch.object(BioSeqDatabase.Loader, "DatabaseLoader"),
+            self.assertRaises(DummyIntegrityError),
+        ):
+            db.load([record])
 
 
 if __name__ == "__main__":

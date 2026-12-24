@@ -18,6 +18,8 @@ See http://genome.ucsc.edu/goldenPath/help/bigPsl.html for more information.
 You are expected to use this module via the Bio.Align functions.
 """
 
+from copy import copy
+
 import numpy as np
 
 from Bio.Align import Alignment
@@ -233,6 +235,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
 
     def write_file(self, stream, alignments):
         """Write the file."""
+        # Check before reading, so that a one-pass iterator is not used up.
+        targets = self._get_targets(alignments)
         fixed_alignments = Alignments()
         cds = self.cds
         fa = self.fa
@@ -242,6 +246,10 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             coordinates = alignment.coordinates
             if not coordinates.size:  # alignment consists of gaps only
                 continue
+            # Only the BED representation needs oriented coordinates and
+            # the extra PSL columns. Leave the original alignment untouched.
+            alignment = copy(alignment)
+            alignment.annotations = {}
             target, query = alignment.sequences
             try:
                 query = query.seq
@@ -436,10 +444,7 @@ class AlignmentWriter(bigbed.AlignmentWriter):
         fixed_alignments.sort(
             key=lambda alignment: (alignment.target.id, alignment.coordinates[0, 0])
         )
-        fixed_alignments.targets = alignments.targets
-        bigbed.AlignmentWriter(
-            stream, bedN=12, declaration=declaration, compress=self.compress
-        ).write(fixed_alignments)
+        return self._write_file(stream, fixed_alignments, targets)
 
 
 class AlignmentIterator(bigbed.AlignmentIterator):
@@ -494,9 +499,7 @@ class AlignmentIterator(bigbed.AlignmentIterator):
             )
         words = rest[dataStart : dataEnd - 1].decode().split("\t")
         if len(words) != 22:
-            raise ValueError(
-                "Unexpected number of fields (%d, expected 22)" % len(words)
-            )
+            raise ValueError(f"Unexpected number of fields ({len(words)}, expected 22)")
         target_record = self.targets[chromId]
         tSize = int(words[16])
         if len(target_record) != tSize:
@@ -557,7 +560,7 @@ class AlignmentIterator(bigbed.AlignmentIterator):
             query_record.annotations["molecule_type"] = "protein"
             qBlockSizes = tBlockSizes // 3
         else:
-            raise ValueError("Unexpected sequence type '%s'" % seqType)
+            raise ValueError(f"Unexpected sequence type '{seqType}'")
         tStarts += tStart
         qStrand = words[11]
         if qStrand == "-" and strand == "-":

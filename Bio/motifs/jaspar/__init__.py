@@ -70,13 +70,13 @@ class Motif(motifs.Motif):
     @property
     def base_id(self):
         """Return the JASPAR base matrix ID."""
-        (base_id, __) = split_jaspar_id(self.matrix_id)
+        base_id, __ = split_jaspar_id(self.matrix_id)
         return base_id
 
     @property
     def version(self):
         """Return the JASPAR matrix version."""
-        (__, version) = split_jaspar_id(self.matrix_id)
+        __, version = split_jaspar_id(self.matrix_id)
         return version
 
     def __str__(self):
@@ -175,7 +175,7 @@ def read(handle, format):
         record = _read_jaspar(handle)
         return record
     else:
-        raise ValueError("Unknown JASPAR format %s" % format)
+        raise ValueError(f"Unknown JASPAR format {format}")
 
 
 def write(motifs, format):
@@ -203,7 +203,7 @@ def write(motifs, format):
                 line = f"{letter} [{' '.join(terms)}]\n"
                 lines.append(line)
     else:
-        raise ValueError("Unknown JASPAR format %s" % format)
+        raise ValueError(f"Unknown JASPAR format {format}")
 
     # Finished; glue the lines together
     text = "".join(lines)
@@ -318,7 +318,7 @@ def _read_jaspar(handle):
                 name = identifier
             continue
         if row_match_long:
-            (letter, counts_str) = row_match_long.group(1, 2)
+            letter, counts_str = row_match_long.group(1, 2)
             if counts_str is None:
                 raise ValueError(f"JASPAR matrix row for {letter} has no closing ']'")
         elif row_match_short:

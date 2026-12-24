@@ -1013,13 +1013,11 @@ class Test_build(unittest.TestCase):
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro1              0 S  G  T  A  R  T  K  L  L  L  L  L  A  A  L  C  A  A  G  G  
-pro1              0 TCAGGGACTGCGAGAACCAAGCTACTGCTGCTGCTGGCTGCGCTCTGCGCCGCAGGTGGG
-
-pro1             20 A  L  E   23
-pro1             60 GCGCTGGAG 69
-""",
+            "pro1              0 S  G  T  A  R  T  K  L  L  L  L  L  A  A  L  C  A  A  G  G  \n"
+            "pro1              0 TCAGGGACTGCGAGAACCAAGCTACTGCTGCTGCTGGCTGCGCTCTGCGCCGCAGGTGGG\n"
+            "\n"
+            "pro1             20 A  L  E   23\n"
+            "pro1             60 GCGCTGGAG 69\n",
         )
         alignments = aligner.align(pro2, seq2)
         self.assertEqual(len(alignments), 1)
@@ -1112,19 +1110,17 @@ pro2             23 CTCCTGCTGCTGGCTGCGCTCGGCGCCGCAGGTGGAGCACTGGAG 68
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro1              0 M  K  K  H  E  L  L  C  Q  G  T  S  N  K  L  T  Q  L  G  T  
-pro1              0 ATGAAAAAGCACGAGTTACTTTGCCAAGGGACAAGTAACAAGCTCACCCAGTTGGGCACT
-
-pro1             20 F  E  D  H  F  L  S  L  Q  R  M  F  N  N  C  E  V  V  L  G  
-pro1             60 TTTGAAGACCACTTTCTGAGCCTACAGAGGATGTTCAACAACTGTGAGGTGGTCCTTGGG
-
-pro1             40 N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  F  L  K  T  I  Q  
-pro1            120 AATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCTTTTCTCAAGACCATCCAG
-
-pro1             60 E  V  A  G  Y  V  L  I  A  L    70
-pro1            180 GAGGTTGCCGGCTATGTACTCATTGCCCTC 210
-""",
+            "pro1              0 M  K  K  H  E  L  L  C  Q  G  T  S  N  K  L  T  Q  L  G  T  \n"
+            "pro1              0 ATGAAAAAGCACGAGTTACTTTGCCAAGGGACAAGTAACAAGCTCACCCAGTTGGGCACT\n"
+            "\n"
+            "pro1             20 F  E  D  H  F  L  S  L  Q  R  M  F  N  N  C  E  V  V  L  G  \n"
+            "pro1             60 TTTGAAGACCACTTTCTGAGCCTACAGAGGATGTTCAACAACTGTGAGGTGGTCCTTGGG\n"
+            "\n"
+            "pro1             40 N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  F  L  K  T  I  Q  \n"
+            "pro1            120 AATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCTTTTCTCAAGACCATCCAG\n"
+            "\n"
+            "pro1             60 E  V  A  G  Y  V  L  I  A  L    70\n"
+            "pro1            180 GAGGTTGCCGGCTATGTACTCATTGCCCTC 210\n",
         )
         alignments = aligner.align(pro2, seq2)
         self.assertEqual(len(alignments), 1)
@@ -1138,22 +1134,20 @@ pro1            180 GAGGTTGCCGGCTATGTACTCATTGCCCTC 210
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro2              0 M  K  K  H  E  F   6
-pro2              0 ATGAAAAAGCACGAGTTC 18
-
-pro2              6 L  C  Q  G  T  S  N  K  L  T  Q  L  G  T  F  E  D  H  F  L  
-pro2             17 CTTTGCCAAGGGACAAGTAACAAGCTCACCCAGTTGGGCACTTTTGAAGACCACTTTCTG
-
-pro2             26 S  L  Q  R  M  F  N  N   34
-pro2             77 AGCCTACAGAGGATGTTCAACAAT 101
-
-pro2             34 C  E  V  V  L  G  N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  
-pro2            100 TGTGAGGTGGTCCTTGGGAATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCT
-
-pro2             54 F  L  K  T  I  Q  E  V  A  G  Y  V  L  I  A  L    70
-pro2            160 TTTCTCAAGACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208
-""",
+            "pro2              0 M  K  K  H  E  F   6\n"
+            "pro2              0 ATGAAAAAGCACGAGTTC 18\n"
+            "\n"
+            "pro2              6 L  C  Q  G  T  S  N  K  L  T  Q  L  G  T  F  E  D  H  F  L  \n"
+            "pro2             17 CTTTGCCAAGGGACAAGTAACAAGCTCACCCAGTTGGGCACTTTTGAAGACCACTTTCTG\n"
+            "\n"
+            "pro2             26 S  L  Q  R  M  F  N  N   34\n"
+            "pro2             77 AGCCTACAGAGGATGTTCAACAAT 101\n"
+            "\n"
+            "pro2             34 C  E  V  V  L  G  N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  \n"
+            "pro2            100 TGTGAGGTGGTCCTTGGGAATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCT\n"
+            "\n"
+            "pro2             54 F  L  K  T  I  Q  E  V  A  G  Y  V  L  I  A  L    70\n"
+            "pro2            160 TTTCTCAAGACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208\n",
         )
         alignments = aligner.align(pro3, seq3)
         self.assertEqual(len(alignments), 1)
@@ -1166,19 +1160,17 @@ pro2            160 TTTCTCAAGACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro3              0 M  K  K  H  E  L  L  C  Q  G  T  S  N  K  L  T  L   17
-pro3              0 ATGAAAAAGCACGAGTTACTTTGCCAAGGGACAAGTAACAAGCTCACCCTT 51
-
-pro3             17 L  G  T  F  E  D  H  F  L  S  L  Q  R  M  F  N  N  C  E  V  
-pro3             49 TTGGGCACTTTTGAAGACCACTTTCTGAGCCTACAGAGGATGTTCAACAACTGTGAGGTG
-
-pro3             37 V  L  G  N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  F  L  K  
-pro3            109 GTCCTTGGGAATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCTTTTCTCAAG
-
-pro3             57 T  I  Q  E  V  A  G  Y  V  L  I  A  L    70
-pro3            169 ACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208
-""",
+            "pro3              0 M  K  K  H  E  L  L  C  Q  G  T  S  N  K  L  T  L   17\n"
+            "pro3              0 ATGAAAAAGCACGAGTTACTTTGCCAAGGGACAAGTAACAAGCTCACCCTT 51\n"
+            "\n"
+            "pro3             17 L  G  T  F  E  D  H  F  L  S  L  Q  R  M  F  N  N  C  E  V  \n"
+            "pro3             49 TTGGGCACTTTTGAAGACCACTTTCTGAGCCTACAGAGGATGTTCAACAACTGTGAGGTG\n"
+            "\n"
+            "pro3             37 V  L  G  N  L  E  I  T  Y  M  Q  S  S  Y  N  L  S  F  L  K  \n"
+            "pro3            109 GTCCTTGGGAATTTGGAAATTACCTACATGCAGAGTAGTTACAACCTTTCTTTTCTCAAG\n"
+            "\n"
+            "pro3             57 T  I  Q  E  V  A  G  Y  V  L  I  A  L    70\n"
+            "pro3            169 ACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208\n",
         )
         alignment = Alignment([pro1, pro2, pro3])
         alignment = alignment.mapall(codon_alignments)
@@ -1252,13 +1244,11 @@ pro3            160 TTTCTCAAGACCATCCAGGAGGTTGCCGGCTATGTACTCATTGCCCTC 208
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro1              0 M  A  R  D  H  P  V  G  H  W  Y  D  R  V  Y  L  Q  S  S  N  
-pro1              0 ATGGCAAGGGACCACCCAGTTGGGCACTGATATGATCGGGTGTATTTGCAGAGTAGTAAC
-
-pro1             20 T  S  F  T  K  T  I  Q   28
-pro1             60 CTTTCTTTTCTCAAGACCATCCAG 84
-""",
+            "pro1              0 M  A  R  D  H  P  V  G  H  W  Y  D  R  V  Y  L  Q  S  S  N  \n"
+            "pro1              0 ATGGCAAGGGACCACCCAGTTGGGCACTGATATGATCGGGTGTATTTGCAGAGTAGTAAC\n"
+            "\n"
+            "pro1             20 T  S  F  T  K  T  I  Q   28\n"
+            "pro1             60 CTTTCTTTTCTCAAGACCATCCAG 84\n",
         )
         alignments = aligner.align(pro2, seq2)
         self.assertEqual(len(alignments), 1)
@@ -1269,13 +1259,11 @@ pro1             60 CTTTCTTTTCTCAAGACCATCCAG 84
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro2              0 M  A  R  H  H  P  V  E  H  W  Y  D  R  V  Y  L  Q  S  S  N  
-pro2              0 ATGGCAAGGCACCATCCAGTTGAGCACTGATATGATCGGGTGTATTTGCAGAGTAGTAAC
-
-pro2             20 V  S  T  T  K  T  I  Q   28
-pro2             60 GTGTCTCTGCTCAAGACCATCCAG 84
-""",
+            "pro2              0 M  A  R  H  H  P  V  E  H  W  Y  D  R  V  Y  L  Q  S  S  N  \n"
+            "pro2              0 ATGGCAAGGCACCATCCAGTTGAGCACTGATATGATCGGGTGTATTTGCAGAGTAGTAAC\n"
+            "\n"
+            "pro2             20 V  S  T  T  K  T  I  Q   28\n"
+            "pro2             60 GTGTCTCTGCTCAAGACCATCCAG 84\n",
         )
         alignments = aligner.align(pro3, seq3)
         self.assertEqual(len(alignments), 1)
@@ -1286,13 +1274,11 @@ pro2             60 GTGTCTCTGCTCAAGACCATCCAG 84
         )
         self.assertEqual(
             str(alignment),
-            """\
-pro3              0 M  A  G  D  H  P  V  G  H  W  Y  D  R  V  Y  T  Q  S  S  N  
-pro3              0 ATGGCAGGGGACCACCCAGTTGGGCACTGATATGATCGTGTGTATCTGCAGAGTAGTAAC
-
-pro3             20 H  S  F  T  M  T  I  Q   28
-pro3             60 CACTCTTTTCTCATGACCATCCAG 84
-""",
+            "pro3              0 M  A  G  D  H  P  V  G  H  W  Y  D  R  V  Y  T  Q  S  S  N  \n"
+            "pro3              0 ATGGCAGGGGACCACCCAGTTGGGCACTGATATGATCGTGTGTATCTGCAGAGTAGTAAC\n"
+            "\n"
+            "pro3             20 H  S  F  T  M  T  I  Q   28\n"
+            "pro3             60 CACTCTTTTCTCATGACCATCCAG 84\n",
         )
         alignment = Alignment([pro1, pro2, pro3])
         alignment = alignment.mapall(codon_alignments)
