@@ -56,6 +56,23 @@ def _maf_coords(start, end, length, inclusive_forward=False):
     return length - start, start - end, "-"
 
 
+def _build_alignment(records, coordinates, origins, annotations, score):
+    """Build the alignment using forward source coordinates for each row."""
+    # A reverse-complemented row of gaps has no defined sequence range.
+    # Its start is still present in the MAF s line.
+    for record, row, (start, reverse) in zip(records, coordinates, origins):
+        if reverse:
+            row[:] = len(record) - start - row
+            record.seq = record.seq.reverse_complement()
+        else:
+            row += start
+    alignment = Alignment(records, coordinates)
+    alignment.annotations = annotations
+    if score is not None:
+        alignment.score = score
+    return alignment
+
+
 def _format_seq_annotations(record, record_id, text, name_width, quality_width):
     annotations = getattr(record, "annotations", None)
     if annotations is None:
@@ -382,9 +399,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         if aline is None:
             return
         records = []
-        starts = []
+        origins = []
         sizes = []
-        strands = []
         aligned_sequences = []
         annotations = {}
         score = self._parse_a_line(aline[1:].split(), annotations)
@@ -414,9 +430,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 )
                 target = record
                 records.append(record)
-                starts.append(int(words[2]))
+                origins.append((int(words[2]), words[4] == "-"))
                 sizes.append(int(words[3]))
-                strands.append(words[4])
             elif line.startswith("i "):
                 self._parse_i_line(line.strip().split(), line, target)
             elif line.startswith("e"):
@@ -429,20 +444,13 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         else:
             self._aline = None
         sequences, coordinates = Alignment.parse_printed_alignment(aligned_sequences)
-        for start, size, sequence, record in zip(starts, sizes, sequences, records):
+        for (start, _), size, sequence, record in zip(
+            origins, sizes, sequences, records
+        ):
             if len(sequence) != size:
                 raise ValueError(
                     "sequence size is incorrect (found %d, expected %d)"
                     % (len(sequence), size)
                 )
             record.seq = Seq({start: sequence}, length=len(record.seq))
-        for record, strand, row in zip(records, strands, coordinates):
-            if strand == "-":
-                row[:] = row[-1] - row[0] - row
-                record.seq = record.seq.reverse_complement()
-            row += record.seq.defined_ranges[0][0]
-        alignment = Alignment(records, coordinates)
-        alignment.annotations = annotations
-        if score is not None:
-            alignment.score = score
-        return alignment
+        return _build_alignment(records, coordinates, origins, annotations, score)
