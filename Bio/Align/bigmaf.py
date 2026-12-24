@@ -285,7 +285,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
         record = SeqRecord(
             Seq({start: sequence}, length=srcSize), id=src, name="", description=""
         )
-        return j + n, record, strand
+        return j + n, record, (start, strand == b"-")
 
     def _create_alignment(
         self, chromId, chromStart, chromEnd, data, dataStart, dataEnd
@@ -297,7 +297,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
             )
         buffer = memoryview(data)[dataStart:dataEnd]
         records = []
-        strands = []
+        origins = []
         annotations = {}
         score = None
         printed_alignment_parser = _aligncore.PrintedAlignmentParser(b";")
@@ -317,11 +317,11 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                     raw[1:].decode().split(), annotations
                 )
             elif prefix == b"s":
-                j, record, strand = AlignmentIterator._parse_bigmaf_s_line(
+                j, record, origin = AlignmentIterator._parse_bigmaf_s_line(
                     buffer, i, data, dataStart, printed_alignment_parser
                 )
                 records.append(record)
-                strands.append(strand)
+                origins.append(origin)
                 target = record
             elif prefix == b"i":
                 j, raw = _extract_bigmaf_line(buffer, i)
@@ -353,14 +353,4 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                 )
         coordinates = np.empty(printed_alignment_parser.shape, np.intp)
         printed_alignment_parser.fill(coordinates)
-        for record, strand, row in zip(records, strands, coordinates):
-            if strand == b"+":
-                row += record.seq.defined_ranges[0][0]
-            else:  # strand == b"-"
-                record.seq = record.seq.reverse_complement()
-                row[:] = record.seq.defined_ranges[0][1] - row
-        alignment = Alignment(records, coordinates)
-        alignment.annotations = annotations
-        if score is not None:
-            alignment.score = score
-        return alignment
+        return maf._build_alignment(records, coordinates, origins, annotations, score)
