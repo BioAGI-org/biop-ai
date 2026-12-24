@@ -228,6 +228,27 @@ class TestBinaryWriting(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no aligned blocks"):
                 Align.write(alignment, out, "bigbed", bedN=12, targets=[self.target])
 
+    def test_multilevel_index(self):
+        """Five leaves with fanout two require two internal index levels."""
+        starts = [0, 6, 12, 18, 24]
+        for compress in (True, False):
+            with self.subTest(compress=compress), tempfile.TemporaryFile() as out:
+                Align.write(
+                    (self.make_alignment(i) for i in starts),
+                    out,
+                    "bigbed",
+                    targets=[self.target],
+                    blockSize=2,
+                    itemsPerSlot=1,
+                    compress=compress,
+                )
+                out.seek(0)
+                with Align.parse(out, "bigbed") as reader:
+                    self.assertEqual([a.coordinates[0, 0] for a in reader], starts)
+                    # The interval crosses the boundary between the two subtrees.
+                    hits = reader.search(self.target.id, 21, 25)
+                    self.assertEqual([a.coordinates[0, 0] for a in hits], [18, 24])
+
     def test_block_size(self):
         """bigMaf passes blockSize on; one would never finish the index."""
         for fmt in ("bigbed", "bigmaf"):
