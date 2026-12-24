@@ -683,13 +683,13 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             if (comment := database_reference.get("comment")) is not None:
                 lines.append(f"#=GF DC   {comment}\n")
         if (comment := alignment_annotations.get("comment")) is not None:
-            prefix = "#=GF %s   " % self.gf_mapping["comment"]
+            prefix = f"#=GF {self.gf_mapping['comment']}   "
             lines.append(AlignmentWriter._format_long_text(prefix, comment))
         known_extra = {"nested domains", "references", "database references"}
         for key in alignment_annotations:
             if key not in self.gf_mapping and key not in known_extra:
                 raise ValueError(
-                    "Unknown annotation %s found in alignment.annotations" % key
+                    f"Unknown annotation {key} found in alignment.annotations"
                 )
         lines.append("#=GF SQ   %i\n" % rows)
         return lines

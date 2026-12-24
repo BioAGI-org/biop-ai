@@ -1,4 +1,14 @@
-# Code-smell review
+# Code quality
+
+This file records quality debt: workarounds, duplication, dead code, weak
+tests and needless complexity. Bugs go to the issue tracker, or to
+`UPSTREAM.md` when Biopython has them too. Add a new item under a heading for
+the file's path, one line each: what is wrong, the fix, and the pull request
+that found it. Delete an item when a change fixes it.
+
+It began as the code-smell review below, which keeps its numbering.
+
+## Code-smell review
 
 Reviewed on 2026-10-17 at commit `094686f42`.
 
@@ -12,7 +22,7 @@ runtime defects. The review checked the surrounding code and relevant history
 before making these recommendations. Changes should preserve the public API and
 be made in focused patches with appropriate tests.
 
-## 1. Duplicated alignment input preparation
+### 1. Duplicated alignment input preparation
 
 **Status: fixed** in PR #227 (2026-10-20). `PairwiseAligner` and
 `CodonAligner` each now prepare their input in a `_prepare_sequences` helper
@@ -32,7 +42,7 @@ same preparation rules.
 tests that confirm scoring and alignment accept the same input representations.
 Keep the original sequence objects available for the returned alignment.
 
-## 2. Distribution tests depend on installed packages
+### 2. Distribution tests depend on installed packages
 
 **Status: fixed** in PR #225 (2026-10-19). The tests now query fabricated
 metadata records with `sys.path` restricted to them and the standard library,
@@ -53,7 +63,7 @@ environment rather than solely on the behavior under test.
 isolated installation for integration tests. Cover both the presence and
 absence of upstream Biopython explicitly.
 
-## 3. The format registry's abstraction leaks into its callers
+### 3. The format registry's abstraction leaks into its callers
 
 [`FormatRegistry`](Bio/_io_registry.py), beginning around line 132, combines
 dictionary storage, lazy imports, discovery, provenance, and synchronization.
@@ -71,7 +81,7 @@ taking snapshots, and registering related roles while retaining the existing
 mapping interface. Preserve the deliberate rule that imports happen outside
 locks.
 
-## 4. PAML execution depends on process-wide working-directory state
+### 4. PAML execution depends on process-wide working-directory state
 
 [`Paml.run()`](Bio/Phylo/PAML/_paml.py), around lines 85-132, changes the
 caller's working directory while constructing control files and launching a
@@ -85,23 +95,7 @@ process can have its own working directory without changing the parent's.
 subprocess. Construct control-file paths explicitly as well. Keep the existing
 relative-path behavior covered by compatibility tests.
 
-## 5. Alignment slicing invokes a parser method on an unrelated object
-
-[`AlignmentIterator.__getitem__()`](Bio/Align/interfaces.py), around lines
-220-226, retrieves `_read_header` from the parser class, then calls it with an
-`Alignments` list as `self`.
-
-This creates an implicit constraint. Header methods must work without their
-actual parser instance. An otherwise ordinary refactor that delegates header
-work to another instance method would need to account for this alternate
-receiver.
-
-**Recommendation:** Introduce an explicit header-data representation or
-copying hook so parser extensions can use ordinary instance methods safely.
-Preserve the metadata and other header attributes exposed on materialized
-alignment collections.
-
-## 6. SAM parsing combines responsibilities and repeats CIGAR processing
+### 6. SAM parsing combines responsibilities and repeats CIGAR processing
 
 [`AlignmentIterator._read_next_alignment()`](Bio/Align/sam.py), beginning
 around line 566, spans 317 lines. It handles fields, optional tags, clipping,
@@ -115,7 +109,7 @@ method also makes their common behavior harder to identify and test separately.
 construction and MD-based reconstruction. Preserve the distinct information
 available in the two paths and test both against the existing SAM fixtures.
 
-## 7. PAML control-file parsing has copied rules that have drifted
+### 7. PAML control-file parsing has copied rules that have drifted
 
 [`CODEML`](Bio/Phylo/PAML/codeml.py),
 [`BASEML`](Bio/Phylo/PAML/baseml.py), and
@@ -131,7 +125,7 @@ program-specific options are the main reason for separate readers.
 program-specific handling for options such as `NSsites` and `model`. Check
 existing behavior before changing accepted syntax or exception types.
 
-## Validation and limitations
+### Validation and limitations
 
 The offline suite was run from the repository root under Python 3.14.6:
 

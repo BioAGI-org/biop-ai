@@ -73,7 +73,7 @@ class MafWriter(SequentialAlignmentWriter):
         fields = [
             "s",
             # In the MAF file format, spaces are not allowed in the id
-            "%-40s" % record.id.replace(" ", "_"),
+            f"{record.id.replace(' ', '_'):40}",
             "%15s" % record.annotations.get("start", 0),
             "%5s"
             % record.annotations.get("size", len(str(record.seq).replace("-", ""))),
@@ -466,7 +466,8 @@ class MafIndex:
         self._con.execute("CREATE INDEX IF NOT EXISTS end_index ON offset_data(end);")
 
         self._con.execute(
-            f"UPDATE meta_data SET value = '{insert_count}' WHERE key = 'record_count'"
+            "UPDATE meta_data SET value=? WHERE key='record_count'",
+            (str(insert_count),),
         )
 
         self._con.commit()
@@ -624,7 +625,7 @@ class MafIndex:
                 bin_test = ""
             else:
                 possible_bins = ", ".join(map(str, self._region2bin(qstart, qend + 1)))
-                bin_test = "bin IN (%s) AND " % possible_bins
+                bin_test = f"bin IN ({possible_bins}) AND "
 
             # https://www.sqlite.org/lang_expr.html
             # -----
@@ -646,9 +647,9 @@ class MafIndex:
             # See https://github.com/biopython/biopython/pull/1086#issuecomment-285069073
 
             result = con.execute(
-                "SELECT DISTINCT start, end, offset FROM offset_data "
-                "WHERE %s(end BETWEEN ? AND ? OR ? BETWEEN start AND end) "
-                "ORDER BY start, end, offset ASC;" % bin_test,
+                "SELECT DISTINCT start, end, offset FROM offset_data "  # noqa: S608
+                f"WHERE {bin_test}(end BETWEEN ? AND ? OR ? BETWEEN start AND end) "
+                "ORDER BY start, end, offset ASC;",
                 (qstart, qend, qend),
             )
 

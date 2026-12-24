@@ -75,19 +75,19 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             if key in _SQ_WRITE_TAGS:
                 fields.append(f"{_SQ_WRITE_TAGS[key]}:{value}")
             elif key == "names":
-                fields.append("AN:%s" % ",".join(value))
+                fields.append(f"AN:{','.join(value)}")
             elif key == "topology":
                 if value not in ("linear", "circular"):
                     raise ValueError(
                         f"Expected topology 'linear' or 'circular' for "
                         f"target {record.id}, found {value!r}"
                     )
-                fields.append("PP:%s" % value)
+                fields.append(f"PP:{value}")
             else:
                 fields.append(f"{key[:2]}:{value}")
         description = getattr(record, "description", "<unknown description>")
         if description != "<unknown description>":
-            fields.append("DS:%s" % description)
+            fields.append(f"DS:{description}")
         return "\t".join(fields) + "\n"
 
     def write_header(self, stream, alignments):
@@ -97,7 +97,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         values = metadata.get("HD")
         if values is not None:
             # if HD is present, then VN is required and must come first
-            fields = ["@HD", "VN:%s" % values["VN"]]
+            fields = ["@HD", f"VN:{values['VN']}"]
             fields.extend(
                 f"{key}:{value}" for key, value in values.items() if key != "VN"
             )
@@ -316,7 +316,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         except AttributeError:
             pass
         else:
-            fields.append("AS:i:%.0f" % score)
+            fields.append(f"AS:i:{score:.0f}")
         try:
             alignment_annotations = alignment.annotations
         except AttributeError:
@@ -731,7 +731,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             fields = line.split()
             if len(fields) < 11:
                 raise ValueError(
-                    "line has %d columns; expected at least 11" % len(fields)
+                    f"line has {len(fields)} columns; expected at least 11"
                 )
             qname = fields[0]
             flag = int(fields[1])

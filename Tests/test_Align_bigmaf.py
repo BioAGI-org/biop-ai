@@ -3,6 +3,7 @@
 # license.  Please see the LICENSE file that should have been included
 # as part of this package.
 """Tests for Align.bigmaf module."""
+
 import random
 import struct
 import tempfile
@@ -1838,7 +1839,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[6].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[6].annotations["rightCount"], 4145)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
@@ -2013,37 +2014,37 @@ AlignmentCounts object with
             "agccaggcgtggtggcacacacctttactcccagcatttggggggcagaggcaggtggatctgtgagtttgaggccagcctggtctacagagggagtctcaggacagccagagctacacagaaataacctgcctagaaaaacaaaacaaaacaaaacatcaaaactcaaaacaaaTAAAAAAAATAAAAAACCCAACCTAAACCAAATAACAAAACACT",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (178247, 175316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155038435, 155038421))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157528507, 157528493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158049094, 158049092))
@@ -2200,19 +2201,19 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[3].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[3].annotations["rightCount"], 8044)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (178247, 175316))
@@ -2376,37 +2377,37 @@ AlignmentCounts object with
             "CCTTCTTAAGAACACTAGACTCAggactggggagatggctcagcagttaagaatcggtgctgttaagagtgggagacaagtttggttcccagctcccacattggtcagctcacagccacccgtaactctaagatggtacacacctttaatcccaggagacagaggcaatcagatctgagttcaagattcagcctgagacagagcatgttccaaattcaggcatggtgggtcatacctttaatatgggacataccttctgctggaggcctacctaaggacaacggagaaaggaagtattcgttcttctcctgcttgcacttacttgccagcgcatctactggaacccacttcttcaggattccagcttatacaggagaccagctgaaatatccagcctctcgggactgaacaagtactagagtctcagacttcccattcacagctgcccattgttggttggttgtactacagactgtaagtcattgtaataatttcccttaatatatagagacattatataagttctgtgactctagagaaccctgactagtacaCGTGGCTAACTAGAAAGctctggtatgtgcttacttaatgctgaggttttaggcatggccacggtgctctgcttcttatgtgggtgctgggaatgcagactcaggtcctcatgtgtatgcagcaaacacttcatacactcagctgcttccctaacccTATGCTTGTGTCTTATTACTAACTTGTGAAAAGCTTTGAGTTTATTTTCTATGTTTTCAACCACTTTCTTGAGTATGCTCAGCTCGTGGCTTTAAACTGGATTTCCCCCTAATATGTAATGACTATAAGTATTCCTTAAATAGGACACACTTTTGTTATACTTTTTGTTATCatataaaatatttcaaaaaaatttttttGCTATTTTTATCTTTGAGCCATTGGTCATTTTGACGTGTATCTCTTGATTTTTATAGATGGTAATATTTTATGTATTGCTAGCCAATCTCGTTTTCTTGTTTGCTTGCTTGTTTGTTTTGGTCAATGCAG",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (178247, 175316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155038291, 155029206))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157528363, 157519257))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158048983, 158040939))
@@ -2580,25 +2581,25 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[4].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[4].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (178247, 175316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158048983, 158040939))
@@ -2803,19 +2804,19 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[5].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[5].annotations["rightCount"], 2)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158048983, 158040939))
@@ -2988,31 +2989,31 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[3].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[3].annotations["rightCount"], 25)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155029107, 155028706))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157519158, 157518758))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158048983, 158040939))
@@ -3122,49 +3123,49 @@ AlignmentCounts object with
         )
         self.assertEqual(alignment[0], "TCCCATGTCCACCCTGA")
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "loxAfr1.scaffold_75566")
         self.assertEqual(len(record.seq), 10574)
         self.assertEqual(segment, (9290, 9265))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6311, 6365))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (331078, 326933))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (175231, 175207))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155029107, 155028706))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157519158, 157518758))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158048983, 158040939))
@@ -3382,7 +3383,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[8].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[8].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
@@ -3714,7 +3715,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[9].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[9].annotations["rightCount"], 5690)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
@@ -4021,25 +4022,25 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[6].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[6].annotations["rightCount"], 137)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028517, 155028517))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518570, 157518570))
@@ -4211,55 +4212,55 @@ AlignmentCounts object with
             "catacccacccacccccactcccctacccgcccactccccctttttggccctggcgttcccctgttctggggcatataaagtttgtgtgtccaatgggcctctctttccagtgatggccgactaggccatcttttgatacatatgcagctagagtcaagagctccggggtactggttagttcataatgttgatccacctatagggttgcagatccctttagctccttgggtactttctctagctcccccattgggagccctgtgatccatccattagctgactgtgggcatccacttctgtgtttgctaggccccggcatagtctcacaagagacagctacatctgggtcctttcgataagatcttgctagtgtatgcaatggtgtcagcgtttggatgctgattatggggtagatccctggataaggcagtctctacatggtccatcctttcatctcagctccaaactttgtctctgtaactccttccaagggtgttttgttcccacttctaaggaggggcatagtgtccacacttcagtcttcatttttcttgagtttcatgtgtttaggaaattgtatcttatatcttgggtatcctaggttttgggctaatatccacttatcagtgagtacatattgtgtgagttcctttgtgaatgtgttacctcactcaggatgatgccctccaggtccatccatttggctaggaatttcataaattaattctttttaatagctgagtagtactccattgtgtagatgtaccacattttctgtatccattcctctgttgaggggcatctgggttctttccagcttctggctattataaataaggctgctatgaacatagtggagcatgtgtccttcttaccagttggggcatcttttggatatatgcccaggagaggtattgctggatcctccggtagtactatgtccaattttctgaggaaccgccagacggatttccagagtggttgtacaagcctgcaatcccaccaacaatggaggagtgttcctctttctccacatcctcgccagcatctgctgtcacctgaatttttgatcttagccattctgactggtgtgaggtggaatctcagggttgttttgatttgcatttctctgatgattaaggatgttgaacatgttttcaggtgcttctctgccattcggtattcctcaggtgagaattctttgttcagttctgagccccattttttaatggggttatttgattttctgaagtccaccttcttgagttctttatatatgttggatattagtcccctatctgatttaggataggtaaagatcctttcccaatctgttggtggtctctttgtgttattgacggtgtcttttgccttgcagaaactttggagtttcattaggtcccatttgtcaattctcgatcttacagcacaagccattgctgttctgttcaggaatttttcccctgtgcccatatcttcaaggcttttccccactttctcctctataagtttcagtgtctctggttttatgtggagttctttgatccatttagatttgaccttagtacaaggagataagtatggatcgattcgcattcttctacatgataacaaccagttgtgccagcaccaattgttgaaaatgctgtctttcttccactggatggttttagctcccttgtcgaagatcaagtgaccataggtgtgtgggttcatttctgggtcttcaattctattccattggtctacttgtctgtctctataccagtaccatgcagtttttaccacaattgctctgtagtaaagctttaggtcaggcatggtgattccaccagaggttcttttatccttgagaagagtttttgctatcctaggttttttgttattccagatgaatttgcaaattgctccttctaattcgttgaagaattgagttggaattgtgatggggattgcattgaatctgtagattgcttttggcaagatagccatttttacaatgttgatcctgccaatccatgagcatgggagagctttccatcttctgagatcttctttaatttctttcttcagagacttgaagtttttatcatacagatctttcacttccttagttagagtcacgccgagatattttatattatttgtgactattgagaagggtgttgtttccctaatttctttctcagcctgtttattctttgtgtagagaaaggccattgacttgtttgagttaattttatatccagctacttcaccgaagctgtttatcaggtttaggagttctctggtggaatttttagggtcacttatatatactatcatatcatctgcaaaaagtgatattttgacttcctcctttccaatttgtatccccttgatctccttttgttgtcgaattgctctggctaatacttcaagtactatgttgaaaaggtagggagaaagtgggcagccttgtctagtccctgattttagtgagattgcttccagcttctctccatttactttgatgttggctactggtttgctgtagattgcttttatcatgtttaggtatgggTGTTCTCG",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174889, 174752))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028517, 155028517))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518570, 157518570))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040688, 158040613))
@@ -4456,43 +4457,43 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[2].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[2].annotations["rightCount"], 53)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174889, 174752))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040688, 158040613))
@@ -4618,55 +4619,55 @@ AlignmentCounts object with
             "ACCACAGACCTTCTGTTTAGTCCAAAGGACGCAAATTATGTATCCACTTtagtaggaggctgacccgcagcctacatgaaccaggtatttctggaaggcaggctggggttgaaagagaaattagatggtgagaaaagaataatgaggccaagacaaatttttctcttatcaaggcccaagagagtttactaagagactatgcttaaaagggggaaggcccatcccccccccccctcgcgccagtctatccttggtgctttgtcaccatgccatcagcacttggtcggcaggtagcagaatctcagggcagttgacacttcaaaagaaaccagccaagtcagaaagctgcactgcaggagacctgcactcagtggtgacaaggtctgtaccagcctgcttcaggctgggggaggctaca",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174889, 174752))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028434, 155028381))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518487, 157518434))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040688, 158040613))
@@ -4847,37 +4848,37 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[3].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[3].annotations["rightCount"], 97)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174889, 174752))
@@ -5040,43 +5041,43 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[2].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[2].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174889, 174752))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040552, 158040455))
@@ -5281,31 +5282,31 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[4].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[4].annotations["rightCount"], 2523)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
@@ -5475,55 +5476,55 @@ AlignmentCounts object with
             "tcttcatctcctcttttcctccttttttttttctcatttctctttctctttcttttgtccttttccttTATAGCAAGCAAGGCAAGTAGTCTCTATTTAGAAGGCATggagagaatggggagaggaggaaaggaggagaggggaggagaggaggggagGTAT",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -5646,55 +5647,55 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[1].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[1].annotations["rightCount"], 160)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -5861,55 +5862,55 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[1].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[1].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -6038,61 +6039,61 @@ AlignmentCounts object with
             "gtctgagttagggttttactgctgtgaacagacaccatgaccaaggcatgtcttataaaaaaaatttaattagggctggcttacagattcagaggttcagtgggagcatcaaggtgggggcatggcagcatccaggcaggcatggtgcaggcagagctgagagttctacatcttcatccaaaggcttctagtggaagactgacttccaggcacctagggtgagggtcttaagcccacacccacagtgacacacctattccaaccaggtcacacctattccaacaaggccatacctccaaatggcaccactcctggtccaagaatatacaaaccatgaca",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47545353, 47545353))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][9]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -6235,55 +6236,55 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[1].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[1].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -6448,55 +6449,55 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[2].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[2].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (6649, 10128))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155028090, 155025688))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157518143, 157515743))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -6701,37 +6702,37 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[5].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[5].annotations["rightCount"], 193)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -6925,43 +6926,43 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[4].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[4].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (46714, 46521))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -7132,67 +7133,67 @@ AlignmentCounts object with
             "tttggtttggtttggttttttcaagacagggtttctttgtatagtcctagctgtcctggaactcactttgtagaccagactggccttgaactcagaaa",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (46714, 46521))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47545018, 47545018))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (10261, 10261))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155025555, 155025555))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][9]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157515610, 157515610))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][10]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -7308,61 +7309,61 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[1].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[1].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47545018, 47545018))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (10261, 10261))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (326690, 324316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (174625, 171894))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155025555, 155025555))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157515610, 157515610))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][9]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158040326, 158037803))
@@ -7564,37 +7565,37 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[6].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[6].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47545018, 47545018))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155025555, 155025555))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157515610, 157515610))
@@ -7902,19 +7903,19 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[9].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[9].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
@@ -8114,73 +8115,73 @@ AlignmentCounts object with
             "actagggatgggagaggctcccagaacccagtaatgatgacattaagaaatacacaacagttgggaaatggaacccaaagagaacacctccagtagataagcatgacccccagttgagggatgggcccatgcacccatcttaaaattttggacccagaattattcttctcaaaaggaaatgcagggatgaaaatggagcagagactggaagaaaggccaaccagagactgccctaactcaggatccatcgcatgtgcaggcaccaaccccaacactattgctgatgccatgttgtacttgctgatggaagcctggcatggctgtcctctgagagtctcaaatgaggcacctgacagatgcagatacttacagccaaccaatggactgagccccgggacctcaataaaagaatgaggggatggcaaccccataggaagaacaacagtatcaactccctggactcctcagagctcccggggactaagccaccaactaaagagcatacataggctgctctgaggccccagatacatatgtagcagaggactgcctcagtgggaggggatgtgcttggtcttgtgaaggcttgatgctccagagaaggaggatgctagaggggtgaggtgggagtggatgggtgggtgggcaggggagcaccctcttagaggacaagggctctggggtgggggagctcatggagggggaactgggaaggagggagaacatttgaaatgtaaataaataaaataataaaaaa",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (46199, 46172))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47544825, 47544825))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (10461, 10482))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171686, 171328))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155025365, 155025365))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][9]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157515419, 157515419))
         self.assertEqual(status, "C")
         empty = alignment.annotations["empty"][10]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158037586, 158037565))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][11]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "oryCun1.scaffold_156751")
         self.assertEqual(len(record.seq), 4726)
         self.assertEqual(segment, (4300, 4263))
@@ -8389,55 +8390,55 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[3].annotations["rightStatus"], "I")
         self.assertEqual(alignment.sequences[3].annotations["rightCount"], 11)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (46199, 46172))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (10461, 10482))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171686, 171328))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158037586, 158037565))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "oryCun1.scaffold_156751")
         self.assertEqual(len(record.seq), 4726)
         self.assertEqual(segment, (4300, 4263))
@@ -8559,73 +8560,73 @@ AlignmentCounts object with
             "TATATATGCTATCCGTGTGCTGTGATTTTTGTTTTAAATGTTATTTTATGTATATGcaagattttgcattgtagcagaaggtggcttcaaactcacgatcctcctgcctcagccttccaagtgctgagatcatacctctgcaccatcctgcccACCT",
         )
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (46199, 46172))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "canFam2.chr1")
         self.assertEqual(len(record.seq), 125616256)
         self.assertEqual(segment, (47544792, 47544783))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (10461, 10482))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][6]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (1978, 606))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][7]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171686, 171328))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][8]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "hg18.chr6")
         self.assertEqual(len(record.seq), 170899992)
         self.assertEqual(segment, (155025327, 155025316))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][9]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "panTro2.chr6")
         self.assertEqual(len(record.seq), 173908612)
         self.assertEqual(segment, (157515381, 157515370))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][10]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ponAbe2.chr6")
         self.assertEqual(len(record.seq), 174210431)
         self.assertEqual(segment, (158037586, 158037565))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][11]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "oryCun1.scaffold_156751")
         self.assertEqual(len(record.seq), 4726)
         self.assertEqual(segment, (4300, 4263))
@@ -8862,25 +8863,25 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[8].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[8].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171686, 171328))
@@ -9149,25 +9150,25 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[9].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[9].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "cavPor2.scaffold_216473")
         self.assertEqual(len(record.seq), 10026)
         self.assertEqual(segment, (524, 496))
@@ -9474,19 +9475,19 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[10].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[10].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "echTel1.scaffold_288249")
         self.assertEqual(len(record.seq), 100002)
         self.assertEqual(segment, (87661, 95225))
@@ -9834,13 +9835,13 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[11].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[11].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
@@ -10210,13 +10211,13 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[12].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[12].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (324116, 323493))
@@ -10664,7 +10665,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[13].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[13].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
@@ -11112,7 +11113,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[14].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[14].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "ornAna1.chr2")
         self.assertEqual(len(record.seq), 54797317)
         self.assertEqual(segment, (40046122, 40040432))
@@ -11511,7 +11512,7 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[14].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[14].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171035, 164755))
@@ -11908,13 +11909,13 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[13].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[13].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (45629, 11464))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171035, 164755))
@@ -12173,37 +12174,37 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[6].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[6].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "dasNov1.scaffold_56749")
         self.assertEqual(len(record.seq), 10470)
         self.assertEqual(segment, (6836, 5932))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (45629, 11464))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (11090, 11791))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (323206, 312511))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171035, 164755))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "oryCun1.scaffold_156751")
         self.assertEqual(len(record.seq), 4726)
         self.assertEqual(segment, (3693, 1348))
@@ -12415,37 +12416,37 @@ AlignmentCounts object with
         self.assertEqual(alignment.sequences[5].annotations["rightStatus"], "C")
         self.assertEqual(alignment.sequences[5].annotations["rightCount"], 0)
         empty = alignment.annotations["empty"][0]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "dasNov1.scaffold_56749")
         self.assertEqual(len(record.seq), 10470)
         self.assertEqual(segment, (6836, 5932))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][1]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "felCat3.scaffold_205680")
         self.assertEqual(len(record.seq), 119354)
         self.assertEqual(segment, (45629, 11464))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][2]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "calJac1.Contig6394")
         self.assertEqual(len(record.seq), 133105)
         self.assertEqual(segment, (11090, 11791))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][3]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "tupBel1.scaffold_114895.1-498454")
         self.assertEqual(len(record.seq), 498454)
         self.assertEqual(segment, (323206, 312511))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][4]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "otoGar1.scaffold_334.1-359464")
         self.assertEqual(len(record.seq), 359464)
         self.assertEqual(segment, (171035, 164755))
         self.assertEqual(status, "I")
         empty = alignment.annotations["empty"][5]
-        (record, segment, status) = empty
+        record, segment, status = empty
         self.assertEqual(record.id, "oryCun1.scaffold_156751")
         self.assertEqual(len(record.seq), 4726)
         self.assertEqual(segment, (3693, 1348))

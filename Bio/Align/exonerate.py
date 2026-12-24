@@ -143,7 +143,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             self.format_alignment = self._format_alignment_cigar
         else:
             raise ValueError(
-                "argument fmt should be 'vulgar' or 'cigar' (received %s)" % fmt
+                f"argument fmt should be 'vulgar' or 'cigar' (received {fmt})"
             )
 
     def write_header(self, stream, alignments):
@@ -264,7 +264,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             else:
                 raise ValueError("Expected target step or query step to be 0")
         else:
-            raise ValueError("Unknown operation %s" % operation)
+            raise ValueError(f"Unknown operation {operation}")
 
     def _format_alignment_cigar(self, alignment):
         """Return a string with a single alignment formatted as a cigar line."""
@@ -404,7 +404,7 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             return "G"  # Gap; exonerate definition
         if operation in ("S", "F"):  # Split codon or frame shift
             return operation
-        raise ValueError("Unknown operation %s" % operation)
+        raise ValueError(f"Unknown operation {operation}")
 
     def _format_alignment_vulgar(self, alignment):
         """Return a string with a single alignment formatted as one vulgar line."""
@@ -587,7 +587,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                     step * 3 if (target_strand == "." and query_strand != ".") else step
                 )
             else:
-                raise ValueError("Unknown operation %s in cigar string" % operation)
+                raise ValueError(f"Unknown operation {operation} in cigar string")
             coordinates[0, i + 1] = ts
             coordinates[1, i + 1] = qs
         return cls._build_alignment(
@@ -635,7 +635,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 "Unexpected gap operation with steps %d, %d in vulgar line"
                 % (query_step, target_step)
             )
-        raise ValueError("Unknown operation %s in vulgar string" % operation)
+        raise ValueError(f"Unknown operation {operation} in vulgar string")
 
     @classmethod
     def _parse_vulgar(cls, words):

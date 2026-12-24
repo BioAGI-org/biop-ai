@@ -288,6 +288,16 @@ class TestSeekableBehaviour(unittest.TestCase):
                 self.assertEqual(summarize(remaining), expected[1:])
                 self.assertIsNone(next(reader, None))
 
+    def test_slice_excludes_reader_state(self):
+        """Attributes added by the caller must not replace methods of the list."""
+        with Align.parse(EMBOSS, "emboss") as reader:
+            reader.append = False
+            reader.output = StringIO()
+            snapshot = reader[:]
+        self.assertEqual(len(snapshot), 5)
+        self.assertFalse(hasattr(snapshot, "output"))
+        self.assertEqual(snapshot.index(snapshot[0]), 0)
+
     def test_slice_keeps_first_header(self):
         """Later query headers must not replace the file header on a slice."""
         block = (
