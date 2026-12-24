@@ -401,7 +401,7 @@ class IOTests(unittest.TestCase):
             "newick",
             format_branch_length="%.0e",
         )
-        self.assertEqual(mem.getvalue().strip(), f"A:{'%.0e' % 0.1};")
+        self.assertEqual(mem.getvalue().strip(), f"A:{0.1:.0e};")
 
         mem = StringIO()
         Phylo.write(

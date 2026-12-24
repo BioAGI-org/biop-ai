@@ -34,6 +34,7 @@ DatabaseReport     Holds information from the database report.
 Parameters         Holds information from the parameters.
 
 """
+
 # XXX finish printable BLAST output
 
 import sys

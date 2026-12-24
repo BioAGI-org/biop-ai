@@ -861,24 +861,24 @@ class TestSelf(unittest.TestCase):
     def test_repeated_names(self):
         """Test repeated taxon names with and without a TAXA block in Align and AlignIO."""
         body = """\
-        begin data;
-        dimensions ntax=4 nchar=50;
-        format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
-        matrix
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ----
-        ALEU_HORVU          MAHARVLLLA LAVLATAAVA VASSSSFADS NPIRPVTDRA ASTLESAVLG
-        CATH_HUMAN          ------MWAT LPLLCAGAWL LGV------- -PVCGAAELS VNSLEK----
-        CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ---X
-        ;
-        end;
-        """
+begin data;
+dimensions ntax=4 nchar=50;
+format interleave datatype=protein   gap=- symbols="FSTNKEYVQMCLAWPHDRIG";
+matrix
+CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ----
+ALEU_HORVU          MAHARVLLLA LAVLATAAVA VASSSSFADS NPIRPVTDRA ASTLESAVLG
+CATH_HUMAN          ------MWAT LPLLCAGAWL LGV------- -PVCGAAELS VNSLEK----
+CYS1_DICDI          -----MKVIL LFVLAVFTVF VSS------- --------RG IPPEEQ---X
+;
+end;
+"""
         taxa_block = (
-            "        begin taxa\n"
-            "        CYS1_DICDI\n"
-            "        ALEU_HORVU\n"
-            "        CATH_HUMAN\n"
-            "        CYS1_DICDI;\n"
-            "        end;\n"
+            "begin taxa\n"
+            "CYS1_DICDI\n"
+            "ALEU_HORVU\n"
+            "CATH_HUMAN\n"
+            "CYS1_DICDI;\n"
+            "end;\n"
         )
         expected_seqs = [
             "-----MKVILLFVLAVFTVFVSS---------------RGIPPEEQ----",
@@ -890,7 +890,7 @@ class TestSelf(unittest.TestCase):
         expected_msa_ids = ["CYS1_DICDI", "ALEU_HORVU", "CATH_HUMAN", "CYS1_DICDI.copy"]
 
         for label, prefix in (("no_taxa", ""), ("with_taxa", taxa_block)):
-            text = f"#NEXUS\n        [TITLE: NoName]\n{prefix}{body}"
+            text = f"#NEXUS\n[TITLE: NoName]\n{prefix}{body}"
             with self.subTest(case=label):
                 alignments = AlignmentIterator(StringIO(text))
                 alignment = next(alignments)
@@ -946,8 +946,7 @@ class TestSelf(unittest.TestCase):
         # Unquoted taxon labels containing a hyphen must be preserved in the
         # TRANSLATE block instead of raising "Missing ','"
         # (biopython/biopython#1022).
-        handle = StringIO(
-            """#NEXUS
+        handle = StringIO("""#NEXUS
         begin trees;
         translate
         1 dog-cat,
@@ -956,8 +955,7 @@ class TestSelf(unittest.TestCase):
         ;
         tree t1 = [&U] (1,(2,3));
         end;
-        """
-        )
+        """)
         nexus = Nexus.Nexus(handle)
         self.assertEqual(nexus.translate, {1: "dog-cat", 2: "mouse-rat", 3: "foo-bar"})
         # Bio.Phylo, the path the issue reported, goes through the same parser.

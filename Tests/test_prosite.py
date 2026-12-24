@@ -226,15 +226,13 @@ class TestPrositeRead(unittest.TestCase):
 class TestPrositeErrors(unittest.TestCase):
     def test_broken_nr_data(self):
         """Malformed /TOTAL data on an NR line raises ValueError."""
-        handle = StringIO(
-            """\
+        handle = StringIO("""\
 ID   TEST_PATTERN; PATTERN.
 AC   PS99999;
 DT   01-JAN-2000 CREATED; 01-JAN-2000 DATA UPDATE; 01-JAN-2000 INFO UPDATE.
 NR   /TOTAL=broken;
 //
-"""
-        )
+""")
         with self.assertRaisesRegex(ValueError, "Broken data broken in comment line"):
             Prosite.read(handle)
 

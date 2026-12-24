@@ -398,8 +398,7 @@ class TestProdocParse(unittest.TestCase):
 class TestProdocErrors(unittest.TestCase):
     def test_bad_reference_line(self):
         """A reference continuation line without indentation raises ValueError."""
-        handle = StringIO(
-            """\
+        handle = StringIO("""\
 {PDOC00000}
 {PS00000; TEST}
 {BEGIN}
@@ -408,8 +407,7 @@ Some text.
 [ 1] Author A.
 not indented
 {END}
-"""
-        )
+""")
         with self.assertRaisesRegex(
             ValueError, "I don't understand the reference line"
         ):
