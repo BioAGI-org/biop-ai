@@ -1997,17 +1997,19 @@ class _RTreeFormatter:
         # Zoom summaries can share a data block. Each distinct offset
         # needs one entry covering every region stored in that block.
         children = []
-        for offset, group in itertools.groupby(items, key=lambda item: item.offset):
+        for item in items:
+            if children and children[-1].startFileOffset == item.offset:
+                children[-1].extend_bounds(
+                    item.chromId, item.start, item.chromId, item.end
+                )
+                continue
             if children:
-                children[-1].endFileOffset = offset
-            first = next(group)
+                children[-1].endFileOffset = item.offset
             child = _RTreeNode()
-            child.startFileOffset = offset
-            child.startChromId = child.endChromId = first.chromId
-            child.startBase = first.start
-            child.endBase = first.end
-            for item in group:
-                child.extend_bounds(item.chromId, item.start, item.chromId, item.end)
+            child.startFileOffset = item.offset
+            child.startChromId = child.endChromId = item.chromId
+            child.startBase = item.start
+            child.endBase = item.end
             children.append(child)
         if not children:
             return []
