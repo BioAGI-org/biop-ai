@@ -788,14 +788,19 @@ class BioSeqDatabase:
                 else:
                     accession = cur_record.id
                     version = 0
-                gi = cur_record.annotations.get("gi")
+                # Loader stores the gi as identifier, or the record id if there
+                # is none. The column is text, and gi may be an int; None
+                # stays NULL, as the loader stores it.
+                gi = cur_record.annotations.get("gi", cur_record.id)
+                if gi is not None:
+                    gi = str(gi)
                 sql = (
                     "SELECT bioentry_id FROM bioentry "
-                    "WHERE (identifier = '%s' AND biodatabase_id = '%s') "
-                    "OR (accession = '%s' AND version = '%s' AND biodatabase_id = '%s')"
+                    "WHERE (identifier = %s AND biodatabase_id = %s) "
+                    "OR (accession = %s AND version = %s AND biodatabase_id = %s)"
                 )
                 self.adaptor.execute(
-                    sql % (gi, self.dbid, accession, version, self.dbid)
+                    sql, (gi, self.dbid, accession, version, self.dbid)
                 )
                 if self.adaptor.cursor.fetchone():
                     raise self.adaptor.conn.IntegrityError(

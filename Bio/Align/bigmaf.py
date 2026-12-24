@@ -108,37 +108,53 @@ class AlignmentWriter(bigbed.AlignmentWriter):
 
     def write_file(self, stream, alignments):
         """Write the file."""
+        # Check before reading, so that a one-pass iterator is not used up.
+        targets = self._get_targets(alignments)
         fixed_alignments = Alignments()
+        reference = None
+        chromosomes = {}
         for alignment in alignments:
             if not isinstance(alignment, Alignment):
                 raise TypeError("Expected an Alignment object")
-            mafBlock = format(alignment, "maf")[:-1].replace("\n", ";")
             coordinates = alignment.coordinates
             if not coordinates.size:  # alignment consists of gaps only
                 continue
-            alignment = alignment[:2]
-            reference, chromosome = alignment.target.id.split(".", 1)
-            alignment.target.id = chromosome
+            record = alignment.sequences[0]
+            prefix, chromosome = record.id.split(".", 1)
+            if reference is None:
+                reference = prefix
+            elif reference != prefix:
+                raise ValueError(
+                    f"Expected the same reference {reference!r} in every block, "
+                    f"found {prefix!r} (the reference must be the first row of "
+                    f"each block)"
+                )
             if coordinates[0, 0] >= coordinates[0, -1]:
                 raise ValueError(
                     f"Expected the reference sequence {reference}.{chromosome} to "
                     f"be aligned on the forward strand over at least one base, "
                     f"found start {coordinates[0, 0]} and end {coordinates[0, -1]}"
                 )
-            alignment.annotations = {}
-            alignment.annotations["mafBlock"] = mafBlock
-            fixed_alignments.append(alignment)
+            # The BED index uses bare chromosome names, while the embedded
+            # MAF block and the caller's records keep the reference prefix.
+            if chromosome not in chromosomes:
+                chromosomes[chromosome] = SeqRecord(record.seq, id=chromosome)
+            # BED3 needs only the endpoints of the reference row.
+            entry = Alignment([chromosomes[chromosome]], coordinates[:1, [0, -1]])
+            entry.annotations = {
+                "mafBlock": format(alignment, "maf")[:-1].replace("\n", ";")
+            }
+            fixed_alignments.append(entry)
+        if reference is None:
+            raise ValueError("A bigMaf file requires a reference alignment")
         fixed_alignments.sort(
             key=lambda alignment: (alignment.target.id, alignment.coordinates[0, 0])
         )
-        record = alignments.targets[0]
-        reference, chromosome = record.id.split(".", 1)
-        targets = list(alignments.targets)
-        targets[0] = SeqRecord(record.seq, id=chromosome)
-        fixed_alignments.targets = targets
-        bigbed.AlignmentWriter(
-            stream, bedN=3, declaration=declaration, compress=self.compress
-        ).write(fixed_alignments)
+        targets = [
+            SeqRecord(record.seq, id=record.id.removeprefix(reference + "."))
+            for record in targets
+        ]
+        return self._write_file(stream, fixed_alignments, targets)
 
 
 class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
@@ -231,7 +247,8 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
         if self.reference is None:
             self.reference = self._read_reference(stream)
             self._index = 0
-        self.targets[0].id = f"{self.reference}.{self.targets[0].id}"
+        for target in self.targets:
+            target.id = f"{self.reference}.{target.id}"
 
     def _create_alignment(
         self, chromId, chromStart, chromEnd, data, dataStart, dataEnd
@@ -277,7 +294,7 @@ class AlignmentIterator(bigbed.AlignmentIterator, maf.AlignmentIterator):
                         annotations["pass"] = value
                     else:
                         raise ValueError(
-                            "Unknown annotation variable '%s'" % key.decode()
+                            f"Unknown annotation variable '{key.decode()}'"
                         )
             elif prefix == b"s":
                 m = re.match(rb"^s\s*\S*\s*\d*\s*\d*\s*[+-]\s*\d*\s*", buffer[i:])

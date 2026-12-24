@@ -29,6 +29,7 @@ http://imgt.cines.fr/download/LIGM-DB/ftable_doc.html
 http://www.ebi.ac.uk/imgt/hla/docs/manual.html
 
 """
+
 import copy
 import warnings
 from datetime import date as datetime_date
@@ -1275,10 +1276,7 @@ class GenBankWriter(_InsdcWriter):
         acc_with_version = accession
         if record.id.startswith(accession + "."):
             try:
-                acc_with_version = "%s.%i" % (
-                    accession,
-                    int(record.id.split(".", 1)[1]),
-                )
+                acc_with_version = f"{accession}.{int(record.id.split('.', 1)[1])}"
             except ValueError:
                 pass
         gi = self._get_annotation_str(record, "gi", just_first=True)

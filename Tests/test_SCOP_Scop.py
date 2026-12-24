@@ -367,6 +367,30 @@ for term in [
                     with self.assertRaisesRegex(ValueError, "not a tree"):
                         scop.write_cla(StringIO())
 
+    def testWriteHieSql(self):
+        """Check write_hie_sql uses MySQL %s placeholders, not SQLite ?."""
+        with (
+            open(support.DATA / "SCOP" / "dir.cla.scop.txt_test") as f_cla,
+            open(support.DATA / "SCOP" / "dir.des.scop.txt_test") as f_des,
+            open(support.DATA / "SCOP" / "dir.hie.scop.txt_test") as f_hie,
+        ):
+            scop = Scop(f_cla, f_des, f_hie)
+
+        handle = mock.Mock()
+        cur = handle.cursor.return_value
+        scop.write_hie_sql(handle)
+
+        inserts = [
+            call.args
+            for call in cur.execute.call_args_list
+            if call.args[0].startswith("INSERT INTO hie")
+        ]
+        self.assertGreater(len(inserts), 0)
+        for sql, params in inserts:
+            self.assertEqual(sql, "INSERT INTO hie VALUES (%s,%s)")
+            self.assertIsInstance(params, tuple)
+            self.assertEqual(len(params), 2)
+
 
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
