@@ -1,21 +1,28 @@
-import codecs
 import html
 from abc import ABC
 from abc import abstractmethod
+from html.entities import codepoint2name
 
 from Bio.Seq import UndefinedSequenceError
 
 
-def _html_entity_replace(error):
-    start = error.start
-    end = error.end
-    character = error.object[start:end]
-    codepoint = ord(character)
-    entity = f"&amp;{html.entities.codepoint2name[codepoint]};"
-    return entity, end
+def _xml_text(value):
+    """Encode XML character data, keeping ordinary greater-than signs intact."""
+    # Literal '>' is common between hit descriptions. Only ']]>' is reserved.
+    return (
+        value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace("]]>", "]]&gt;")
+        .replace("\r", "&#13;")
+        .encode()
+    )
 
 
-codecs.register_error("htmlentityreplace", _html_entity_replace)
+# BLAST citations use HTML names inside XML (e.g. Sch&amp;auml;ffer).
+# Leave characters without an HTML name in UTF-8.
+_REFERENCE_ENTITIES = {
+    code: f"&amp;{name};" for code, name in codepoint2name.items() if code >= 128
+}
 
 
 def _parse_coded_by(seq_record, length):
@@ -111,11 +118,13 @@ class BaseXMLWriter(ABC):
         self.stream.write(b'<?xml version="1.0"?>\n')
         self._emit("definition")
         self._emit("start_blastoutput")
-        self._emit("program", program.encode())
-        self._emit("version", records.version.encode())
-        reference = html.escape(records.reference).encode("ASCII", "htmlentityreplace")
+        self._emit("program", _xml_text(program))
+        self._emit("version", _xml_text(records.version))
+        # The reader also applies html.unescape after parsing the XML.
+        reference = html.escape(records.reference.replace("&", "&amp;"))
+        reference = reference.translate(_REFERENCE_ENTITIES).encode()
         self._emit("reference", reference)
-        self._emit("db", records.db.encode())
+        self._emit("db", _xml_text(records.db))
         self._write_query(records)
         self._write_params(records.param)
         count = self._write_records(records)
@@ -135,22 +144,22 @@ class BaseXMLWriter(ABC):
             query = records.query
         except AttributeError:  # XML2
             return
-        self._emit("query_id", query.id.encode())
-        self._emit("query_def", query.description.encode())
+        self._emit("query_id", _xml_text(query.id))
+        self._emit("query_def", _xml_text(query.description))
         self._emit("query_len", len(query))
         try:
-            query_seq = bytes(query.seq)
+            query_seq = str(query.seq)
         except UndefinedSequenceError:
             pass
         else:
-            self._emit("query_seq", query_seq)
+            self._emit("query_seq", _xml_text(query_seq))
 
     def _write_params(self, param):
         self._emit("start_param")
-        for key, tag, encode in _PARAM_FIELDS:
+        for key, tag, is_text in _PARAM_FIELDS:
             value = param["expect"] if key == "expect" else param.get(key)
             if value is not None:
-                self._emit(tag, value.encode() if encode else value)
+                self._emit(tag, _xml_text(str(value)) if is_text else value)
         self._emit("end_param")
 
     def _write_records(self, records):
@@ -169,9 +178,9 @@ class BaseXMLWriter(ABC):
             query_length = None
         else:
             query_length = len(query.seq)
-            self._emit("iteration_query_id", query.id.encode())
+            self._emit("iteration_query_id", _xml_text(query.id))
             if query.description != "<unknown description>":
-                self._emit("iteration_query_def", query.description.encode())
+                self._emit("iteration_query_def", _xml_text(query.description))
             self._emit("iteration_query_len", query_length)
             for feature in query.features:
                 if feature.type == "masking":
@@ -199,22 +208,22 @@ class BaseXMLWriter(ABC):
         try:
             targets = hit.targets
         except AttributeError:  # XML
-            self._emit("hit_id", target.id.encode())
-            self._emit("hit_def", target.description.encode())
-            self._emit("hit_accession", target.name.encode())
+            self._emit("hit_id", _xml_text(target.id))
+            self._emit("hit_def", _xml_text(target.description))
+            self._emit("hit_accession", _xml_text(target.name))
         else:  # XML2
             self._emit("start_hit_targets")
             for target in targets:
                 self._emit("start_hitdescr")
-                self._emit("hit_id", target.id.encode())
-                self._emit("hit_accession", target.name.encode())
-                self._emit("hit_def", target.description.encode())
+                self._emit("hit_id", _xml_text(target.id))
+                self._emit("hit_accession", _xml_text(target.name))
+                self._emit("hit_def", _xml_text(target.description))
                 taxid = target.annotations.get("taxid")
                 if taxid is not None:
                     self._emit("hit_taxid", taxid)
                 sciname = target.annotations.get("sciname")
                 if sciname is not None:
-                    self._emit("hit_sciname", sciname.encode())
+                    self._emit("hit_sciname", _xml_text(sciname))
                 self._emit("end_hitdescr")
             self._emit("end_hit_targets")
         self._emit("hit_len", target_length)
@@ -267,11 +276,11 @@ class BaseXMLWriter(ABC):
                 self._emit(tag, value)
         if align_len is not None:
             self._emit("hsp_align_len", align_len)
-        self._emit("hsp_qseq", qseq.encode())
-        self._emit("hsp_hseq", hseq.encode())
+        self._emit("hsp_qseq", _xml_text(qseq))
+        self._emit("hsp_hseq", _xml_text(hseq))
         midline = annotations.get("midline")
         if midline is not None:
-            self._emit("hsp_midline", midline.encode())
+            self._emit("hsp_midline", _xml_text(midline))
         self._emit("end_hsp")
 
     def _write_statistics(self, stat):
