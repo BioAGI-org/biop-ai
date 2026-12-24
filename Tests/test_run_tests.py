@@ -419,9 +419,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(returncode, 0, output)
         self.assertIn("1 skipped", output)
         # A run that deselects every test still exits 5, "no tests ran".
-        files[
-            "test_probe_ok.py"
-        ] = """\
+        files["test_probe_ok.py"] = """\
             import unittest
             class Ok(unittest.TestCase):
                 def test_ok(self):
@@ -631,9 +629,7 @@ class ParallelProbeTests(unittest.TestCase):
         returncode, output = self.run_pytest(files)
         self.assertEqual(returncode, 0, output)
         # The workers also report a deselection, so this still exits 5.
-        files[
-            "test_probe_ok.py"
-        ] = """\
+        files["test_probe_ok.py"] = """\
             import unittest
             class Ok(unittest.TestCase):
                 def test_ok(self):

@@ -7729,16 +7729,14 @@ class TestStockholm_per_residue_annotations(unittest.TestCase):
 
     def test_all_gap_column(self):
         """Drop the deleted all-gap columns from #=GR lines, as from #=GC."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A AC-GT
 #=GR A SS <<x>>
 B A--GT
 #=GR B SS 1xx23
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(alignment.shape, (2, 4))
         self.assertEqual(
@@ -7752,15 +7750,13 @@ B A--GT
         """Reject a #=GR line one column too short or too long."""
         for annotation in ("<XX>", "<X.X>>"):
             with self.subTest(annotation=annotation):
-                stream = StringIO(
-                    f"""\
+                stream = StringIO(f"""\
 # STOCKHOLM 1.0
 A AC.GT
 #=GR A SS {annotation}
 B ACAGT
 //
-"""
-                )
+""")
                 with self.assertRaisesRegex(ValueError, "#=GR SS line of A "):
                     Align.read(stream, "stockholm")
 
@@ -7834,16 +7830,14 @@ class TestStockholm_interleaved_blocks(unittest.TestCase):
         """Read two blocks with or without a blank line between them."""
         for separator in ("\n", ""):
             with self.subTest(separator=separator):
-                stream = StringIO(
-                    f"""\
+                stream = StringIO(f"""\
 # STOCKHOLM 1.0
 A ACGTA
 B AC-TA
 {separator}A CCCCC
 B GG-GG
 //
-"""
-                )
+""")
                 alignment = Align.read(stream, "stockholm")
                 self.assertEqual(alignment.shape, (2, 10))
                 self.assertEqual(
@@ -7854,8 +7848,7 @@ B GG-GG
 
     def test_several_alignments(self):
         """Join the blocks of each alignment in a file separately."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGTA
 B AC-TA
@@ -7873,8 +7866,7 @@ B AC
 A GT
 B G-
 //
-"""
-        )
+""")
         alignments = Align.parse(stream, "stockholm")
         self.assertEqual(len(alignments), 3)
         self.assertEqual(
@@ -7884,8 +7876,7 @@ B G-
 
     def test_missing_end_of_alignment(self):
         """Reject an alignment lacking its //, rather than dropping it."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGT
 B ACGT
@@ -7893,8 +7884,7 @@ B ACGT
 A TTTT
 B TT-T
 //
-"""
-        )
+""")
         message = "^Expected '//' to end the alignment, found the next '# STOCKHOLM"
         with self.assertRaisesRegex(ValueError, message):
             list(Align.parse(stream, "stockholm"))
@@ -7905,8 +7895,7 @@ B TT-T
 
     def test_block_order(self):
         """Read a block that lists the sequences in another order."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGTA
 B AC-TA
@@ -7914,8 +7903,7 @@ B AC-TA
 B GG-GG
 A CCCCC
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(alignment.shape, (2, 10))
         self.assertEqual([record.id for record in alignment.sequences], ["A", "B"])
@@ -7924,8 +7912,7 @@ A CCCCC
 
     def test_block_widths(self):
         """Read blocks of different widths."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGTA
 B AC-TA
@@ -7933,8 +7920,7 @@ B AC-TA
 A CCC
 B GGG
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(alignment.shape, (2, 8))
         self.assertEqual(alignment[0], "ACGTACCC")
@@ -7942,8 +7928,7 @@ B GGG
 
     def test_hmmalign_style(self):
         """Join #=GR and #=GC pieces, with a shorter last block."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 #=GS s1 DE first
 s1         ACDEFGHIKL
@@ -7960,8 +7945,7 @@ s2         MNPQ
 #=GC PP_cons ****
 #=GC RF      xxxx
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(alignment.shape, (2, 14))
         self.assertEqual(alignment[0], "ACDEFGHIKLMNPQ")
@@ -8006,8 +7990,7 @@ s2         MNPQ
     def test_widths_within_block(self):
         """Reject a block whose sequences differ in width."""
         # The joined sequences would have the same length, but misaligned.
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGTA
 B ACG
@@ -8015,8 +7998,7 @@ B ACG
 A CCC
 B GGGGG
 //
-"""
-        )
+""")
         with self.assertRaisesRegex(
             ValueError, "^Aligned sequence B consists of 3 letters, expected 5 letters$"
         ):
@@ -8076,8 +8058,7 @@ B GGGGG
                 with self.assertRaisesRegex(ValueError, message):
                     Align.read(stream, "stockholm")
         # A #=GC line may come before the sequences of its block.
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 #=GC SS_cons <<<<<
 A ACGTA
@@ -8087,8 +8068,7 @@ B ACGTA
 A CCC
 B GGG
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(
             alignment.column_annotations,
@@ -8097,8 +8077,7 @@ B GGG
 
     def test_gr_after_other_sequence(self):
         """Reject a #=GR line that does not follow its own sequence."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGTA
 B ACGTA
@@ -8107,16 +8086,14 @@ B ACGTA
 A CCCCC
 B GGGGG
 //
-"""
-        )
+""")
         with self.assertRaisesRegex(ValueError, "^Expected #=GR line for B "):
             Align.read(stream, "stockholm")
 
     def test_gr_before_any_sequence(self):
         """Reject a #=GR line that precedes every sequence of its alignment."""
         # The first alignment's last sequence name must not carry over.
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A ACGT
 //
@@ -8124,8 +8101,7 @@ A ACGT
 #=GR A SS <<<<
 A ACGT
 //
-"""
-        )
+""")
         with self.assertRaisesRegex(ValueError, "^Expected #=GR line for None "):
             list(Align.parse(stream, "stockholm"))
         # A #=GS line naming the sequence does not make it the preceding one.
@@ -8170,8 +8146,7 @@ A ACGT
 
     def test_gs_between_sequence_and_gr(self):
         """Accept a #=GS line for another sequence between a sequence and its #=GR."""
-        stream = StringIO(
-            """\
+        stream = StringIO("""\
 # STOCKHOLM 1.0
 A AC
 #=GS B DE The other sequence
@@ -8182,8 +8157,7 @@ A GT
 #=GR A SS >>
 B GT
 //
-"""
-        )
+""")
         alignment = Align.read(stream, "stockholm")
         self.assertEqual(
             alignment.sequences[0].letter_annotations,
