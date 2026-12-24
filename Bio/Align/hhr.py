@@ -26,7 +26,7 @@ def _parse_seq_line(line):
     start = int(start) - 1
     end = int(end)
     if not (total.startswith("(") and total.endswith(")")):
-        raise ValueError("Failed to parse total length %s" % total)
+        raise ValueError(f"Failed to parse total length {total}")
     return key1, key2, start, text, end, int(total[1:-1])
 
 
@@ -87,7 +87,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif key == "Command":
                 metadata["Command line"] = value
             else:
-                raise ValueError("Unknown key '%s'" % key)
+                raise ValueError(f"Unknown key '{key}'")
         if not hasattr(self, "query_name"):
             raise ValueError("No 'Query' line in .hhr header")
         self.metadata = metadata
@@ -244,7 +244,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         else:
             key, name, start, sequence, _, target_length = _parse_seq_line(line)
             if key != "T":
-                raise ValueError("Failed to parse line '%s...'" % line[:30])
+                raise ValueError(f"Failed to parse line '{line[:30]}...'")
             if target_length > _MAX_LENGTH:
                 raise ValueError(
                     "Target length %d exceeds the maximum of %d"
@@ -294,7 +294,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif line.startswith("T "):
                 self._parse_target_line(line, state)
             else:
-                raise ValueError("Failed to parse line '%s...'" % line[:30])
+                raise ValueError(f"Failed to parse line '{line[:30]}...'")
         alignment = self._build_alignment(state)
         if alignment is None and self._counter != self._length:
             raise ValueError(

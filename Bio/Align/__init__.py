@@ -506,20 +506,12 @@ class MultipleSeqAlignment:
             if len(record.seq) <= length:
                 return f"{record.seq} {record.id}"
             else:
-                return "%s...%s %s" % (
-                    record.seq[: length - 3],
-                    record.seq[-3:],
-                    record.id,
-                )
+                return f"{record.seq[:length - 3]}...{record.seq[-3:]} {record.id}"
         else:
             if len(record.seq) <= length:
                 return f"{record.seq} {record.id}"
             else:
-                return "%s...%s %s" % (
-                    record.seq[: length - 6],
-                    record.seq[-3:],
-                    record.id,
-                )
+                return f"{record.seq[:length - 6]}...{record.seq[-3:]} {record.id}"
 
     def __str__(self):
         """Return a multi-line string summary of the alignment.
@@ -1223,7 +1215,7 @@ class MultipleSeqAlignment:
                         continue
                     if residue2 == "-":
                         continue
-                    m[(residue1, residue2)] += weight1 * weight2
+                    m[residue1, residue2] += weight1 * weight2
 
         m += m.transpose()
         m /= 2.0
@@ -3639,10 +3631,7 @@ class Alignment:
         <Alignment object (2 rows x 5 columns) at 0x...>
         """
         if self.coordinates is None:
-            return "<%s object at 0x%x>" % (
-                self.__class__.__name__,
-                id(self),
-            )
+            return f"<{self.__class__.__name__} object at 0x{id(self):x}>"
         n, m = self.shape
         return "<%s object (%i rows x %i columns) at 0x%x>" % (
             self.__class__.__name__,
@@ -5298,7 +5287,7 @@ class PairwiseAligner(_pairwisealigner.PairwiseAligner):
             self.open_gap_score = -12.0
             self.extend_gap_score = -1.0
         else:
-            raise ValueError("Unknown scoring scheme '%s'" % scoring)
+            raise ValueError(f"Unknown scoring scheme '{scoring}'")
         for name, value in kwargs.items():
             if name == "m":
                 match_score, mismatch_score = value
@@ -5361,7 +5350,7 @@ class PairwiseAligner(_pairwisealigner.PairwiseAligner):
             # To prevent confusion, don't allow users to create new attributes.
             # On CPython, __slots__ can be used for this, but currently
             # __slots__ does not behave the same way on PyPy at least.
-            raise AttributeError("'PairwiseAligner' object has no attribute '%s'" % key)
+            raise AttributeError(f"'PairwiseAligner' object has no attribute '{key}'")
         _pairwisealigner.PairwiseAligner.__setattr__(self, key, value)
 
     def _prepare_sequences(self, seqA, seqB, strand):
@@ -6162,7 +6151,7 @@ def _load(fmt):
     """Return the module handling this file format, importing it if needed (PRIVATE)."""
     fmt = fmt.lower()
     if fmt not in _registry:
-        raise ValueError("Unknown file format %s" % fmt)
+        raise ValueError(f"Unknown file format {fmt}")
     return _registry[fmt]
 
 

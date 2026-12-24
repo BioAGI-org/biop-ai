@@ -118,7 +118,7 @@ class Codeml(Paml):
                             raise AttributeError(
                                 f"Malformed line in control file:\n{line!r}"
                             )
-                        (option, value) = uncommented.split("=", 1)
+                        option, value = uncommented.split("=", 1)
                         option = option.strip()
                         value = value.strip()
                         if option == "seqfile":
@@ -217,7 +217,7 @@ def read(results_file):
             "Empty results file.  Did CODEML exit successfully?  "
             "Run 'Codeml.run()' with 'verbose=True'."
         )
-    (results, multi_models, num_genes) = _parse_codeml.parse_basics(lines, results)
+    results, multi_models, num_genes = _parse_codeml.parse_basics(lines, results)
     results = _parse_codeml.parse_nssites(lines, results, multi_models, num_genes)
     results = _parse_codeml.parse_pairwise(lines, results)
     results = _parse_codeml.parse_distances(lines, results)

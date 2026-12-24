@@ -62,7 +62,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         if not line:
             raise ValueError("Empty file.")
         if line.rstrip() != "########################################":
-            raise ValueError("Unexpected line: %s" % line)
+            raise ValueError(f"Unexpected line: {line}")
 
         # assume srspair format (default) if not specified explicitly in
         # the output file
@@ -73,7 +73,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             if line.rstrip() == "########################################":
                 break
             if not line.startswith("# "):
-                raise ValueError("Unexpected line: %s" % line)
+                raise ValueError(f"Unexpected line: {line}")
             if commandline is not None:
                 if line.startswith("#    "):
                     commandline += " " + line[1:].strip()
@@ -100,7 +100,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 continue
             if line.startswith("#======================================="):
                 break
-            raise ValueError("Unexpected line: %s" % line)
+            raise ValueError(f"Unexpected line: {line}")
         identifiers = []
         ncols = None
         annotations = {}
@@ -111,7 +111,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             if line.strip() == "#":
                 continue
             if not line.startswith("# "):
-                raise ValueError("Unexpected line: %s" % line)
+                raise ValueError(f"Unexpected line: {line}")
             try:
                 key, value = line[2:].split(":", 1)
             except ValueError:
@@ -144,7 +144,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif key in _METADATA_CONVERTERS:
                 annotations[key] = _METADATA_CONVERTERS[key](value)
             else:
-                raise ValueError("Failed to parse line '%s'" % line)
+                raise ValueError(f"Failed to parse line '{line}'")
         else:
             return None
         if not identifiers:

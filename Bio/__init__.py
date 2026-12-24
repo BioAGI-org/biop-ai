@@ -19,7 +19,7 @@ https://github.com/BioAGI-org/biop-ai
 https://biopython.org
 """
 
-__version__ = "1.89.dev0"
+__version__ = "1.90.dev0"
 
 
 class MissingExternalDependencyError(Exception):

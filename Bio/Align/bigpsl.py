@@ -18,6 +18,8 @@ See http://genome.ucsc.edu/goldenPath/help/bigPsl.html for more information.
 You are expected to use this module via the Bio.Align functions.
 """
 
+from copy import copy
+
 import numpy as np
 
 from Bio.Align import Alignment
@@ -239,7 +241,9 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             raise TypeError("Expected an Alignment object")
         coordinates = alignment.coordinates
         if not coordinates.size:  # alignment consists of gaps only
-            return False
+            return None
+        # Only the BED view needs the extra columns and oriented coordinates.
+        alignment = copy(alignment)
         target, query = alignment.sequences
         query = getattr(query, "seq", query)
         target = getattr(target, "seq", target)
@@ -299,38 +303,36 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             seqType = "2"
         else:
             seqType = "0"
-        alignment.annotations.update(
-            {
-                "oChromStart": str(qStart),
-                "oChromEnd": str(qEnd),
-                "oStrand": oStrand,
-                "oChromSize": str(qSize),
-                "oChromStarts": ",".join(map(str, qStarts)),
-                "oSequence": oSequence,
-                "oCDS": oCDS,
-                "chromSize": str(tSize),
-                "match": str(blocks.matches),
-                "misMatch": str(blocks.misMatches),
-                "repMatch": str(blocks.repMatches),
-                "nCount": str(blocks.nCount),
-                "seqType": seqType,
-            }
-        )
-        return True
+        alignment.annotations = {
+            "oChromStart": str(qStart),
+            "oChromEnd": str(qEnd),
+            "oStrand": oStrand,
+            "oChromSize": str(qSize),
+            "oChromStarts": ",".join(map(str, qStarts)),
+            "oSequence": oSequence,
+            "oCDS": oCDS,
+            "chromSize": str(tSize),
+            "match": str(blocks.matches),
+            "misMatch": str(blocks.misMatches),
+            "repMatch": str(blocks.repMatches),
+            "nCount": str(blocks.nCount),
+            "seqType": seqType,
+        }
+        return alignment
 
     def write_file(self, stream, alignments):
         """Write the file."""
+        # Check before reading, so that a one-pass iterator is not used up.
+        targets = self._get_targets(alignments)
         fixed_alignments = Alignments()
         for alignment in alignments:
-            if self._prepare_alignment(alignment):
-                fixed_alignments.append(alignment)
+            entry = self._prepare_alignment(alignment)
+            if entry is not None:
+                fixed_alignments.append(entry)
         fixed_alignments.sort(
             key=lambda alignment: (alignment.target.id, alignment.coordinates[0, 0])
         )
-        fixed_alignments.targets = alignments.targets
-        bigbed.AlignmentWriter(
-            stream, bedN=12, declaration=declaration, compress=self.compress
-        ).write(fixed_alignments)
+        return self._write_file(stream, fixed_alignments, targets)
 
 
 class AlignmentIterator(bigbed.AlignmentIterator):
@@ -405,7 +407,7 @@ class AlignmentIterator(bigbed.AlignmentIterator):
             query_record.annotations["molecule_type"] = "protein"
             qBlockSizes = tBlockSizes // 3
         else:
-            raise ValueError("Unexpected sequence type '%s'" % seqType)
+            raise ValueError(f"Unexpected sequence type '{seqType}'")
         return query_record, qBlockSizes
 
     def _create_alignment(self, chromId, tStart, tEnd, rest, dataStart, dataEnd):
@@ -416,9 +418,7 @@ class AlignmentIterator(bigbed.AlignmentIterator):
             )
         words = rest[dataStart : dataEnd - 1].decode().split("\t")
         if len(words) != 22:
-            raise ValueError(
-                "Unexpected number of fields (%d, expected 22)" % len(words)
-            )
+            raise ValueError(f"Unexpected number of fields ({len(words)}, expected 22)")
         target_record = self.targets[chromId]
         tSize = int(words[16])
         if len(target_record) != tSize:
