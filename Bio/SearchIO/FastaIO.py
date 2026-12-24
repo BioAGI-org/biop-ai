@@ -604,7 +604,7 @@ class FastaM10Parser:
                         parsed_hsp["hit"][name] = value
                 # for values in the hit block
                 else:
-                    raise ValueError("Unexpected line: %r" % line)
+                    raise ValueError(f"Unexpected line: {line!r}")
             # otherwise, it must be lines containing the sequences
             else:
                 if ">" in line:
@@ -620,7 +620,7 @@ class FastaM10Parser:
                     hsp.fragment.aln_annotation["similarity"].append(line.strip("\r\n"))
                 # we should not get here!
                 else:
-                    raise ValueError("Unexpected line: %r" % line)
+                    raise ValueError(f"Unexpected line: {line!r}")
             # yield the last hit if the next line starts a new query or
             # ends the search
             self.line = line = self.handle.readline()

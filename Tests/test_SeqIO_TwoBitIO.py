@@ -2,7 +2,9 @@
 
 import contextlib
 import io
+import math
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -462,6 +464,21 @@ for start, end, step in ((0, 16, 1), (0, 16, 2), (15, -1, -1)):
         with self.assertRaises(ValueError) as cm:
             SeqIO.parse(Stream(data), "twobit")
         self.assertEqual(str(cm.exception), "Unexpected end of file at byte 16")
+
+    def test_bad_reserved(self):
+        dna_len = 100
+        data = struct.pack("<IIII", 0x1A412743, 0, 1, 0)  # header: 1 sequence
+        data += struct.pack("<B4sI", 4, b"chr1", 25)  # index: chr1 at byte 25
+        data += struct.pack("<III", dna_len, 0, 0)  # max dnaSize, N blocks, mask blocks
+        data += struct.pack("<I", 474)  # reserved should be 0
+        data += bytes(math.ceil(dna_len / 4))  # 2 bits per base means 4 bases/byte
+        with tempfile.TemporaryFile() as stream:
+            stream.write(data)
+            stream.seek(0)
+            with self.assertRaisesRegex(
+                ValueError, "Found non-zero reserved field 474"
+            ):
+                SeqIO.parse(stream, "twobit")
 
 
 class TestComparisons(unittest.TestCase):
