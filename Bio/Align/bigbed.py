@@ -1566,7 +1566,6 @@ class _RegionSummary(_Summary):
 class _RTreeNode:
     __slots__ = [
         "children",
-        "parent",
         "startChromId",
         "startBase",
         "endChromId",
@@ -1576,7 +1575,6 @@ class _RTreeNode:
     ]
 
     def __init__(self):
-        self.parent = None
         self.children = []
 
     def extend_bounds(self, startChromId, startBase, endChromId, endBase):
@@ -1586,14 +1584,6 @@ class _RTreeNode:
         self.endChromId, self.endBase = max(
             (self.endChromId, self.endBase), (endChromId, endBase)
         )
-
-    def calcLevelSizes(self, levelSizes, level):
-        levelSizes[level] += 1
-        level += 1
-        if level == len(levelSizes):
-            return
-        for child in self.children:
-            child.calcLevelSizes(levelSizes, level)
 
 
 class _RangeTree:
@@ -2002,142 +1992,94 @@ class _RTreeFormatter:
             )
         return root
 
-    def rTreeFromChromRangeArray(self, blockSize, items, endFileOffset):
-        itemCount = len(items)
-        if itemCount == 0:
-            return
+    def _build_levels(self, blockSize, items, endFileOffset):
+        """Group consecutive data blocks into nodes, from leaves up to root."""
+        # Zoom summaries can share a data block. Each distinct offset
+        # needs one entry covering every region stored in that block.
         children = []
-        nextOffset = items[0].offset
-        i = 0
-        while i < itemCount:
+        for item in items:
+            if children and children[-1].startFileOffset == item.offset:
+                children[-1].extend_bounds(
+                    item.chromId, item.start, item.chromId, item.end
+                )
+                continue
+            if children:
+                children[-1].endFileOffset = item.offset
             child = _RTreeNode()
+            child.startFileOffset = item.offset
+            child.startChromId = child.endChromId = item.chromId
+            child.startBase = item.start
+            child.endBase = item.end
             children.append(child)
-            startItem = items[i]
-            child.startChromId = child.endChromId = startItem.chromId
-            child.startBase = startItem.start
-            child.endBase = startItem.end
-            child.startFileOffset = nextOffset
-            oneSize = 1
-            for j in range(i + 1, itemCount):
-                nextOffset = items[j].offset
-                if nextOffset != child.startFileOffset:
-                    break
-                oneSize += 1
-            else:
-                nextOffset = endFileOffset
-            child.endFileOffset = nextOffset
-            for item in items[i + 1 : i + oneSize]:
-                child.extend_bounds(item.chromId, item.start, item.chromId, item.end)
-            i += oneSize
-        levelCount = 1
+        if not children:
+            return []
+        children[-1].endFileOffset = endFileOffset
+
+        levels = []
         while True:
             parents = []
-            slotsUsed = blockSize
-            for child in children:
-                if slotsUsed >= blockSize:
-                    slotsUsed = 1
-                    parent = _RTreeNode()
-                    parent.parent = child.parent
-                    parent.startChromId = child.startChromId
-                    parent.startBase = child.startBase
-                    parent.endChromId = child.endChromId
-                    parent.endBase = child.endBase
-                    parent.startFileOffset = child.startFileOffset
-                    parent.endFileOffset = child.endFileOffset
-                    parents.append(parent)
-                else:
-                    slotsUsed += 1
+            for i in range(0, len(children), blockSize):
+                parent = _RTreeNode()
+                parent.children = children[i : i + blockSize]
+                first = parent.children[0]
+                parent.startChromId = first.startChromId
+                parent.startBase = first.startBase
+                parent.endChromId = first.endChromId
+                parent.endBase = first.endBase
+                for child in parent.children[1:]:
                     parent.extend_bounds(
                         child.startChromId,
                         child.startBase,
                         child.endChromId,
                         child.endBase,
                     )
-                parent.children.append(child)
-                child.parent = parent
-            levelCount += 1
+                parents.append(parent)
+            levels.append(parents)
             if len(parents) == 1:
-                break
+                return levels
             children = parents
-        return parent, levelCount
 
-    def rWriteLeaves(self, itemsPerSlot, lNodeSize, tree, curLevel, leafLevel, output):
-        formatter_leaf = self.formatter_leaf
-        if curLevel == leafLevel:
-            isLeaf = True
-            data = self.formatter_node.pack(isLeaf, len(tree.children))
-            output.write(data)
-            for child in tree.children:
-                data = formatter_leaf.pack(
+    def _write_level(self, nodes, blockSize, childSize, output):
+        """Write one complete level. Leaf entries point into the data section."""
+        isLeaf = childSize is None
+        nodeSize = self.formatter_node.size + self.formatter_nonleaf.size * blockSize
+        nextLevel = output.tell() + len(nodes) * nodeSize
+        offset = nextLevel
+        for node in nodes:
+            output.write(self.formatter_node.pack(isLeaf, len(node.children)))
+            for child in node.children:
+                bounds = (
                     child.startChromId,
                     child.startBase,
                     child.endChromId,
                     child.endBase,
-                    child.startFileOffset,
-                    child.endFileOffset - child.startFileOffset,
                 )
+                if isLeaf:
+                    start = child.startFileOffset
+                    size = child.endFileOffset - start
+                    data = self.formatter_leaf.pack(*bounds, start, size)
+                else:
+                    data = self.formatter_nonleaf.pack(*bounds, offset)
+                    offset += childSize
                 output.write(data)
+            # bedToBigBed uses non-leaf padding even for the last leaf.
+            # See https://github.com/ucscGenomeBrowser/kent/issues/76.
             output.write(
-                bytes((itemsPerSlot - len(tree.children)) * self.formatter_nonleaf.size)
+                bytes((blockSize - len(node.children)) * self.formatter_nonleaf.size)
             )
-            # self.formatter_leaf.size seems more reasonable here, but this is
-            # what bedToBigBed has here. See also
-            # https://github.com/ucscGenomeBrowser/kent/issues/76.
-        else:
-            for child in tree.children:
-                self.rWriteLeaves(
-                    itemsPerSlot, lNodeSize, child, curLevel + 1, leafLevel, output
-                )
-
-    def rWriteIndexLevel(
-        self, parent, blockSize, childNodeSize, curLevel, destLevel, offset, output
-    ):
-        previous_offset = offset
-        formatter_nonleaf = self.formatter_nonleaf
-        if curLevel == destLevel:
-            isLeaf = False
-            data = self.formatter_node.pack(isLeaf, len(parent.children))
-            output.write(data)
-            for child in parent.children:
-                data = formatter_nonleaf.pack(
-                    child.startChromId,
-                    child.startBase,
-                    child.endChromId,
-                    child.endBase,
-                    offset,
-                )
-                output.write(data)
-                offset += childNodeSize
-            output.write(
-                bytes((blockSize - len(parent.children)) * self.formatter_nonleaf.size)
-            )
-        else:
-            for child in parent.children:
-                offset = self.rWriteIndexLevel(
-                    child,
-                    blockSize,
-                    childNodeSize,
-                    curLevel + 1,
-                    destLevel,
-                    offset,
-                    output,
-                )
-        position = output.tell()
-        if position != previous_offset:
+        if not isLeaf and output.tell() != nextLevel:
             raise RuntimeError(
-                f"Internal error: offset mismatch ({position} vs {previous_offset})"
+                f"Internal error: offset mismatch ({output.tell()} vs {nextLevel})"
             )
-        return offset
 
     def write(self, items, blockSize, itemsPerSlot, endFileOffset, output):
-        tree = self.rTreeFromChromRangeArray(blockSize, items, endFileOffset)
-        if tree is None:
-            # As UCSC does for empty input, write the header with zero
-            # bounds, and no nodes.
-            bounds = (0, 0, 0, 0)
-        else:
-            root, levelCount = tree
+        levels = self._build_levels(blockSize, items, endFileOffset)
+        if levels:
+            root = levels[-1][0]
             bounds = (root.startChromId, root.startBase, root.endChromId, root.endBase)
+        else:
+            # As UCSC does for empty input, write zero bounds and no nodes.
+            bounds = (0, 0, 0, 0)
         data = self.formatter_header.pack(
             _RTreeFormatter.signature,
             blockSize,
@@ -2148,20 +2090,15 @@ class _RTreeFormatter:
         )
         output.write(data)
 
-        if tree is None:
-            return
-
-        levelSizes = np.zeros(levelCount, int)
-        root.calcLevelSizes(levelSizes, level=0)
-        size = self.formatter_node.size + self.formatter_nonleaf.size * blockSize
-        levelOffset = output.tell()
-        for i in range(levelCount - 2):
-            levelOffset += levelSizes[i] * size
-            if i == levelCount - 3:
-                size = self.formatter_node.size + self.formatter_leaf.size * blockSize
-            self.rWriteIndexLevel(root, blockSize, size, 0, i, levelOffset, output)
-        leafLevel = levelCount - 2
-        self.rWriteLeaves(blockSize, size, root, 0, leafLevel, output)
+        # Write parents first. Their first child begins immediately after
+        # the complete parent level, even when it spans several nodes.
+        for i in reversed(range(len(levels))):
+            if i == 0:
+                childSize = None
+            else:
+                entry = self.formatter_leaf if i == 1 else self.formatter_nonleaf
+                childSize = self.formatter_node.size + entry.size * blockSize
+            self._write_level(levels[i], blockSize, childSize, output)
 
 
 class _BPlusTreeFormatter:
