@@ -273,6 +273,8 @@ class AlignmentWriter(bigbed.AlignmentWriter):
             # Keep one query start for the zero-width BED block.
             qStart = qEnd = coordinates[1, 0]
             qStarts = np.array([qStart])
+        elif not blocks.sizes:
+            raise ValueError("No block of positive size")
         else:
             qStarts = np.array(blocks.qStarts)
             qStart, qEnd = qStarts[0], blocks.qEnd

@@ -320,6 +320,8 @@ match	mis- 	rep. 	N's	Q gap	Q gap	T gap	T gap	strand	Q        	Q   	Q    	Q  	T 
         blocks = _PslBlocks(
             alignment, coordinates, target, query, dnax, self.mask, self.wildcard
         )
+        if not blocks.sizes:
+            raise ValueError("No block of positive size")
         tStart, tEnd = blocks.tStarts[0], blocks.tEnd
         qStart, qEnd = blocks.qStarts[0], blocks.qEnd
         if strand == "-":
