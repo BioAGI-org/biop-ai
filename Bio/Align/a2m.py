@@ -98,7 +98,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             elif c == "." or c.islower():
                 state += "I"  # Insertion state
             else:
-                raise ValueError("Unexpected letter '%s' in alignment" % c)
+                raise ValueError(f"Unexpected letter '{c}' in alignment")
         for name, line in zip(names[1:], lines[1:]):
             for column, (c, m) in enumerate(zip(line, state), 1):
                 if m == "D":  # Match/deletion state
@@ -116,7 +116,7 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                             f"found '{c}'"
                         )
                 else:
-                    raise ValueError("Unexpected letter '%s' in alignment" % c)
+                    raise ValueError(f"Unexpected letter '{c}' in alignment")
         for i, line in enumerate(lines):
             lines[i] = line.upper().replace(".", "-").encode()
         seqdata, coordinates = Alignment.parse_printed_alignment(lines)

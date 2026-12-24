@@ -1380,7 +1380,11 @@ class TestBlastMalformedInput(unittest.TestCase):
                     mock.patch("time.sleep"),
                 ):
                     stream = qblast(
-                        "blastn", "nt", "ACGT", url_base=url_base, password="secret"
+                        "blastn",
+                        "nt",
+                        "ACGT",
+                        url_base=url_base,
+                        password="secret",  # noqa: S106
                     )
                 self.assertEqual(stream.read(), expected)
                 # Both the submit and the poll request went through the opener.
