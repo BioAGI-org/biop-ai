@@ -380,6 +380,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
         if blockSize < 2:
             # The B+ and R tree builders never finish with one item per block.
             raise ValueError("blockSize must be at least 2")
+        if itemsPerSlot < 1:
+            raise ValueError("itemsPerSlot must be at least 1")
         super().__init__(target)
         self.bedN = bedN
         self.declaration = declaration
@@ -670,6 +672,8 @@ class AlignmentWriter(interfaces.AlignmentWriter):
                 # BED12 stores a point as one block of size zero.
                 aligned[0] = True
             blockSizes = steps.max(0)[aligned]
+            if blockSizes.size == 0:
+                raise ValueError("Cannot write a bigBed record with no aligned blocks")
             row.append(str(len(blockSizes)))
             if bedN > 10:
                 row.append(",".join(map(str, blockSizes)) + ",")

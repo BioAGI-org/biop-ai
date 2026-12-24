@@ -206,6 +206,28 @@ class TestBinaryWriting(unittest.TestCase):
                 out.seek(offset + 2)
                 self.assertEqual(int.from_bytes(out.read(2), sys.byteorder), count)
 
+    def test_items_per_slot(self):
+        """Reject invalid slot sizes before consuming input or writing a header."""
+        for fmt in ("bigbed", "bigmaf"):
+            for size in (0, -1):
+                with self.subTest(fmt=fmt, size=size), tempfile.TemporaryFile() as out:
+                    records = iter([self.make_alignment(10)])
+                    with self.assertRaisesRegex(ValueError, "itemsPerSlot"):
+                        Align.write(
+                            records, out, fmt, targets=[self.target], itemsPerSlot=size
+                        )
+                    self.assertEqual(out.tell(), 0)
+                    self.assertEqual(next(records).target.id, self.target.id)
+
+    def test_no_bed_blocks(self):
+        """Do not emit empty BED12 block lists that cannot be read back."""
+        alignment = Align.Alignment(
+            [self.target, self.query], np.array([[10, 14], [0, 0]])
+        )
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "no aligned blocks"):
+                Align.write(alignment, out, "bigbed", bedN=12, targets=[self.target])
+
     def test_block_size(self):
         """bigMaf passes blockSize on; one would never finish the index."""
         for fmt in ("bigbed", "bigmaf"):
