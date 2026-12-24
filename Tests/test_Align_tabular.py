@@ -4,6 +4,7 @@
 # license.  Please see the LICENSE file that should have been included
 # as part of this package.
 """Tests for Bio.Align.tabular module."""
+
 import unittest
 from tempfile import NamedTemporaryFile
 
@@ -5894,8 +5895,7 @@ class TestBlast(unittest.TestCase):
     def test_query_seq_unsupported_program(self):
         import io
 
-        stream = io.StringIO(
-            """\
+        stream = io.StringIO("""\
 # BLASTN 2.2.26+
 # Query: q1
 # Database: db
@@ -5903,8 +5903,7 @@ class TestBlast(unittest.TestCase):
 # 1 hits found
 q1\ts1\tACGT
 # BLAST processed 1 queries
-"""
-        )
+""")
         alignments = Align.parse(stream, "tabular")
         with self.assertRaisesRegex(NotImplementedError, "BLASTN"):
             next(alignments)

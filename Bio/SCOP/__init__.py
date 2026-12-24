@@ -390,13 +390,13 @@ class Scop:
         cur = self.db_handle.cursor()
 
         if sid:
-            cur.execute("SELECT sunid FROM cla WHERE sid=%s", sid)
+            cur.execute("SELECT sunid FROM cla WHERE sid=%s", (sid,))
             res = cur.fetchone()
             if res is None:
                 return None
             sunid = res[0]
 
-        cur.execute("SELECT * FROM des WHERE sunid=%s", sunid)
+        cur.execute("SELECT * FROM des WHERE sunid=%s", (sunid,))
         data = cur.fetchone()
 
         if data is not None:
@@ -406,7 +406,7 @@ class Scop:
             if data[1] != "px":
                 n = Node(scop=self)
 
-                cur.execute("SELECT child FROM hie WHERE parent=%s", sunid)
+                cur.execute("SELECT child FROM hie WHERE parent=%s", (sunid,))
                 children = []
                 for c in cur.fetchall():
                     children.append(c[0])
@@ -414,7 +414,7 @@ class Scop:
             else:
                 n = Domain(scop=self)
                 cur.execute(
-                    "select sid, residues, pdbid from cla where sunid=%s", sunid
+                    "select sid, residues, pdbid from cla where sunid=%s", (sunid,)
                 )
 
                 n.sid, n.residues, pdbid = cur.fetchone()
@@ -425,7 +425,7 @@ class Scop:
             n.sunid, n.type, n.sccs, n.description = data
 
             if data[1] != "ro":
-                cur.execute("SELECT parent FROM hie WHERE child=%s", sunid)
+                cur.execute("SELECT parent FROM hie WHERE child=%s", (sunid,))
                 n.parent = cur.fetchone()[0]
 
             n.sunid = int(n.sunid)
@@ -438,9 +438,9 @@ class Scop:
             return None
 
         cur = self.db_handle.cursor()
-        cur.execute(
-            "SELECT " + type + " from cla WHERE " + node.type + "=%s", (node.sunid)
-        )
+        # One row per domain under node, all with the same ascendent
+        sql = f"SELECT {type} from cla WHERE {node.type}=%s LIMIT 1"  # noqa: S608
+        cur.execute(sql, (node.sunid,))
         result = cur.fetchone()
         if result is not None:
             return self.getNodeBySunid(result[0])
@@ -469,9 +469,10 @@ class Scop:
 
         if type != "px":
             cur.execute(
-                "SELECT DISTINCT des.sunid,des.type,des.sccs,description FROM "
-                "cla,des WHERE cla." + node.type + "=%s AND cla." + type + "=des.sunid",
-                (node.sunid),
+                "SELECT DISTINCT des.sunid,des.type,des.sccs,description "  # noqa: S608
+                "FROM cla,des "
+                "WHERE cla." + node.type + "=%s AND cla." + type + "=des.sunid",
+                (node.sunid,),
             )
             data = cur.fetchall()
             for d in data:
@@ -481,10 +482,10 @@ class Scop:
                     n.sunid = int(n.sunid)
                     self._sunidDict[n.sunid] = n
 
-                    cur.execute("SELECT parent FROM hie WHERE child=%s", n.sunid)
+                    cur.execute("SELECT parent FROM hie WHERE child=%s", (n.sunid,))
                     n.parent = cur.fetchone()[0]
 
-                    cur.execute("SELECT child FROM hie WHERE parent=%s", n.sunid)
+                    cur.execute("SELECT child FROM hie WHERE parent=%s", (n.sunid,))
                     children = []
                     for c in cur.fetchall():
                         children.append(c[0])
@@ -496,7 +497,7 @@ class Scop:
             cur.execute(
                 "SELECT cla.sunid,sid,pdbid,residues,cla.sccs,type,description,sp "
                 "FROM cla,des where cla.sunid=des.sunid and cla." + node.type + "=%s",
-                node.sunid,
+                (node.sunid,),
             )
 
             data = cur.fetchall()
@@ -535,7 +536,7 @@ class Scop:
 
         for p in self._sunidDict.values():
             for c in p.children:
-                cur.execute(f"INSERT INTO hie VALUES ({p.sunid},{c.sunid})")
+                cur.execute("INSERT INTO hie VALUES (%s,%s)", (p.sunid, c.sunid))
 
     def write_cla_sql(self, handle):
         """Write CLA data to SQL database."""
@@ -556,7 +557,7 @@ class Scop:
                     n.sunid,
                     n.sid,
                     c.residues.pdbid,
-                    c.residues,
+                    str(c.residues),
                     n.sccs,
                     n.getAscendent("cl").sunid,
                     n.getAscendent("cf").sunid,
@@ -907,7 +908,7 @@ class Astral:
         database (which can be created with writeToSQL(...).
         """
         cur = self.db_handle.cursor()
-        cur.execute("SELECT sid FROM astral WHERE " + column + "=1")
+        cur.execute("SELECT sid FROM astral WHERE " + column + "=1")  # noqa: S608
         data = cur.fetchall()
         data = [self.scop.getDomainBySid(x[0]) for x in data]
 
@@ -919,7 +920,7 @@ class Astral:
             return self.fasta_dict[domain].seq
         else:
             cur = self.db_handle.cursor()
-            cur.execute("SELECT seq FROM astral WHERE sid=%s", domain)
+            cur.execute("SELECT seq FROM astral WHERE sid=%s", (domain,))
             return Seq(cur.fetchone()[0])
 
     def getSeq(self, domain):
@@ -960,20 +961,25 @@ class Astral:
         for dom in self.fasta_dict:
             cur.execute(
                 "INSERT INTO astral (sid,seq) values (%s,%s)",
-                (dom, self.fasta_dict[dom].seq),
+                (dom, str(self.fasta_dict[dom].seq)),
             )
 
         for i in astralBibIds:
             cur.execute("ALTER TABLE astral ADD (id" + str(i) + " TINYINT)")
 
             for d in self.domainsClusteredById(i):
-                cur.execute("UPDATE astral SET id" + str(i) + "=1  WHERE sid=%s", d.sid)
+                cur.execute(
+                    "UPDATE astral SET id" + str(i) + "=1  WHERE sid=%s",  # noqa: S608
+                    (d.sid,),
+                )
 
         for ev in astralEvs:
             cur.execute("ALTER TABLE astral ADD (" + astralEv_to_sql[ev] + " TINYINT)")
 
             for d in self.domainsClusteredByEv(ev):
                 cur.execute(
-                    "UPDATE astral SET " + astralEv_to_sql[ev] + "=1  WHERE sid=%s",
-                    d.sid,
+                    "UPDATE astral SET "  # noqa: S608
+                    + astralEv_to_sql[ev]
+                    + "=1  WHERE sid=%s",
+                    (d.sid,),
                 )
