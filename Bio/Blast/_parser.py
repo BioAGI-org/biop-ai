@@ -384,7 +384,7 @@ class XMLHandler:
                 "'http://www.ncbi.nlm.nih.gov', "
                 f"found {localname!r} in namespace {uri!r}"
             )
-        key = "%s schemaLocation" % XMLHandler.schema_namespace
+        key = f"{XMLHandler.schema_namespace} schemaLocation"
         domain, url = attributes[key].split()
         if domain != "http://www.ncbi.nlm.nih.gov":
             raise ValueError(
@@ -766,7 +766,7 @@ class XMLHandler:
             target.features.append(feature)
             target.seq = Seq(target_seq_data, target_length)
         else:
-            raise RuntimeError("Unexpected program name '%s'" % program)
+            raise RuntimeError(f"Unexpected program name '{program}'")
 
     def _end_hsp(self, name):
         self._check_no_text(name, end=True)
@@ -916,7 +916,7 @@ class XMLHandler:
         """
         method = self._end_methods.get(name)
         if method is None:
-            raise ValueError("Failed to find method for %s" % name)
+            raise ValueError(f"Failed to find method for {name}")
         method(self, name)
 
     def _characterDataHandler(self, characters):

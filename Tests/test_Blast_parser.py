@@ -14815,7 +14815,7 @@ class TestPSIBlast(unittest.TestCase):
         self.assertEqual(record.num, 1)
         self.assertEqual(
             repr(record),
-            "<Bio.Blast.Record query.id='%s'; 2 hits>" % record.query.id,
+            f"<Bio.Blast.Record query.id='{record.query.id}'; 2 hits>",
         )
         self.assertIsInstance(record.query, SeqRecord)
         if xml2:
@@ -15626,7 +15626,11 @@ class TestBlastMalformedInput(unittest.TestCase):
                     mock.patch("time.sleep"),
                 ):
                     stream = qblast(
-                        "blastn", "nt", "ACGT", url_base=url_base, password="secret"
+                        "blastn",
+                        "nt",
+                        "ACGT",
+                        url_base=url_base,
+                        password="secret",  # noqa: S106
                     )
                 self.assertEqual(stream.read(), expected)
                 # Both the submit and the poll request went through the opener.

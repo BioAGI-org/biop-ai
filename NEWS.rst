@@ -52,8 +52,60 @@ What has **not** changed:
 The distribution name on PyPI is ``biopaithon`` rather than ``biopython``,
 and the default branch is now ``main`` rather than ``master``.
 
-(In progress, not yet released): biop-ai 1.89
+(In progress, not yet released): biop-ai 1.90
 =============================================
+
+``Bio.SCOP`` can now read SCOP and ASTRAL data back from a MySQL database with
+the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every
+lookup passed its value to the driver bare rather than in a tuple, which only
+pymysql accepted, and the CLA and ASTRAL tables stored ``Residues`` and
+``Seq`` objects that mysql.connector cannot convert. Looking up the ancestor
+of a node above the domain level also failed with mysql.connector.
+
+``BioSQL``: with the bioperl-db PostgreSQL rules present, the duplicate check
+in ``load()`` now compares the identifier the loader will store: the GI number
+as text, or the record id when there is no GI. Since 1.89 an integer GI made
+PostgreSQL fail with "operator does not exist". A record with no GI was
+compared with the text "None", so it could miss a real duplicate or match an
+unrelated record.
+
+The bigBed, bigPsl and bigMaf writers in ``Bio.Align`` no longer change the
+alignments passed to them. The bigMaf writer used to rename the reference
+sequence of each alignment it wrote, so writing the same alignments twice
+failed. The writers now also accept a single alignment or a one-pass
+iterator, taking the chromosome sizes from the ``targets`` argument, and
+raise ``ValueError`` if no chromosome sizes are given. The bigPsl writer no
+longer ignores its ``extraIndex`` argument, and the bigMaf writer no longer
+ignores ``blockSize`` and ``itemsPerSlot``. ``Align.write`` now returns the
+number of records written for all three formats. The bigMaf writer raises
+``ValueError`` if the blocks name more than one reference genome, or if
+there are no blocks. The bigMaf reader now gives every target the reference
+prefix (for example ``hg19.chr2``), not only the first.
+
+17 December 2026: biop-ai 1.89
+==============================
+
+biop-ai 1.89 is Biopython 1.89 plus the fork's own changes since 1.88. It
+supports Python 3.10 to 3.14, including the free-threaded build of Python
+3.14. Most of the fork's changes in this release come from a security audit of
+the whole code base. Crafted or truncated files that used to make a parser
+hang, exhaust memory, crash the interpreter or read or write outside its
+buffers now raise ``ValueError`` or are handled correctly. The audit also
+fixed many smaller bugs, listed below by module. One of the fixes, for a heap
+overflow in the ``.2bit`` reader, is published as security advisory
+GHSA-3x22-f6hm-9q2q. Upgrade if you read ``.2bit`` files from untrusted
+sources.
+
+biop-ai now includes upstream Biopython 1.89 (``biopython-189``, ``ae2566ef7``).
+Two differences from the upstream 1.89 section below are worth noting. First,
+upstream's stricter ``Bio.SeqIO.TwoBitIO`` checks (which raise ``ValueError``
+for any N or mask block starting or ending past the sequence length) were not
+taken; biop-ai keeps its warn-and-clip behaviour for out-of-range blocks while
+still rejecting 32-bit wraparound with ``ValueError`` (see the twobit entry
+below). Second, two SQL placeholder regressions introduced by upstream 1.89's
+parameterization changes (quoted ``'%s'`` in ``BioSQL.BioSeqDatabase.load()``
+under PostgreSQL rules and SQLite ``(?,?)`` in ``Bio.SCOP.Scop.write_hie_sql()``)
+are fixed here.
 
 A security audit of the code base (a Gemini review of the whole repository,
 with each finding reproduced independently before it was fixed) found many
@@ -3715,26 +3767,37 @@ how to fetch and read the same structure as mmCIF instead. See
 Additionally, a number of small bugs and typos have been fixed with additions
 to the test suite and type annotations.
 
-(In progress, not yet released): Biopython 1.89
-===============================================
+16 December 2026: Biopython 1.89
+================================
 
-This release of Biopython supports Python 3.10, 3.11, 3.12, 3.13, 3.14 and the
-Python 3.15 release candidate. It has also been tested on PyPy3.10 v7.3.19, as
-well as Python 3.11+ on Windows for ARM64. Python 3.10 is approaching end of
-life, our support for it is now deprecated.
+This release of Biopython supports Python 3.10, 3.11, 3.12, 3.13, 3.14 and
+3.15. It has also been tested on PyPy3.10 v7.3.19, as well as Python 3.11+ on
+Windows for ARM64. Python 3.10 is approaching end of life, our support for it
+is now deprecated.
 
-* ``Bio.PDB.PDBIO`` now raises ``PDBIOException`` when writing a modern residue
-  name longer than the legacy PDB format three character limit.
+This includes several security fixes including preventing SQL injections (eg
+in our BioSQL duplicate check when using PostgreSQL with optional rules), and
+stricter parsing of the Binary CIF and 2bit (TwoBit) file formats. Thank you
+to Dan Bolser and others for their private reports.
+
+``Bio.PDB.PDBIO`` now raises ``PDBIOException`` when writing a modern residue
+name longer than the legacy PDB format three character limit.
 
 The Clustal parsers in ``Bio.AlignIO`` and ``Bio.Align`` now accept files whose
 header line starts with ``CLUSTALW`` as a single word, as written by some tools.
 
+Additionally, a number of small bugs, compiler warnings, and typos have been
+fixed with additions to the test suite annotations.
+
 Many thanks to the Biopython developers and community for making this release
 possible, especially the following contributors:
 
+- Andrew Dalke
 - Brandon Mokrytzki (first contribution)
+- Michiel de Hoon
 - Mohit Arvind Khakharia (first contribution)
 - Peter Cock
+- Prakrith Vijey (first contribution)
 - Yuxuan Luo (first contribution)
 
 6 August 2026: Biopython 1.88

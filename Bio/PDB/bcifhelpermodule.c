@@ -198,10 +198,11 @@ native_type_code(const char *format)
 }
 
 static PyObject *
-integer_unpack(PyObject *self, PyObject *args)
+integer_unpack(PyObject *Py_UNUSED(self), PyObject *args)
 {
     PyObject *in = NULL;
     PyObject *out = NULL;
+    PyObject *result = NULL;
 
     if (!PyArg_ParseTuple(args, "OO", &in, &out)) {
         return NULL;
@@ -291,7 +292,7 @@ integer_unpack(PyObject *self, PyObject *args)
     }
     else {
         PyErr_Format(PyExc_ValueError,
-            "Unexpected buffer format: %s",
+            "Unexpected input buffer format: %s",
             in_view.format);
         goto exit;
     }
@@ -306,28 +307,28 @@ integer_unpack(PyObject *self, PyObject *args)
         else {
             PyErr_SetString(PyExc_ValueError, "Output buffer is too large.");
         }
+        goto exit;
     }
+
+    result = Py_None;
+    Py_INCREF(Py_None);
 
 exit:
     PyBuffer_Release(&in_view);
     PyBuffer_Release(&out_view);
-    if (PyErr_Occurred()) {
-        return NULL;
-    }
-    Py_RETURN_NONE;
+    return result;
 }
 
 static PyMethodDef IntegerUnpackMethods[] = {
     {"integer_unpack", integer_unpack, METH_VARARGS, NULL},
-    {NULL, NULL, 0, NULL}
+    {NULL, NULL, 0, NULL}  /* Sentinel */
 };
 
 static struct PyModuleDef moduledef = {
     PyModuleDef_HEAD_INIT,
-    "_bcif_helper",
-    NULL,
-    -1,
-    IntegerUnpackMethods
+    .m_name = "_bcif_helper",
+    .m_size = -1,
+    .m_methods = IntegerUnpackMethods,
 };
 
 PyMODINIT_FUNC
