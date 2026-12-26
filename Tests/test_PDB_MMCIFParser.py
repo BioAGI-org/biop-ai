@@ -568,12 +568,11 @@ class SharedParserTests(unittest.TestCase):
             }
             with self.subTest(parser=parser_class.__name__):
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    structures = list(
-                        pool.map(
-                            lambda item: parser.get_structure(str(item[0]), item[1]),
-                            inputs,
-                        )
-                    )
+                    futures = [
+                        pool.submit(parser.get_structure, str(i), path)
+                        for i, path in inputs
+                    ]
+                    structures = [future.result() for future in futures]
                 for i, structure in enumerate(structures):
                     self.assertEqual(structure.id, str(i))
                     self.assertEqual(
