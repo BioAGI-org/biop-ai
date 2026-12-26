@@ -128,6 +128,17 @@ class TestBigMaf(unittest.TestCase):
 
 
 class TestBigPsl(unittest.TestCase):
+    def test_no_aligned_block(self):
+        """A gap in each row is not a zero-width point or a PSL block."""
+        target = SeqRecord(Seq(None, length=20), id="chr1")
+        query = SeqRecord(Seq(None, length=10), id="query")
+        coordinates = np.array([[0, 6, 6], [0, 0, 4]])
+        alignment = Alignment([target, query], coordinates)
+        with self.assertRaisesRegex(ValueError, "No block of positive size"):
+            format(alignment, "psl")
+        with self.assertRaisesRegex(ValueError, "No block of positive size"):
+            Align.write(alignment, BytesIO(), "bigpsl", targets=[target])
+
     def test_writing_mixed_step_sizes(self):
         """Blocks are all nucleotide-nucleotide or all translated."""
         target = SeqRecord(Seq(None, length=100), id="chr1")
