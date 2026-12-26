@@ -1698,7 +1698,7 @@ class OriginWrappingTest(unittest.TestCase):
             end=400,
             tracklines=False,
         )
-        gdd.write(os.path.join("Graphics", "GD_origin_wrapping.pdf"), "pdf")
+        gdd.write(str(support.DATA / "Graphics" / "GD_origin_wrapping.pdf"), "pdf")
         gdd.draw(
             format="circular",
             pagesize=(15 * cm, 15 * cm),
@@ -1707,7 +1707,7 @@ class OriginWrappingTest(unittest.TestCase):
             tracklines=False,
             circle_core=0.5,
         )
-        gdd.write(os.path.join("Graphics", "GD_origin_wrapping_c.pdf"), "pdf")
+        gdd.write(str(support.DATA / "Graphics" / "GD_origin_wrapping_c.pdf"), "pdf")
 
     def test_origin_wrapping_partial_window(self):
         """Draw only the visible half when a partial window includes one side of the origin."""
