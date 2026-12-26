@@ -414,9 +414,7 @@ SEs for parameters:
   0.01000      nan  0.03000
 
 rate:   0.95611  0.98294  0.99967
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results, num_params = parse_basics(lines, {})
         params = parse_parameters(lines, results, num_params)["parameters"]
         self.assertEqual(params["parameter list"], "0.10000  0.20000  0.30000")
@@ -431,9 +429,7 @@ lnL(ntime:  3  np:  3):   -100.000000      +0.000000
 SEs for parameters:
 
   0.01000  0.02000  0.03000
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results, num_params = parse_basics(lines, {})
         params = parse_parameters(lines, results, num_params)["parameters"]
         self.assertEqual(params["SEs"], "0.01000  0.02000  0.03000")
@@ -446,9 +442,7 @@ lnL(ntime:  3  np:  3):   -100.000000      +0.000000
   0.10000  0.20000  0.30000
 SEs for parameters:
 rate:   0.95611  0.98294  0.99967
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results, num_params = parse_basics(lines, {})
         params = parse_parameters(lines, results, num_params)["parameters"]
         self.assertNotIn("SEs", params)
@@ -464,9 +458,7 @@ lnL(ntime:  3  np:  3):   -100.000000      +0.000000
    4..1     4..2     4..3
 SEs for parameters:
   0.01000  0.02000  0.03000
-""".splitlines(
-            True
-        )
+""".splitlines(True)
         results, num_params = parse_basics(lines, {})
         params = parse_parameters(lines, results, num_params)["parameters"]
         self.assertNotIn("parameter list", params)
