@@ -13,6 +13,7 @@ __all__ = [
     "read",
 ]
 
+import inspect
 import os
 import string
 
@@ -21,17 +22,90 @@ import numpy as np
 from Bio.Align.substitution_matrices import _arraycore
 from Bio.File import as_handle
 
+# The elements in the results of these numpy functions do not correspond to
+# letters, even if there happen to be as many of them.
+_position_functions = frozenset((np.gradient, np.roll, np.unique))
 
-def _is_alphabet_aligned(shape, alphabet):
+
+def _keeps_alphabet(shape, alphabet, *sources):
+    """Check if a result calculated from arrays labelled by alphabet is too.
+
+    Arguments:
+     - shape - the shape of the result;
+     - alphabet - the alphabet of the arrays it was calculated from, or None;
+     - sources - the shapes of the arrays it was calculated from.
+
+    Every axis of the result must have one entry for each letter. The one
+    exception is a vector turned into a single row or column, such as
+    ``background[:, None]``, as used to calculate an outer product. A single
+    row or column of a matrix does not qualify, as looking up a letter along
+    its short axis would silently return the score of another letter.
+    """
     if alphabet is None:
         return False
-    length = len(alphabet)
-    return shape in (
-        (length,),
-        (length, length),
-        (length, 1),
-        (1, length),
+    n = len(alphabet)
+    if shape in ((n,), (n, n)):
+        return True
+    return shape in ((n, 1), (1, n)) and (n, n) not in sources
+
+
+def _drop_label(result):
+    """Replace each Array not labelled by its alphabet by a plain numpy array.
+
+    Its alphabet is None, or, if numpy changed the shape after creating the
+    Array (as ``view`` does for a data type of another size), does not fit.
+    """
+    if isinstance(result, Array):
+        if not _keeps_alphabet(result.shape, result.alphabet):
+            return result.view(np.ndarray)
+    elif isinstance(result, (list, tuple)):
+        items = [_drop_label(item) for item in result]
+        if any(new is not old for new, old in zip(items, result)):
+            if hasattr(result, "_make"):  # namedtuple
+                return result._make(items)
+            return type(result)(items)
+    return result
+
+
+def _as_plain(value):
+    """Return a plain numpy array if value is an Array, otherwise value."""
+    return value.view(np.ndarray) if isinstance(value, Array) else value
+
+
+def _wrap_method(name):
+    """Wrap a numpy method that may return an array of a different shape.
+
+    These methods are implemented in C, and create the Array they return
+    without calling __array_function__ or __array_ufunc__.
+    """
+    method = getattr(np.ndarray, name)
+
+    def wrapper(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        if self.alphabet is None:
+            return result
+        return _drop_label(result)
+
+    wrapper.__name__ = name
+    wrapper.__qualname__ = f"Array.{name}"
+    wrapper.__doc__ = (
+        f"Call numpy.ndarray.{name}; if letters do not apply, return a plain array."
     )
+    return wrapper
+
+
+# These numpy functions calculate order statistics by sorting the data, so
+# their intermediate results are not in the order of the alphabet.
+_order_statistics = frozenset(
+    (
+        np.median,
+        np.nanmedian,
+        np.percentile,
+        np.nanpercentile,
+        np.quantile,
+        np.nanquantile,
+    )
+)
 
 
 class Array(_arraycore.Array):
@@ -185,7 +259,10 @@ class Array(_arraycore.Array):
             # None, or plain numpy array
             pass
         else:
-            if _is_alphabet_aligned(self.shape, alphabet):
+            # If the alphabet does not fit, leave it unset. Python does not
+            # allow us to change the type of self here, so the methods below
+            # replace such an Array by a plain numpy array.
+            if _keeps_alphabet(self.shape, alphabet, obj.shape):
                 self.alphabet = alphabet
 
     def _convert_key(self, key):
@@ -211,9 +288,20 @@ class Array(_arraycore.Array):
         value = np.ndarray.__getitem__(self, key)
         if value.ndim == 0:
             return value.item()
-        if not _is_alphabet_aligned(value.shape, self.alphabet):
-            return np.asarray(value)
+        if value.alphabet is None or self._is_matrix_mask(key):
+            return value.view(np.ndarray)
         return value.view(Array)
+
+    def _is_matrix_mask(self, key):
+        # The number of elements selected by a boolean matrix may happen to be
+        # equal to the number of letters, but they do not correspond to them.
+        if self.ndim != 2:
+            return False
+        if isinstance(key, tuple) and len(key) == 1:
+            key = key[0]
+        return isinstance(key, (list, np.ndarray)) and (
+            np.ndim(key) == 2 and np.asarray(key).dtype == bool
+        )
 
     def __setitem__(self, key, value):
         key = self._convert_key(key)
@@ -233,54 +321,105 @@ class Array(_arraycore.Array):
                     raise ValueError("alphabets are inconsistent")
         return np.ndarray.__array_prepare__(self, out_arr, context)
 
-    def __array_wrap__(self, out_arr, context=None):
+    def __array_wrap__(self, out_arr, context=None, return_scalar=False):
+        # numpy 2.0 and later provide return_scalar, and warn if we do not take it
+        if out_arr.ndim == 0:
+            return out_arr[()] if return_scalar else np.asarray(out_arr)
         if len(out_arr) == 1:
             return out_arr[0]
         return np.ndarray.__array_wrap__(self, out_arr, context)
 
+    argmax = _wrap_method("argmax")
+    argmin = _wrap_method("argmin")
+    argpartition = _wrap_method("argpartition")
+    argsort = _wrap_method("argsort")
+    choose = _wrap_method("choose")
+    cumprod = _wrap_method("cumprod")
+    cumsum = _wrap_method("cumsum")
+    diagonal = _wrap_method("diagonal")
+    dot = _wrap_method("dot")
+    getfield = _wrap_method("getfield")
+    repeat = _wrap_method("repeat")
+    reshape = _wrap_method("reshape")
+    searchsorted = _wrap_method("searchsorted")
+    squeeze = _wrap_method("squeeze")
+    trace = _wrap_method("trace")
+    view = _wrap_method("view")
+
     def flatten(self, order="C"):
-        """Return a flattened plain numpy array."""
-        return self.view(np.ndarray).flatten(order)
+        """Return a flattened copy; for a matrix, this is a plain numpy array."""
+        return _drop_label(np.ndarray.flatten(self, order))
 
     def ravel(self, order="C"):
-        """Return a raveled plain numpy array."""
-        return self.view(np.ndarray).ravel(order)
+        """Return a flattened array; for a matrix, this is a plain numpy array."""
+        return _drop_label(np.ndarray.ravel(self, order))
+
+    def take(self, indices, axis=None, out=None, mode="raise"):
+        """Return the elements at the given indices along the given axis."""
+        array = self
+        if axis is None and self.ndim == 2:
+            # Indices into the flattened matrix do not correspond to letters.
+            array = self.view(np.ndarray)
+        return _drop_label(np.ndarray.take(array, indices, axis, out, mode))
+
+    def compress(self, condition, axis=None, out=None):
+        """Return the elements for which condition is true along the given axis."""
+        array = self
+        if axis is None and self.ndim == 2:
+            array = self.view(np.ndarray)
+        return _drop_label(np.ndarray.compress(array, condition, axis, out))
+
+    @property
+    def flat(self):
+        """Iterator over the elements; its slices are plain numpy arrays."""
+        return self.view(np.ndarray).flat
+
+    @flat.setter
+    def flat(self, value):
+        self.view(np.ndarray).flat = value
 
     def __array_function__(self, func, types, args, kwargs):
-        if func is np.median:
-            has_out = kwargs.get("out") is not None or (
-                len(args) > 2 and args[2] is not None
-            )
-            if args:
-                args = (np.asarray(args[0]),) + args[1:]
-            else:
-                kwargs["a"] = np.asarray(kwargs["a"])
-            result = func(*args, **kwargs)
-            alphabet = self.alphabet
-            if (
-                not has_out
-                and type(result) is np.ndarray
-                and _is_alphabet_aligned(result.shape, alphabet)
-            ):
-                result = result.view(Array)
-                result.alphabet = alphabet
+        if func in _order_statistics:
+            return self._order_statistic(func, types, args, kwargs)
+        if func in _position_functions:
+            args = tuple(_as_plain(arg) for arg in args)
+            kwargs = {key: _as_plain(arg) for key, arg in kwargs.items()}
+        result = super().__array_function__(func, types, args, kwargs)
+        if self.alphabet is None:
             return result
-        if func is np.unique:
-            if args:
-                args = (np.asarray(args[0]),) + args[1:]
-            else:
-                kwargs["ar"] = np.asarray(kwargs["ar"])
-            return func(*args, **kwargs)
-        return super().__array_function__(func, types, args, kwargs)
+        return _drop_label(result)
+
+    def _order_statistic(self, func, types, args, kwargs):
+        # Calculate from plain numpy arrays, and label the result afterwards.
+        bound = inspect.signature(func).bind(*args, **kwargs)
+        arguments = bound.arguments
+        a = arguments["a"]
+        for key, value in arguments.items():
+            if key != "out":
+                arguments[key] = _as_plain(value)
+        result = super().__array_function__(func, types, bound.args, bound.kwargs)
+        if (
+            isinstance(a, Array)
+            and arguments.get("out") is None
+            and isinstance(result, np.ndarray)
+            # With several quantiles, the first axis is not that of the letters.
+            and np.ndim(arguments.get("q", 0)) == 0
+            and _keeps_alphabet(result.shape, a.alphabet, a.shape)
+        ):
+            result = result.view(Array)
+            result.alphabet = a.alphabet
+        return result
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         args = []
         alphabet = self.alphabet
+        shapes = []
         for arg in inputs:
             if isinstance(arg, Array):
                 if arg.alphabet != alphabet:
                     raise ValueError("alphabets are inconsistent")
                 args.append(arg.view(np.ndarray))
+                shapes.append(arg.shape)
             else:
                 args.append(arg)
 
@@ -313,8 +452,10 @@ class Array(_arraycore.Array):
             if raw_result.ndim == 0:
                 result = raw_result
             elif output is None:
-                result = np.asarray(raw_result).view(Array)
-                result.alphabet = self.alphabet
+                result = np.asarray(raw_result)
+                if _keeps_alphabet(result.shape, alphabet, *shapes):
+                    result = result.view(Array)
+                    result.alphabet = alphabet
             else:
                 result = output
             results.append(result)
