@@ -55,6 +55,12 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
+``Bio.PDB.ResidueDepth.get_surface`` runs MSMS without a shell, so paths with
+spaces work and shell characters in the ``MSMS`` argument are not executed.
+``MSMS`` must now be a plain program name or path: a value with options, such
+as ``"msms -density 3"``, or with ``~`` no longer works. By Pranay Kumar
+Akuthota (biopython/biopython#5462, for biopython/biopython#5460).
+
 ``Bio.PDB.SASA.ShrakeRupley`` no longer gives wrong residue, chain, model or
 structure totals for structures built or copied in code. Atoms were looked up
 by a cached ``full_id``, which is stale after a chain is copied, renamed or

@@ -46,6 +46,23 @@ pull request.
 
 Entries are listed newest first.
 
+### [#5462](https://github.com/biopython/biopython/pull/5462) — Pranay Kumar Akuthota (PranayAkuthota)
+
+`get_surface` built a shell command from its `MSMS` argument. Paths with spaces
+failed, and shell characters in the argument were executed. The program is now
+run directly. The licence box is ticked.
+
+**Taken:** `fa130ae75`, `4557bd894`, `fc3f0a386` and `02c92de99`, cherry-picked
+with `-x`.
+
+**Added by the fork:** a missing program still raises `RuntimeError`, as
+before, not `FileNotFoundError`. The docstring says that `MSMS` cannot include
+options or `~`.
+
+**Left behind:** nothing. The competing pull request
+[#5484](https://github.com/biopython/biopython/pull/5484) makes the same change
+without a test.
+
 ### [#5493](https://github.com/biopython/biopython/pull/5493) — Krish Joshi (Supposeduck30)
 
 `ShrakeRupley` added up atom areas by looking atoms up under a cached
