@@ -182,7 +182,7 @@ class ResidueDepth_tests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", PDBConstructionWarning)
             p = PDBParser(PERMISSIVE=1)
-            structure = p.get_structure("example", "PDB/1A8O.pdb")
+            structure = p.get_structure("example", support.DATA / "PDB" / "1A8O.pdb")
 
         def fake_run(cmd, **kwargs):
             self.assertFalse(kwargs.get("shell", False))
@@ -198,6 +198,14 @@ class ResidueDepth_tests(unittest.TestCase):
             surface = get_surface(structure[0], MSMS="custom_msms")
             self.assertEqual(m.call_args[0][0][0], "custom_msms")
             self.assertEqual(surface.shape, (1, 3))
+
+    def test_get_surface_missing_msms(self):
+        """A missing msms program raises RuntimeError, as a failed run does."""
+        atom = self._make_atom(" ", "ALA", "CA", "C")
+        for msms in ("no-such-msms-program", "no-such-dir/msms -density 3"):
+            with self.subTest(msms=msms):
+                with self.assertRaisesRegex(RuntimeError, "Failed to generate surface"):
+                    get_surface(atom.get_parent(), MSMS=msms)
 
 
 if __name__ == "__main__":
