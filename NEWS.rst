@@ -55,6 +55,12 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
+``Bio.PDB.SASA.ShrakeRupley`` no longer gives wrong residue, chain, model or
+structure totals for structures built or copied in code. Atoms were looked up
+by a cached ``full_id``, which is stale after a chain is copied, renamed or
+moved, so one atom's area could be counted in place of another's. By Krish
+Joshi (biopython/biopython#5493, for biopython/biopython#5489).
+
 ``Tm_NN`` and ``Tm_GC`` in ``Bio.SeqUtils.MeltingTemp`` raise a ``ValueError``
 which says so when the sequence has no usable bases, not an ``IndexError`` or
 ``ZeroDivisionError``. By xingaobio (biopython/biopython#5483, for
