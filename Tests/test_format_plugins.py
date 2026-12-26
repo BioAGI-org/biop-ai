@@ -221,8 +221,7 @@ class SeqIOPlugin(PluginTestCase):
     """Every SeqIO function works with a format from an entry point."""
 
     def test_round_trip(self):
-        warnings = self.run_python(
-            f"""\
+        warnings = self.run_python(f"""\
 fasta = list(SeqIO.parse({FASTA!r}, "fasta"))
 ids = [record.id for record in fasta]
 records = list(SeqIO.parse({FASTA!r}, "starfasta"))
@@ -254,8 +253,7 @@ index = SeqIO.index_db(":memory:", {FASTA!r}, "starfasta")
 assert sorted(index) == sorted(ids)
 assert index[ids[2]].annotations["parsed by"] == "fakeplugin"
 index.close()
-"""
-        )
+""")
         self.assertEqual(warnings, ITERATOR_WARNINGS)
 
     def test_index_db_reload(self):
@@ -265,23 +263,20 @@ index.close()
             self.run_python(
                 f"SeqIO.index_db({filename!r}, {FASTA!r}, 'starfasta').close()\n"
             )
-            self.run_python(
-                f"""\
+            self.run_python(f"""\
 index = SeqIO.index_db({filename!r})
 assert len(index) == 3
 for record in index.values():
     assert record.annotations["parsed by"] == "fakeplugin"
 index.close()
-"""
-            )
+""")
 
 
 class AlignPlugin(PluginTestCase):
     """Bio.Align uses a format from an entry point, case-insensitively."""
 
     def test_star_aln(self):
-        warnings = self.run_python(
-            f"""\
+        warnings = self.run_python(f"""\
 expected = Align.read({CLUSTAL!r}, "clustal").format("clustal")
 for name in ["star-aln", "Star-Aln"]:
     alignment = Align.read({CLUSTAL!r}, name)
@@ -298,8 +293,7 @@ assert "STAR-ALN" not in dict.keys(Align._registry)
 assert Align._registry.plugins == {{"star-aln", "oldaln"}}
 assert "star-aln" not in Align.formats
 assert "goodaln" not in Align._registry
-"""
-        )
+""")
         self.assertEqual(warnings, ALIGN_WARNINGS)
 
 
@@ -330,8 +324,7 @@ class Precedence(PluginTestCase):
     """register_format wins over an entry point, whichever comes first."""
 
     def test_register_then_miss(self):
-        warnings = self.run_python(
-            """\
+        warnings = self.run_python("""\
 from Bio.Align import clustal
 from Bio.SeqIO.FastaIO import FastaIterator
 from Bio.SeqIO.FastaIO import FastaWriter
@@ -345,13 +338,11 @@ for table in [SeqIO._FormatToIterator, SeqIO._FormatToWriter, Align._registry]:
 assert SeqIO._FormatToIterator["starfasta"] is FastaIterator
 assert SeqIO._FormatToWriter["starfasta"] is FastaWriter
 assert Align._registry["star-aln"] is clustal
-"""
-        )
+""")
         self.assertEqual(warnings, ALL_WARNINGS)
 
     def test_miss_then_register(self):
-        warnings = self.run_python(
-            """\
+        warnings = self.run_python("""\
 from Bio.Align import clustal
 from Bio.SeqIO.FastaIO import FastaIterator
 from Bio.SeqIO.FastaIO import FastaTwoLineIterator
@@ -381,8 +372,7 @@ except ValueError:
     pass
 else:
     raise AssertionError("replaced a registration without replace=True")
-"""
-        )
+""")
         self.assertEqual(warnings, ALL_WARNINGS)
 
 
@@ -390,8 +380,7 @@ class Conflicts(PluginTestCase):
     """Entry points that cannot be used are skipped, with one warning each."""
 
     def test_skipped_entry_points(self):
-        warnings = self.run_python(
-            """\
+        warnings = self.run_python("""\
 from Bio.SeqIO.FastaIO import FastaIterator
 
 table = SeqIO._FormatToIterator
@@ -403,13 +392,11 @@ for name in ["BadName", "badname", "dup", "NoName", "weird"]:
 # A distribution with no name, or with one bad entry point, still counts:
 assert table.plugins >= {"starfasta", "same", "broken", "noname"}
 assert dict.get(table, "same") == "fakeplugin_formats:StarFastaIterator"
-"""
-        )
+""")
         self.assertEqual(warnings, ITERATOR_WARNINGS)
 
     def test_plugin_failing_to_import(self):
-        self.run_python(
-            f"""\
+        self.run_python(f"""\
 for function in [SeqIO.parse, SeqIO.read]:
     try:
         function({FASTA!r}, "broken")
@@ -419,13 +406,11 @@ for function in [SeqIO.parse, SeqIO.read]:
         raise AssertionError("no ImportError")
 assert len(list(SeqIO.parse({FASTA!r}, "starfasta"))) == 3
 assert len(list(SeqIO.parse({FASTA!r}, "fasta"))) == 3
-"""
-        )
+""")
 
     def test_scan_failing(self):
         """A failing scan warns once, and means no plugins."""
-        warnings = self.run_python(
-            f"""\
+        warnings = self.run_python(f"""\
 import importlib.metadata
 
 
@@ -439,8 +424,7 @@ for table in [SeqIO._FormatToIterator, SeqIO._FormatToWriter, Align._registry]:
     assert "star-aln" not in table
     assert not table.plugins
 assert len(list(SeqIO.parse({FASTA!r}, "fasta"))) == 3
-"""
-        )
+""")
         self.assertEqual(
             warnings,
             [
@@ -456,8 +440,7 @@ class Listing(PluginTestCase):
     def test_first_listing(self):
         for listing in ["list(table)", "table.keys()", "len(table)"]:
             with self.subTest(listing=listing):
-                warnings = self.run_python(
-                    f"""\
+                warnings = self.run_python(f"""\
 table = SeqIO._FormatToIterator
 listed = {listing}
 assert "starfasta" in table.plugins
@@ -465,14 +448,12 @@ if isinstance(listed, int):
     assert listed == len(table.builtin) + len(table.plugins), listed
 else:
     assert "starfasta" in listed
-"""
-                )
+""")
                 self.assertEqual(warnings, ITERATOR_WARNINGS)
 
     def test_miss_inside_loop(self):
         """A miss inside a loop over the same table adds no names to it."""
-        self.run_python(
-            """\
+        self.run_python("""\
 table = SeqIO._FormatToWriter
 names = []
 for name in table:
@@ -480,8 +461,7 @@ for name in table:
     assert table.get(name + "-absent") is None
     assert name + "-absent" not in table
 assert "starfasta" in names
-"""
-        )
+""")
 
 
 class Threads(PluginTestCase):
@@ -534,8 +514,7 @@ assert found == [True] * 8, found
 
     def test_added_meanwhile(self):
         """A miss looks again if another thread added the plugins meanwhile."""
-        warnings = self.run_python(
-            """\
+        warnings = self.run_python("""\
 table = SeqIO._FormatToIterator
 discover = table._discover
 
@@ -549,8 +528,7 @@ def discover_after_another_thread():
 
 table._discover = discover_after_another_thread
 assert "starfasta" in table
-"""
-        )
+""")
         self.assertEqual(warnings, ITERATOR_WARNINGS)
 
 
