@@ -186,6 +186,15 @@ TTT	0.886
         optimized = cai.optimize("AUGGCNUAA", seq_type="RNA", strict=False)
         self.assertEqual(optimized, Seq("ATGGCATAA"))
 
+    def test_codon_optimization_with_ambiguous_alternative_codon(self):
+        """Accept degenerate codons with an alternative genetic code too."""
+        table = unambiguous_dna_by_id[2]
+        cai = CodonAdaptationIndex(["ATGGCATGATAA"], table=table)
+        for seq_type, sequence in (("DNA", "ATGGCNTGATAA"), ("RNA", "AUGGCNUGAUAA")):
+            with self.subTest(seq_type=seq_type):
+                optimized = cai.optimize(sequence, seq_type=seq_type, strict=False)
+                self.assertEqual(optimized, Seq("ATGGCATGATAA"))
+
     def test_codon_adaptation_index_calculation(self):
         """Test Codon Adaptation Index (CAI) calculation for an mRNA."""
         cai = CodonAdaptationIndex([])
