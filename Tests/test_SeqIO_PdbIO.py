@@ -58,34 +58,50 @@ STANDARD_RESIDUE_NAMES = {
     "G",
     "U",
     "ALA",
+    "GLY",
 }
+# CBR is in Bio.Data.PDBData, as a modified C. XNA is not, so is unrecognised.
+MODIFIED_NUCLEOTIDES = {"CBR", "XNA"}
 
 
-def _pdb_text(residues, missing=()):
-    """Build a minimal PDB entry containing one atom per residue."""
-    lines = ["HEADER    NUCLEIC ACID".ljust(62) + "6BNA\n"]
-    lines.append(f"SEQRES   1 A {len(residues):4d}  {' '.join(residues)}\n")
+def _atom_rows(residues, missing, ligands):
+    """Yield the minimal atoms of a chain, then of its free ligands.
+
+    The atoms of a chain are 1 Angstrom apart along x, so if a residue has O3'
+    then it is bonded to the P of the next. Each ligand is far from the rest.
+    """
     serial = 0
-    for position, residue in enumerate(residues, 1):
+    chain = [(pos, name, 0.0) for pos, name in enumerate(residues, 1)]
+    free = [(100 + i, name, 50.0 * i) for i, name in enumerate(ligands, 1)]
+    for position, residue, y in chain + free:
         if position in missing:
             continue
-        atom_specs = (
-            (("P", "P"), ("C1'", "C"), ("O3'", "O"))
-            if residue == "CBR"
-            else (("P", "P"),)
-        )
-        record_type = "ATOM" if residue in STANDARD_RESIDUE_NAMES else "HETATM"
-        for atom_name, element in atom_specs:
+        atoms = (("P", "P"),)
+        if y or residue in MODIFIED_NUCLEOTIDES:
+            atoms = (("P", "P"), ("C1'", "C"), ("O3'", "O"))
+        record_type = "HETATM"
+        if not y and residue in STANDARD_RESIDUE_NAMES:
+            record_type = "ATOM"
+        for atom_name, element in atoms:
             serial += 1
-            lines.append(
-                f"{record_type:<6}{serial:5d} {atom_name:<4} {residue:>3} "
-                f"A{position:4d}    {serial:8.3f}{0.0:8.3f}{0.0:8.3f}"
-                f"{1.0:6.2f}{20.0:6.2f}          {element:>2}\n"
-            )
+            yield record_type, serial, element, atom_name, residue, position, y
+
+
+def _pdb_text(residues, missing=(), ligands=()):
+    """Build a minimal PDB entry."""
+    lines = ["HEADER    NUCLEIC ACID".ljust(62) + "6BNA\n"]
+    lines.append(f"SEQRES   1 A {len(residues):4d}  {' '.join(residues)}\n")
+    for row in _atom_rows(residues, missing, ligands):
+        record_type, serial, element, atom_name, residue, position, y = row
+        lines.append(
+            f"{record_type:<6}{serial:5d} {atom_name:<4} {residue:>3} "
+            f"A{position:4d}    {serial:8.3f}{y:8.3f}{0.0:8.3f}"
+            f"{1.0:6.2f}{20.0:6.2f}          {element:>2}\n"
+        )
     return "".join(lines)
 
 
-def _cif_text(residues, missing=()):
+def _cif_text(residues, missing=(), ligands=()):
     """Build a minimal mmCIF entry containing sequence and atom records."""
     lines = [
         "data_6BNA\n",
@@ -122,23 +138,13 @@ def _cif_text(residues, missing=()):
             "_atom_site.pdbx_PDB_model_num\n",
         ]
     )
-    serial = 0
-    for position, residue in enumerate(residues, 1):
-        if position in missing:
-            continue
-        atom_specs = (
-            (("P", "P"), ("C1'", "C"), ("O3'", "O"))
-            if residue == "CBR"
-            else (("P", "P"),)
+    for row in _atom_rows(residues, missing, ligands):
+        record_type, serial, element, atom_name, residue, position, y = row
+        lines.append(
+            f"{record_type} {serial} {element} {atom_name} . {residue} "
+            f"A 1 {position} ? {serial}.0 {y} 0.0 1.0 20.0 "
+            f"{position} A {residue} {atom_name} 1\n"
         )
-        record_type = "ATOM" if residue in STANDARD_RESIDUE_NAMES else "HETATM"
-        for atom_name, element in atom_specs:
-            serial += 1
-            lines.append(
-                f"{record_type} {serial} {element} {atom_name} . {residue} "
-                f"A 1 {position} ? {serial}.0 0.0 0.0 1.0 20.0 "
-                f"{position} A {residue} {atom_name} 1\n"
-            )
     lines.append("#\n")
     return "".join(lines)
 
@@ -361,12 +367,11 @@ def AtomTestGenerator(extension, parser):
                     SeqIO.parse(support.DATA / "PDB" / f"2XHE.{extension}", parser)
                 )
             actual_seq = (
-                "DRLSRLRQMAAENQ" + "-" * 23 + "PEPFMADFFNRVK"
+                "DRLSRLRQMAAENQXXXXXXXXXXXXXXXXXXXXXXXPEPFMADFFNRVK"
                 "RIRDNIEDIEQAIEQVAQLHTESLVAVSKEDRDRLNEKLQDTMARISALG"
                 "NKIRADLKQIEKENKRAQQEGTFEDGTVSTDLRIRQSQHSSLSRKFVKVM"
-                "TRYNDVQAENKRRYGENVARQCRVVEPSLSDDAIQKVIEHG"
-                + "-" * 17
-                + "NEIRDRHKDIQQLERSLLELHEMFTDMSTLVASQGEMIDRIE"
+                "TRYNDVQAENKRRYGENVARQCRVVEPSLSDDAIQKVIEHGXXXXXXXXX"
+                "XXXXXXXXNEIRDRHKDIQQLERSLLELHEMFTDMSTLVASQGEMIDRIE"
                 "FSVEQSHNYV"
             )
             self.assertEqual(chains[1].seq, actual_seq)
@@ -424,7 +429,7 @@ class TestPdbAtom(AtomTestGenerator("pdb", "pdb-atom")):
     def test_atom_with_insertion(self):
         """Read a PDB with residue insertion code."""
         chain = SeqIO.read(support.DATA / "PDB" / "2n0n_M1.pdb", "pdb-atom")
-        self.assertEqual(chain.seq, "HAEGKFTSEF-X")
+        self.assertEqual(chain.seq, "HAEGKFTSEF")
 
 
 class TestCifAtom(AtomTestGenerator("cif", "cif-atom")):
@@ -537,52 +542,70 @@ class TestNucleotideRecords(unittest.TestCase):
                 self.assertEqual(str(record.seq), "AX")
                 self.assertEqual(record.annotations["molecule_type"], "protein")
 
-    def test_modified_atom_residue_and_missing_position(self):
+    def check(
+        self, sequence, molecule_type, residues, suffixes=("seqres", "atom"), **k
+    ):
+        """Check the one record read from residues, in PDB and mmCIF format."""
         for extension, text_factory in (("pdb", _pdb_text), ("cif", _cif_text)):
-            for format_suffix in ("seqres", "atom"):
-                with self.subTest(format=extension + "-" + format_suffix):
+            for suffix in suffixes:
+                with self.subTest(format=f"{extension}-{suffix}"):
                     record = SeqIO.read(
-                        io.StringIO(text_factory(("DA", "CBR", "DC"))),
-                        extension + "-" + format_suffix,
+                        io.StringIO(text_factory(residues, **k)),
+                        f"{extension}-{suffix}",
                     )
-                    self.assertEqual(str(record.seq), "AXC")
-                    self.assertEqual(record.annotations["molecule_type"], "DNA")
+                    self.assertEqual(record.seq, sequence)
+                    self.assertEqual(record.annotations["molecule_type"], molecule_type)
+                    self.assertEqual(record.annotations["chain"], "A")
 
-            with self.subTest(format=extension + "-atom-gap"):
-                record = SeqIO.read(
-                    io.StringIO(text_factory(("DA", "DC", "DG"), missing=(2,))),
-                    extension + "-atom",
-                )
-                self.assertEqual(str(record.seq), "A-G")
-                self.assertEqual(record.annotations["molecule_type"], "DNA")
+    def test_modified_atom_residue_and_missing_position(self):
+        self.check("ACC", "DNA", ("DA", "CBR", "DC"))
+        self.check("ANC", "DNA", ("DA", "XNA", "DC"))
+        self.check("ANG", "DNA", ("DA", "DC", "DG"), ("atom",), missing=(2,))
+        self.check("ANNU", "RNA", ("A", "C", "G", "U"), ("atom",), missing=(2, 3))
+        self.check("AXG", "protein", ("ALA", "GLY", "GLY"), ("atom",), missing=(2,))
 
-    def test_mixed_molecule_types_raise(self):
-        mixed = ("DA", "ALA")
-        for parser, text in (
-            ("pdb-seqres", _pdb_text(mixed)),
-            ("cif-seqres", _cif_text(mixed)),
-            ("pdb-atom", _pdb_text(mixed)),
-            ("cif-atom", _cif_text(mixed)),
-        ):
-            with (
-                self.subTest(format=parser),
-                self.assertRaisesRegex(ValueError, "Mixed molecule types"),
-            ):
-                list(SeqIO.parse(io.StringIO(text), parser))
+    def test_modified_residue_at_chain_end(self):
+        """The bond may be to either neighbour."""
+        self.check("CAC", "DNA", ("CBR", "DA", "DC"))
+        self.check("CC", "DNA", ("CBR", "CBR"))
 
-    def test_mixed_dna_and_rna_raise(self):
-        mixed = ("DA", "A")
-        for parser, text in (
-            ("pdb-seqres", _pdb_text(mixed)),
-            ("cif-seqres", _cif_text(mixed)),
-            ("pdb-atom", _pdb_text(mixed)),
-            ("cif-atom", _cif_text(mixed)),
-        ):
-            with (
-                self.subTest(format=parser),
-                self.assertRaisesRegex(ValueError, "Mixed molecule types"),
-            ):
-                list(SeqIO.parse(io.StringIO(text), parser))
+    def test_unknown_nucleotide(self):
+        self.check("NN", "DNA", ("DN", "DN"), ("seqres",))
+        self.check("NN", "RNA", ("N", "N"), ("seqres",))
+
+    def test_ligands(self):
+        """A free ligand is not in a nucleic acid, nor changes a chain's type."""
+        # As in 3DIL (free lysine) and 3NPQ, with nucleotides as well. FMN has
+        # the backbone atom names of a nucleotide.
+        ligands = ("LYS", "FMN", "ADP", "CBR")
+        self.check("ACGU", "RNA", RNA_RESIDUES, ligands=ligands)
+        self.check("CGCGAATTCGCG", "DNA", DNA_RESIDUES, ligands=ligands)
+        self.check("AG", "protein", ("ALA", "GLY"), ligands=ligands[1:])
+        self.check("A", "protein", ("ALA",), ligands=ligands[1:])
+        # More free amino acids than nucleotides
+        self.check("AC", "RNA", ("A", "C"), ligands=("LYS",) * 5)
+
+    def test_unrecognised_residue_not_in_protein(self):
+        self.check("AXG", "protein", ("ALA", "XXX", "GLY"))
+        self.check("AG", "protein", ("ALA", "GLY", "XXX"), ("atom",))
+        self.check("AGX", "protein", ("ALA", "GLY", "XXX"), ("seqres",))
+
+    def test_mixed_protein_and_nucleic_acid(self):
+        """The more common kind of residue wins, and protein wins a tie."""
+        self.check("XA", "protein", ("DA", "ALA"), ("seqres",))
+        self.check("A", "protein", ("DA", "ALA"), ("atom",))
+        self.check("ANC", "DNA", ("DA", "ALA", "DC"))
+
+    def test_dna_rna_hybrid(self):
+        """The more common sugar wins, and DNA wins a tie, as for 100D."""
+        self.check("AA", "DNA", ("DA", "A"))
+        self.check("CCGG", "DNA", ("C", "DC", "DG", "DG"))
+        self.check("CTGU", "RNA", ("C", "DT", "G", "U"))
+
+    def test_old_nucleotide_names(self):
+        """Before PDB format version 3 only thymidine's name shows it is DNA."""
+        self.check("CGAT", "DNA", ("C", "G", "A", "T"), ("seqres",))
+        self.check("GCUU", "RNA", ("OMG", "OMC", "PSU", "5MU"), ("seqres",))
 
 
 if __name__ == "__main__":

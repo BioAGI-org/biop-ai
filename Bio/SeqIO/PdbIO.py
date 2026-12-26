@@ -13,6 +13,8 @@ from itertools import zip_longest
 
 from Bio import BiopythonDeprecationWarning
 from Bio import BiopythonParserWarning
+from Bio.Data.PDBData import nucleic_letters_3to1
+from Bio.Data.PDBData import nucleic_letters_3to1_extended
 from Bio.Data.PDBData import protein_letters_3to1
 from Bio.Data.PDBData import protein_letters_3to1_extended
 from Bio.Seq import Seq
@@ -24,71 +26,118 @@ from .Interfaces import SequenceIterator
 _aa3to1_dict = {}
 _aa3to1_dict.update(protein_letters_3to1)
 _aa3to1_dict.update(protein_letters_3to1_extended)
-_dna_residues = {"DA": "A", "DC": "C", "DG": "G", "DT": "T"}
-_rna_residues = {"A": "A", "C": "C", "G": "G", "U": "U"}
+
+# Bio.Data.PDBData pads the nucleotide names to three columns ("DA "), which
+# Bio.PDB and the SEQRES and mmCIF readers do not. "N" and "DN" are the wwPDB
+# names for an unknown nucleotide.
+_nucleotide_to_letter = {"N": "N", "DN": "N"}
+for _names in (nucleic_letters_3to1, nucleic_letters_3to1_extended):
+    _nucleotide_to_letter.update((name.strip(), _names[name]) for name in _names)
+
+_dna_names = {"DA", "DC", "DG", "DT", "DN"}
+_rna_names = {"A", "C", "G", "U", "N"}
+
+# The longest distance in Angstroms at which O3' and P count as bonded. The
+# bond is 1.6 long; atoms merely in contact are more than 3 apart.
+_MAX_O3_P_BOND = 2.5
 
 # The largest number of missing residues AtomIterator will fill in with "X"
-# in one chain, summed over all its gaps in residue numbering. Titin,
+# (or "N") in one chain, summed over all its gaps in residue numbering. Titin,
 # the longest known protein, has about 35,000 residues, and a PDB file's
 # 4-column residue numbers span at most 10,999. mmCIF residue numbers have no
-# width limit, so without this a small file could ask for gigabytes of "X".
+# width limit, so without this a small file could ask for gigabytes of padding.
 _MAX_GAP_PADDING = 100_000
 
 
-def _resname_to_letter(residue, undef_code="X"):
-    """Return a one-letter code for a protein or nucleotide residue name.
+def _nucleic_type(names):
+    """Return "DNA" or "RNA" for a chain of nucleotides, given their names (PRIVATE).
 
-    Unrecognized or unmapped modified residues are returned as ``undef_code``.
+    A hybrid chain is called whichever it has more standard nucleotides of,
+    or DNA if there are as many of each. "T" is how files older than PDB format
+    version 3 name thymidine. They name the other deoxynucleotides like RNA, so
+    any "T" makes the chain DNA. The names of modified nucleotides do not say
+    which sugar they have, so if there is nothing else, go by the bases: RNA
+    if there is any uracil, else DNA.
     """
-    if not isinstance(residue, str):
-        residue = residue.resname
-    residue = residue.upper()
-    return _aa3to1_dict.get(
-        residue, _dna_residues.get(residue, _rna_residues.get(residue, undef_code))
+    if "T" in names:
+        return "DNA"
+    dna = sum(name in _dna_names for name in names)
+    rna = sum(name in _rna_names for name in names)
+    if not dna and not rna:
+        rna = sum(_nucleotide_to_letter.get(name) == "U" for name in names)
+    return "RNA" if rna > dna else "DNA"
+
+
+def _seqres_record(names):
+    """Return a SeqRecord for a chain, given all its residue names (PRIVATE).
+
+    The chain is a nucleic acid if it has more recognised nucleotides than
+    amino acids, else a protein. Any other residue becomes "N" or "X".
+    """
+    amino_acids = sum(name in _aa3to1_dict for name in names)
+    nucleotides = sum(name in _nucleotide_to_letter for name in names)
+    if nucleotides > amino_acids:
+        letters = [_nucleotide_to_letter.get(name, "N") for name in names]
+        molecule_type = _nucleic_type(names)
+    else:
+        letters = [_aa3to1_dict.get(name, "X") for name in names]
+        molecule_type = "protein"
+    record = SeqRecord(Seq("".join(letters)))
+    record.annotations["molecule_type"] = molecule_type
+    return record
+
+
+def _are_bonded(residue, following):
+    """Return True if O3' of one residue is bonded to P of the next (PRIVATE)."""
+    if "P" not in following:
+        return False
+    # Files older than PDB format version 3 use "*" where newer ones use "'".
+    return any(
+        name in residue and residue[name] - following["P"] <= _MAX_O3_P_BOND
+        for name in ("O3'", "O3*")
     )
 
 
-def _residue_type(residue):
-    """Return the molecule type for a recognized PDB residue name."""
-    if not isinstance(residue, str):
-        residue = residue.resname
-    residue = residue.upper()
-    if residue in _aa3to1_dict:
-        return "protein"
-    if residue in _dna_residues:
-        return "DNA"
-    if residue in _rna_residues:
-        return "RNA"
-    return None
+def _polymer_residues(chain):
+    """Return a chain's residues, their letters, and its type (PRIVATE).
 
+    A nucleotide is in the sequence if it is a recognised one in an ATOM
+    record, or if it is bonded to a neighbour. The latter tells modified
+    nucleotides from free ligands such as ADP, which are HETATM records too.
 
-def _molecule_type(residues):
-    """Infer a chain's molecule type from its recognized residue names."""
-    molecule_types = {_residue_type(residue) for residue in residues}
-    known_types = {
-        molecule_type
-        for molecule_type in molecule_types
-        if molecule_type in {"protein", "DNA", "RNA"}
-    }
-    if len(known_types) > 1:
-        raise ValueError(
-            "Mixed molecule types in chain: " + ", ".join(sorted(known_types))
+    The chain is a nucleic acid if it has more of these than it has amino acids
+    in ATOM records. Otherwise it is a protein, whose sequence is all of its
+    recognised amino acids.
+    """
+    residues = chain.get_unpacked_list()
+    names = [residue.get_resname().strip().upper() for residue in residues]
+    bonded = set()
+    for i in range(1, len(residues)):
+        if _are_bonded(residues[i - 1], residues[i]):
+            bonded.update((i - 1, i))
+    nucleotides = [
+        i
+        for i, (residue, name) in enumerate(zip(residues, names))
+        if i in bonded or (residue.id[0] == " " and name in _nucleotide_to_letter)
+    ]
+    recognised = sum(names[i] in _nucleotide_to_letter for i in nucleotides)
+    amino_acids = sum(
+        residue.id[0] == " " and name in _aa3to1_dict
+        for residue, name in zip(residues, names)
+    )
+    if recognised > amino_acids:
+        return (
+            [residues[i] for i in nucleotides],
+            [_nucleotide_to_letter.get(names[i], "N") for i in nucleotides],
+            _nucleic_type([names[i] for i in nucleotides]),
         )
-    return known_types.pop() if known_types else "protein"
-
-
-def _is_polymer_residue(residue, molecule_type):
-    """Recognize unmapped polymer residues by their backbone atoms."""
-    if residue.id[0] == " ":
-        return True
-    if residue.id[0] == "W":
-        return False
-    atom_names = {atom.name for atom in residue}
-    if molecule_type == "protein":
-        backbone_atoms = {"N", "CA", "C"}
-    else:
-        backbone_atoms = {"P", "C1'", "O3'"}
-    return backbone_atoms.issubset(atom_names)
+    # HETATM mod. res. policy: remove mod if in sequence, else discard
+    kept = [i for i, name in enumerate(names) if name in _aa3to1_dict]
+    return (
+        [residues[i] for i in kept],
+        [_aa3to1_dict[names[i]] for i in kept],
+        "protein",
+    )
 
 
 def AtomIterator(pdb_id, structure):
@@ -98,9 +147,9 @@ def AtomIterator(pdb_id, structure):
 
     Once a parser from Bio.PDB has been used to load a structure into a
     Bio.PDB.Structure.Structure object, there is no difference in how the
-    sequence parser interprets the residue sequence. Protein, DNA, and RNA
-    residues are supported, and unresolved internal residue numbers are
-    represented by ``-``.
+    sequence parser interprets the residue sequence. The functions in this
+    module may be used by SeqIO modules wishing to parse sequences from lists
+    of residues.
 
     Calling functions must pass a Bio.PDB.Structure.Structure object.
 
@@ -110,23 +159,12 @@ def AtomIterator(pdb_id, structure):
     """
     model = structure[0]
     for chn_id, chain in sorted(model.child_dict.items()):
-        chain_residues = chain.get_unpacked_list()
-        known_residues = [
-            residue
-            for residue in chain_residues
-            if _residue_type(residue.get_resname()) is not None
-        ]
-        if not known_residues:
+        residues, letters, molecule_type = _polymer_residues(chain)
+        if not residues:
             continue
-        molecule_type = _molecule_type(known_residues)
-        residues = [
-            residue
-            for residue in chain_residues
-            if _residue_type(residue.get_resname()) is not None
-            or _is_polymer_residue(residue, molecule_type)
-        ]
         # Identify missing residues in the structure
-        # (fill the sequence with '-' characters in these regions)
+        # (fill the sequence with 'X' or 'N' residues in these regions)
+        unknown = "X" if molecule_type == "protein" else "N"
         gaps = []
         rnumbers = [r.id[1] for r in residues]
         for i, rnum in enumerate(rnumbers[:-1]):
@@ -146,11 +184,11 @@ def AtomIterator(pdb_id, structure):
                             f"Residue numbers in chain {chn_id!r} jump from "
                             f"{pregap} to {postgap}, so {padding} residues are "
                             "missing from the chain, more than the "
-                            f"{_MAX_GAP_PADDING} that can be filled in with 'X'"
+                            f"{_MAX_GAP_PADDING} that can be filled in with {unknown!r}"
                         )
-                    res_out.extend(_resname_to_letter(x) for x in residues[prev_idx:i])
+                    res_out.extend(letters[prev_idx:i])
                     prev_idx = i
-                    res_out.append("-" * gapsize)
+                    res_out.append(unknown * gapsize)
                 else:
                     warnings.warn(
                         "Ignoring out-of-order residues after a gap",
@@ -158,14 +196,14 @@ def AtomIterator(pdb_id, structure):
                     )
                     # Keep the normal part, drop the out-of-order segment
                     # (presumably modified or hetatm residues, e.g. 3BEG)
-                    res_out.extend(_resname_to_letter(x) for x in residues[prev_idx:i])
+                    res_out.extend(letters[prev_idx:i])
                     break
             else:
                 # Last segment
-                res_out.extend(_resname_to_letter(x) for x in residues[prev_idx:])
+                res_out.extend(letters[prev_idx:])
         else:
             # No gaps
-            res_out = [_resname_to_letter(x) for x in residues]
+            res_out = letters
         record_id = f"{pdb_id}:{chn_id}"
         # ENH - model number in SeqRecord id if multiple models?
         # id = "Chain%s" % str(chain.id)
@@ -198,6 +236,11 @@ class PdbSeqresIterator(SequenceIterator):
         PDB file header, not the atoms of the 3D structure.
 
         Specifically, these PDB records are handled: DBREF, DBREF1, DBREF2, SEQADV, SEQRES, MODRES
+
+        Each chain is read as a protein, DNA or RNA, whichever it has most
+        residues of, and record.annotations["molecule_type"] says which. A
+        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+        Unrecognised residues become "X" in a protein, and "N" in DNA or RNA.
 
         See: http://www.wwpdb.org/documentation/format23/sect3.html
 
@@ -319,11 +362,8 @@ class PdbSeqresIterator(SequenceIterator):
 
             self.cache = []
             for chn_id, residues in sorted(chains.items()):
-                record = SeqRecord(
-                    Seq("".join(_resname_to_letter(res) for res in residues))
-                )
-                record.annotations = {"chain": chn_id}
-                record.annotations["molecule_type"] = _molecule_type(residues)
+                record = _seqres_record(residues)
+                record.annotations["chain"] = chn_id
                 if chn_id in metadata:
                     m = metadata[chn_id][0]
                     record.id = record.name = f"{m['pdb_id']}:{chn_id}"
@@ -361,9 +401,13 @@ class PdbAtomIterator(SequenceIterator):
         The sequences are derived from the 3D structure (ATOM records), not the
         SEQRES lines in the PDB file header.
 
-        Unrecognized polymer residues are represented by "X"; non-polymer
-        residues such as waters are omitted. Missing internal residue numbers
-        are represented by "-".
+        Each chain is read as a protein, DNA or RNA, whichever most of its
+        ATOM records are, and record.annotations["molecule_type"] says which.
+        A DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+
+        In a protein, unrecognised residues and any nucleotides are left out.
+        In a nucleic acid, unrecognised nucleotides are read as "N" if they are
+        bonded to a neighbour. Ligands and any amino acids are left out.
 
         In addition to information from the PDB header (which is the same for
         all records), the following chain specific information is placed in the
@@ -374,8 +418,8 @@ class PdbAtomIterator(SequenceIterator):
         record.annotations["model"] = Model ID (typically zero)
 
         Where residues are missing from the structure, as indicated by
-        residue numbering, the sequence is filled in with '-' characters to
-        match the size of the missing region, and  None is included as the
+        residue numbering, the sequence is filled in with 'X' characters (or
+        'N' for DNA and RNA) to match the size of the missing region, and  None is included as the
         corresponding entry in the list record.annotations["residues"].
 
         This function uses the Bio.PDB module to do most of the hard work. The
@@ -475,6 +519,11 @@ class CifSeqresIterator(SequenceIterator):
         and _struct_ref_seq. The _pdbx_poly_seq records contain sequence
         information, and the _struct_ref_seq records contain database
         cross-references.
+
+        Each chain is read as a protein, DNA or RNA, whichever it has most
+        residues of, and record.annotations["molecule_type"] says which. A
+        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+        Unrecognised residues become "X" in a protein, and "N" in DNA or RNA.
 
         See:
         http://mmcif.wwpdb.org/dictionaries/mmcif_pdbx_v40.dic/Categories/pdbx_poly_seq_scheme.html
@@ -612,11 +661,8 @@ class CifSeqresIterator(SequenceIterator):
 
         seqres_records = []
         for chn_id, residues in sorted(chains.items()):
-            record = SeqRecord(
-                Seq("".join(_resname_to_letter(res) for res in residues))
-            )
-            record.annotations = {"chain": chn_id}
-            record.annotations["molecule_type"] = _molecule_type(residues)
+            record = _seqres_record(residues)
+            record.annotations["chain"] = chn_id
             strand_id = strand_ids[chn_id]
             if strand_id in metadata:
                 m = metadata[strand_id][0]
@@ -653,9 +699,13 @@ class CifAtomIterator(SequenceIterator):
         The sequences are derived from the 3D structure (_atom_site.* fields)
         in the mmCIF file.
 
-        Unrecognized polymer residues are represented by "X"; non-polymer
-        residues such as waters are omitted. Missing internal residue numbers
-        are represented by "-".
+        Each chain is read as a protein, DNA or RNA, whichever most of its
+        ATOM records are, and record.annotations["molecule_type"] says which.
+        A DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+
+        In a protein, unrecognised residues and any nucleotides are left out.
+        In a nucleic acid, unrecognised nucleotides are read as "N" if they are
+        bonded to a neighbour. Ligands and any amino acids are left out.
 
         In addition to information from the PDB header (which is the same for
         all records), the following chain specific information is placed in the
@@ -666,8 +716,8 @@ class CifAtomIterator(SequenceIterator):
         record.annotations["model"] = Model ID (typically zero)
 
         Where residues are missing from the structure, as indicated by
-        residue numbering, the sequence is filled in with '-' characters to
-        match the size of the missing region, and  None is included as the
+        residue numbering, the sequence is filled in with 'X' characters (or
+        'N' for DNA and RNA) to match the size of the missing region, and  None is included as the
         corresponding entry in the list record.annotations["residues"].
         A chain whose residue numbering leaves more than 100,000 residues
         missing raises ValueError.
