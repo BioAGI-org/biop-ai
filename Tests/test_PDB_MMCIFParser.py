@@ -10,9 +10,11 @@
 
 """Unit tests for the MMCIF portion of the Bio.PDB module."""
 
+import pickle
 import tempfile
 import unittest
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 
 try:
@@ -549,6 +551,44 @@ class CIFtoPDB(unittest.TestCase):
 
         with self.assertRaises(PDBIOException):
             pdb_writer.save(filename, preserve_atom_numbering=True)
+
+
+class SharedParserTests(unittest.TestCase):
+    """Threads can share one parser."""
+
+    def test_shared_parser(self):
+        """Concurrent calls return the structures asked for."""
+        paths = [support.DATA / "PDB" / f"{name}.cif" for name in ("1A8O", "1LCD")]
+        inputs = list(enumerate(paths * 6))
+        for parser_class in (MMCIFParser, FastMMCIFParser):
+            parser = parser_class(QUIET=True)
+            counts = {
+                path: len(list(parser.get_structure("", path).get_residues()))
+                for path in paths
+            }
+            with self.subTest(parser=parser_class.__name__):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    structures = list(
+                        pool.map(
+                            lambda item: parser.get_structure(str(item[0]), item[1]),
+                            inputs,
+                        )
+                    )
+                for i, structure in enumerate(structures):
+                    self.assertEqual(structure.id, str(i))
+                    self.assertEqual(
+                        len(list(structure.get_residues())), counts[inputs[i][1]]
+                    )
+
+    def test_pickle_parser(self):
+        """A parser can still be pickled and used."""
+        for parser_class in (MMCIFParser, FastMMCIFParser):
+            with self.subTest(parser=parser_class.__name__):
+                parser = pickle.loads(pickle.dumps(parser_class(QUIET=True)))
+                structure = parser.get_structure(
+                    "1A8O", support.DATA / "PDB" / "1A8O.cif"
+                )
+                self.assertEqual(structure.id, "1A8O")
 
 
 if __name__ == "__main__":

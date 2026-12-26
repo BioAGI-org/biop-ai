@@ -553,7 +553,10 @@ class ParseRealPDB_tests(unittest.TestCase):
     def test_shared_parser(self):
         """Concurrent calls on one parser must return the requested structures."""
         parser = PDBParser(QUIET=True)
-        inputs = [("PDB/ions.pdb", 2), ("PDB/1A8O.pdb", 158)] * 8
+        inputs = [
+            (support.DATA / "PDB" / "ions.pdb", 2),
+            (support.DATA / "PDB" / "1A8O.pdb", 158),
+        ] * 8
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [
                 pool.submit(parser.get_structure, str(i), path)
@@ -568,8 +571,20 @@ class ParseRealPDB_tests(unittest.TestCase):
         """A parser can still be pickled and used after deserialization."""
         parser = pickle.loads(pickle.dumps(PDBParser(PERMISSIVE=False)))
         self.assertFalse(parser.PERMISSIVE)
-        structure = parser.get_structure("ions", "PDB/ions.pdb")
+        structure = parser.get_structure("ions", support.DATA / "PDB" / "ions.pdb")
         self.assertEqual(structure.id, "ions")
+
+    def test_subclass_without_base_init(self):
+        """A subclass which skips PDBParser.__init__ still has a lock."""
+
+        class Parser(PDBParser):
+            def __init__(self):
+                self.header = {"name": "test"}
+
+        self.assertEqual(Parser().get_header(), {"name": "test"})
+        self.assertEqual(
+            pickle.loads(pickle.dumps(PDBParser())).get_header(), PDBParser().header
+        )
 
     def test_SMCRA(self):
         """Walk down the structure hierarchy and test parser reliability."""
