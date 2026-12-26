@@ -55,6 +55,30 @@ class TestBinaryWriting(unittest.TestCase):
                     self.assertFalse(out.closed)
                     self.assertEqual(self.target.id, "ref.chr1")
 
+    def test_maf_gap_only_row(self):
+        """A row of gaps still has a position in its source sequence."""
+        for fmt in ("maf", "bigmaf"):
+            for position in (0, 3, len(self.query)):
+                with self.subTest(fmt=fmt, position=position):
+                    expected = [[10, 14], [position, position]]
+                    if fmt == "maf":
+                        stream = StringIO(
+                            "##maf version=1\n\na\n"
+                            "s ref.chr1 10 4 + 40 GGGG\n"
+                            f"s alt.chr2 {10 - position} 0 - 10 ----\n"
+                        )
+                        copy = Align.read(stream, "maf")
+                    else:
+                        record = Align.Alignment(
+                            [self.target, self.query], np.array(expected)
+                        )
+                        with tempfile.TemporaryFile() as out:
+                            Align.write(record, out, "bigmaf", targets=[self.target])
+                            out.seek(0)
+                            copy = Align.read(out, "bigmaf")
+                    self.assertEqual(copy.coordinates.tolist(), expected)
+                    self.assertEqual(copy[1], "----")
+
     def test_repeat_write(self):
         """The writer must not edit caller-owned records, even when shared."""
         for fmt in ("bigbed", "bigpsl", "bigmaf"):
