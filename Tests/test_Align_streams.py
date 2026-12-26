@@ -212,6 +212,16 @@ class TestNonSeekableBehaviour(unittest.TestCase):
                     # and now that all of them have been read, len() knows:
                     self.assertEqual(len(alignments), 5)
 
+    def test_full_slice(self):
+        """A full slice must fail before consuming a stream we cannot restore."""
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                with nonseekable(kind, EMBOSS) as stream:
+                    alignments = Align.parse(stream, "emboss")
+                    with self.assertRaises(io.UnsupportedOperation):
+                        alignments[:]
+                    self.assertEqual(len(list(alignments)), 5)
+
     def test_second_pass(self):
         for kind in KINDS:
             with self.subTest(kind=kind):
@@ -243,6 +253,77 @@ class TestNonSeekableBehaviour(unittest.TestCase):
 
 class TestSeekableBehaviour(unittest.TestCase):
     """Pin how streams that can seek behave."""
+
+    def test_full_slice(self):
+        """A slice keeps the header and all records, including those already read."""
+        fixtures = {
+            **FIXTURES,
+            "bigbed": support.DATA / "Blat" / "dna_rna.bb",
+            "bigpsl": support.DATA / "Blat" / "dna_rna.psl.bb",
+            "bigmaf": support.DATA / "MAF" / "ucsc_test.bb",
+        }
+        for fmt, path in fixtures.items():
+            with self.subTest(fmt=fmt), Align.parse(path, fmt) as reader:
+                expected = summarize(reader)
+                reader.rewind()
+                next(reader)
+                snapshot = reader[:]
+                self.assertIsInstance(snapshot, Align.Alignments)
+                self.assertEqual(summarize(snapshot), expected)
+                if hasattr(reader, "metadata"):
+                    self.assertEqual(snapshot.metadata, reader.metadata)
+                    self.assertIsNot(snapshot.metadata, reader.metadata)
+                if hasattr(reader, "targets"):
+                    self.assertEqual(
+                        [(r.id, len(r)) for r in snapshot.targets],
+                        [(r.id, len(r)) for r in reader.targets],
+                    )
+                if hasattr(reader, "declaration"):
+                    self.assertEqual(snapshot.declaration, reader.declaration)
+                for attr in ("reference", "query_name", "identifiers"):
+                    if hasattr(reader, attr):
+                        self.assertEqual(getattr(snapshot, attr), getattr(reader, attr))
+                self.assertFalse(hasattr(snapshot, "source"))
+                remaining = [next(reader) for _ in expected[1:]]
+                self.assertEqual(summarize(remaining), expected[1:])
+                self.assertIsNone(next(reader, None))
+
+    def test_slice_excludes_reader_state(self):
+        """Attributes added by the caller must not replace methods of the list."""
+        with Align.parse(EMBOSS, "emboss") as reader:
+            reader.append = False
+            reader.output = StringIO()
+            snapshot = reader[:]
+        self.assertEqual(len(snapshot), 5)
+        self.assertFalse(hasattr(snapshot, "output"))
+        self.assertEqual(snapshot.index(snapshot[0]), 0)
+
+    def test_slice_keeps_first_header(self):
+        """Later query headers must not replace the file header on a slice."""
+        block = (
+            "# BLASTN 2.13.0+\n# Query: {0}\n# Database: {0}_db\n"
+            "# Fields: query id, subject id, % identity, alignment length\n"
+            "# 1 hits found\n{0}\tsubject1\t100.0\t4\n"
+        )
+        text = (
+            block.format("one") + block.format("two") + "# BLAST processed 2 queries\n"
+        )
+        reader = Align.parse(StringIO(text), "tabular")
+        snapshot = reader[:]
+        self.assertEqual(snapshot.metadata["Database"], "one_db")
+        self.assertEqual([a.query.id for a in snapshot], ["one", "two"])
+        self.assertEqual(next(reader).query.id, "one")
+
+    def test_restore_after_error(self):
+        """Looking ahead to a malformed record must not lose the next good one."""
+        for operation in (len, lambda reader: reader[:]):
+            with self.subTest(operation=operation):
+                stream = StringIO("chr1\t0\t5\nchr2\t3\t7\nchr3\tx\t6\n")
+                reader = Align.parse(stream, "bed")
+                next(reader)
+                with self.assertRaises(ValueError):
+                    operation(reader)
+                self.assertEqual(next(reader).target.id, "chr2")
 
     def test_empty(self):
         for fmt in ("fasta", "a2m", "msf"):

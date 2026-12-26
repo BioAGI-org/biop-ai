@@ -95,22 +95,6 @@ process can have its own working directory without changing the parent's.
 subprocess. Construct control-file paths explicitly as well. Keep the existing
 relative-path behavior covered by compatibility tests.
 
-### 5. Alignment slicing invokes a parser method on an unrelated object
-
-[`AlignmentIterator.__getitem__()`](Bio/Align/interfaces.py), around lines
-220-226, retrieves `_read_header` from the parser class, then calls it with an
-`Alignments` list as `self`.
-
-This creates an implicit constraint. Header methods must work without their
-actual parser instance. An otherwise ordinary refactor that delegates header
-work to another instance method would need to account for this alternate
-receiver.
-
-**Recommendation:** Introduce an explicit header-data representation or
-copying hook so parser extensions can use ordinary instance methods safely.
-Preserve the metadata and other header attributes exposed on materialized
-alignment collections.
-
 ### 6. SAM parsing combines responsibilities and repeats CIGAR processing
 
 [`AlignmentIterator._read_next_alignment()`](Bio/Align/sam.py), beginning
