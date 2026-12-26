@@ -22,6 +22,8 @@ Classes:
 
 """
 
+import re
+
 
 def parse(handle):
     """Parse Prosite records.
@@ -152,155 +154,153 @@ class Record:
 
 # Everything below are private functions
 
+_DT_FIELDS = (
+    ("created", "CREATED", 1),
+    ("data_update", "DATA UPDATE", 2),
+    ("info_update", "INFO UPDATE", 2),
+)
+
+_NR_HITS_RE = re.compile(r"(\d+)\((\d+)\)")
+_NR_INT_ATTRS = {
+    "/FALSE_NEG": "nr_false_neg",
+    "/PARTIAL": "nr_partial",
+}
+_NR_TUPLE_ATTRS = {
+    "/TOTAL": "nr_total",
+    "/POSITIVE": "nr_positive",
+    "/UNKNOWN": "nr_unknown",
+    "/FALSE_POS": "nr_false_pos",
+}
+
+_CC_ATTRS = {
+    "/TAXO-RANGE": "cc_taxo_range",
+    "/MAX-REPEAT": "cc_max_repeat",
+    "/SKIP-FLAG": "cc_skip_flag",
+    "/MATRIX_TYPE": "cc_matrix_type",
+    "/SCALING_DB": "cc_scaling_db",
+    "/AUTHOR": "cc_author",
+    "/FT_KEY": "cc_ft_key",
+    "/FT_DESC": "cc_ft_desc",
+    "/VERSION": "cc_version",
+}
+
+_DR_ATTRS = {
+    "T": "dr_positive",
+    "F": "dr_false_pos",
+    "N": "dr_false_neg",
+    "P": "dr_potential",
+    "?": "dr_unknown",
+}
+
+
+def _parse_id(value, line):
+    record = Record()
+    cols = value.split("; ")
+    if len(cols) != 2:
+        raise ValueError(f"I don't understand identification line\n{line}")
+    record.name = cols[0]
+    record.type = cols[1].rstrip(".")  # don't want '.'
+    return record
+
+
+def _parse_dt(record, value, line):
+    # e.g. from January 2017,
+    # DT   01-APR-1990 CREATED; 01-APR-1990 DATA UPDATE; 01-APR-1990 INFO UPDATE.
+    # Older files had brackets round the date descriptions and used MMM-YYYY
+    dates = value.rstrip(".").split("; ")
+    for idx, (attr, label, drop) in enumerate(_DT_FIELDS):
+        if dates[idx].endswith((f" ({label})", f" {label}")):
+            setattr(record, attr, dates[idx].rsplit(" ", drop)[0])
+        else:
+            raise ValueError(f"I don't understand date line\n{line}")
+
+
+def _parse_nr(record, value, line):
+    for col in value.split(";"):
+        if not col:
+            continue
+        qual, data = (word.lstrip() for word in col.split("="))
+        if qual == "/RELEASE":
+            release, seqs = data.split(",")
+            record.nr_sp_release = release
+            record.nr_sp_seqs = int(seqs)
+        elif qual in _NR_INT_ATTRS:
+            setattr(record, _NR_INT_ATTRS[qual], int(data))
+        elif qual in _NR_TUPLE_ATTRS:
+            m = _NR_HITS_RE.match(data)
+            if not m:
+                raise ValueError(f"Broken data {data} in comment line\n{line!r}")
+            setattr(record, _NR_TUPLE_ATTRS[qual], tuple(map(int, m.groups())))
+        else:
+            raise ValueError(f"Unknown qual {qual} in comment line\n{line!r}")
+
+
+def _parse_cc(record, value, line):
+    # Expect CC lines like this:
+    # CC   /TAXO-RANGE=??EPV; /MAX-REPEAT=2;
+    # Can (normally) split on ";" and then on "="
+    for col in value.split(";"):
+        if not col or col[:17] == "Automatic scaling":
+            # DNAJ_2 in Release 15 has a non-standard comment line:
+            # CC   Automatic scaling using reversed database
+            # Throw it away.  (Should I keep it?)
+            continue
+        if "=" not in col:
+            # Missing qualifier!  Can we recover gracefully?
+            # For example, from Bug 2403, in PS50293 have:
+            # CC /AUTHOR=K_Hofmann; N_Hulo
+            continue
+        qual, data = (word.lstrip() for word in col.split("="))
+        if qual == "/SITE":
+            pos, desc = data.split(",")
+            record.cc_site.append((int(pos), desc))
+        elif qual in _CC_ATTRS:
+            setattr(record, _CC_ATTRS[qual], data)
+        else:
+            raise ValueError(f"Unknown qual {qual} in comment line\n{line!r}")
+
+
+def _parse_dr(record, value, line):
+    for ref in value.split(";"):
+        if not ref:
+            continue
+        acc, name, ref_type = (word.strip() for word in ref.split(","))
+        attr = _DR_ATTRS.get(ref_type)
+        if attr is None:
+            raise ValueError(f"I don't understand type flag {ref_type}")
+        getattr(record, attr).append((acc, name))
+
+
+_LINE_PARSERS = {
+    "AC": lambda r, v, _: setattr(r, "accession", v.rstrip(";")),
+    "DT": _parse_dt,
+    "DE": lambda r, v, _: setattr(r, "description", v),
+    "PA": lambda r, v, _: setattr(r, "pattern", r.pattern + v),
+    "MA": lambda r, v, _: r.matrix.append(v),
+    "PP": lambda r, v, _: r.postprocessing.extend(v.split(";")),
+    "RU": lambda r, v, _: r.rules.append(v),
+    "NR": _parse_nr,
+    "CC": _parse_cc,
+    "DR": _parse_dr,
+    "3D": lambda r, v, _: r.pdb_structs.extend(id_.rstrip(";") for id_ in v.split()),
+    "PR": lambda r, v, _: r.prorules.extend(v.split(";")),
+    "DO": lambda r, v, _: setattr(r, "pdoc", v.rstrip(";")),
+}
+
 
 def __read(handle):
-    import re
-
     record = None
     for line in handle:
         keyword, value = line[:2], line[5:].rstrip()
         if keyword == "ID":
-            record = Record()
-            cols = value.split("; ")
-            if len(cols) != 2:
-                raise ValueError(f"I don't understand identification line\n{line}")
-            record.name = cols[0]
-            record.type = cols[1].rstrip(".")  # don't want '.'
-        elif keyword == "AC":
-            record.accession = value.rstrip(";")
-        elif keyword == "DT":
-            # e.g. from January 2017,
-            # DT   01-APR-1990 CREATED; 01-APR-1990 DATA UPDATE; 01-APR-1990 INFO UPDATE.
-            # Older files had brackets round the date descriptions and used MMM-YYYY
-            dates = value.rstrip(".").split("; ")
-            if dates[0].endswith((" (CREATED)", " CREATED")):
-                # Remove last word
-                record.created = dates[0].rsplit(" ", 1)[0]
-            else:
-                raise ValueError(f"I don't understand date line\n{line}")
-            if dates[1].endswith((" (DATA UPDATE)", " DATA UPDATE")):
-                # Remove last two words
-                record.data_update = dates[1].rsplit(" ", 2)[0]
-            else:
-                raise ValueError(f"I don't understand date line\n{line}")
-            if dates[2].endswith((" (INFO UPDATE)", " INFO UPDATE")):
-                # Remove last two words
-                record.info_update = dates[2].rsplit(" ", 2)[0]
-            else:
-                raise ValueError(f"I don't understand date line\n{line}")
-        elif keyword == "DE":
-            record.description = value
-        elif keyword == "PA":
-            record.pattern += value
-        elif keyword == "MA":
-            record.matrix.append(value)
-        elif keyword == "PP":
-            record.postprocessing.extend(value.split(";"))
-        elif keyword == "RU":
-            record.rules.append(value)
-        elif keyword == "NR":
-            cols = value.split(";")
-            for col in cols:
-                if not col:
-                    continue
-                qual, data = (word.lstrip() for word in col.split("="))
-                if qual == "/RELEASE":
-                    release, seqs = data.split(",")
-                    record.nr_sp_release = release
-                    record.nr_sp_seqs = int(seqs)
-                elif qual == "/FALSE_NEG":
-                    record.nr_false_neg = int(data)
-                elif qual == "/PARTIAL":
-                    record.nr_partial = int(data)
-                elif qual in ["/TOTAL", "/POSITIVE", "/UNKNOWN", "/FALSE_POS"]:
-                    m = re.match(r"(\d+)\((\d+)\)", data)
-                    if not m:
-                        raise ValueError(
-                            f"Broken data {data} in comment line\n{line!r}"
-                        )
-                    hits = tuple(map(int, m.groups()))
-                    if qual == "/TOTAL":
-                        record.nr_total = hits
-                    elif qual == "/POSITIVE":
-                        record.nr_positive = hits
-                    elif qual == "/UNKNOWN":
-                        record.nr_unknown = hits
-                    elif qual == "/FALSE_POS":
-                        record.nr_false_pos = hits
-                else:
-                    raise ValueError(f"Unknown qual {qual} in comment line\n{line!r}")
-        elif keyword == "CC":
-            # Expect CC lines like this:
-            # CC   /TAXO-RANGE=??EPV; /MAX-REPEAT=2;
-            # Can (normally) split on ";" and then on "="
-            cols = value.split(";")
-            for col in cols:
-                if not col or col[:17] == "Automatic scaling":
-                    # DNAJ_2 in Release 15 has a non-standard comment line:
-                    # CC   Automatic scaling using reversed database
-                    # Throw it away.  (Should I keep it?)
-                    continue
-                if col.count("=") == 0:
-                    # Missing qualifier!  Can we recover gracefully?
-                    # For example, from Bug 2403, in PS50293 have:
-                    # CC /AUTHOR=K_Hofmann; N_Hulo
-                    continue
-                qual, data = (word.lstrip() for word in col.split("="))
-                if qual == "/TAXO-RANGE":
-                    record.cc_taxo_range = data
-                elif qual == "/MAX-REPEAT":
-                    record.cc_max_repeat = data
-                elif qual == "/SITE":
-                    pos, desc = data.split(",")
-                    record.cc_site.append((int(pos), desc))
-                elif qual == "/SKIP-FLAG":
-                    record.cc_skip_flag = data
-                elif qual == "/MATRIX_TYPE":
-                    record.cc_matrix_type = data
-                elif qual == "/SCALING_DB":
-                    record.cc_scaling_db = data
-                elif qual == "/AUTHOR":
-                    record.cc_author = data
-                elif qual == "/FT_KEY":
-                    record.cc_ft_key = data
-                elif qual == "/FT_DESC":
-                    record.cc_ft_desc = data
-                elif qual == "/VERSION":
-                    record.cc_version = data
-                else:
-                    raise ValueError(f"Unknown qual {qual} in comment line\n{line!r}")
-        elif keyword == "DR":
-            refs = value.split(";")
-            for ref in refs:
-                if not ref:
-                    continue
-                acc, name, type = (word.strip() for word in ref.split(","))
-                if type == "T":
-                    record.dr_positive.append((acc, name))
-                elif type == "F":
-                    record.dr_false_pos.append((acc, name))
-                elif type == "N":
-                    record.dr_false_neg.append((acc, name))
-                elif type == "P":
-                    record.dr_potential.append((acc, name))
-                elif type == "?":
-                    record.dr_unknown.append((acc, name))
-                else:
-                    raise ValueError(f"I don't understand type flag {type}")
-        elif keyword == "3D":
-            cols = value.split()
-            for id in cols:
-                record.pdb_structs.append(id.rstrip(";"))
-        elif keyword == "PR":
-            rules = value.split(";")
-            record.prorules.extend(rules)
-        elif keyword == "DO":
-            record.pdoc = value.rstrip(";")
+            record = _parse_id(value, line)
         elif keyword == "//":
             if not record:
                 # Then this was the copyright statement
                 continue
             break
+        elif keyword in _LINE_PARSERS:
+            _LINE_PARSERS[keyword](record, value, line)
         else:
             raise ValueError(f"Unknown keyword {keyword} found")
     else:

@@ -26,6 +26,221 @@ from Bio.SeqRecord import SeqRecord
 
 from .Interfaces import AlignmentIterator
 
+# Whitelisted headers we know about.
+_KNOWN_HEADERS = ("!!NA_MULTIPLE_ALIGNMENT", "!!AA_MULTIPLE_ALIGNMENT", "PileUp")
+
+
+def _parse_msf_header(handle, line):
+    """Validate the GCG MSF header and return the expected alignment length."""
+    # Examples in "Molecular Biology Software Training Manual GCG version 10"
+    # by BBSRC Bioscuences IT Services (BITS), Harpenden, UK, Copyright 1996-2001
+    # would often start with "!!AA_MUTIPLE_ALIGNMENT 1.0" / "PileUp of: ...",
+    # followed by free format text before the MSF/Type/Check line.
+    # MUSCLE uses "PileUp", while other sources use "!!AA_MULTIPLE_ALIGNMENT"
+    # or "!!NA_MULTIPLE_ALIGNMENT".
+    words = line.split()
+    if not words:
+        raise ValueError(
+            "blank first line is not a known GCG MSF header: %s"
+            % ", ".join(_KNOWN_HEADERS)
+        )
+    if words[0] not in _KNOWN_HEADERS:
+        raise ValueError(
+            "%s is not a known GCG MSF header: %s"
+            % (words[0], ", ".join(_KNOWN_HEADERS))
+        )
+
+    while line and " MSF: " not in line:
+        line = handle.readline()
+
+    if not line:
+        raise ValueError("Reached end of file without MSF/Type/Check header line")
+
+    # Header line format (e.g. GCG, MUSCLE, EMBOSS which uses CompCheck:):
+    #   <optional text> MSF: <int> Type: <P|N> <optional date> Check: <int> ..
+    parts = line.strip("\n").split()
+    offset = parts.index("MSF:")
+    if (
+        parts[offset + 2] != "Type:"
+        or parts[-3] not in ("Check:", "CompCheck:")
+        or parts[-1] != ".."
+    ):
+        raise ValueError(
+            "GCG MSF header line should be "
+            "'<optional text> MSF: <int> Type: <letter> <optional date> Check: <int> ..', "
+            " not: %r" % line
+        )
+    try:
+        aln_length = int(parts[offset + 1])
+    except ValueError:
+        aln_length = -1
+    if aln_length < 0:
+        raise ValueError(
+            "GCG MSF header line should have MDF: <int> for column count, not %r"
+            % parts[offset + 1]
+        )
+    seq_type = parts[offset + 3]
+    if seq_type not in ("P", "N"):
+        raise ValueError(
+            "GCG MSF header line should have 'Type: P' (protein) "
+            "or 'Type: N' (nucleotide), not 'Type: %s'" % seq_type
+        )
+    return aln_length
+
+
+def _parse_name_lines(handle, aln_length):
+    """Parse the Name: lines up to // and verify the following blank line."""
+    # Note: T-COFFEE v12.00 adds 'oo' after sequence names.
+    ids = []
+    lengths = []
+    weights = []
+    line = handle.readline()
+    while line and line.strip() != "//":
+        line = handle.readline()
+        if not line.strip().startswith("Name: "):
+            continue
+        if not (" Len: " in line and " Check: " in line and " Weight: " in line):
+            raise ValueError(f"Malformed GCG MSF name line: {line!r}")
+        rest = line[line.index("Name: ") + 6 :].strip()
+        name, rest = rest.split(" Len: ")
+        length, rest = rest.split(" Check: ")
+        check, weight = rest.split(" Weight: ")
+        # T-COFFEE oddity: strip trailing " oo" from sequence names
+        name = name.strip().removesuffix(" oo")
+        if name in ids:
+            raise ValueError(f"Duplicated ID of {name!r}")
+        if " " in name:
+            raise NotImplementedError(f"Space in ID {name!r}")
+        ids.append(name)
+        lengths.append(int(length.strip()))
+        int(check.strip())  # validate checksum is an integer
+        weights.append(float(weight.strip()))
+
+    if not line:
+        raise ValueError("End of file while looking for end of header // line.")
+
+    max_length = max(lengths)
+    if aln_length != max_length:
+        # In broken examples from IMGTHLA was possible to continue
+        # https://github.com/ANHIG/IMGTHLA/issues/201
+        max_count = sum(1 for length in lengths if length == max_length)
+        raise ValueError(
+            "GCG MSF header said alignment length %i, but %s of %i sequences said Len: %s"
+            % (aln_length, max_count, len(ids), max_length)
+        )
+
+    line = handle.readline()
+    if not line:
+        raise ValueError("End of file after // line, expected sequences.")
+    if line.strip():
+        raise ValueError("After // line, expected blank line before sequences.")
+
+    return ids, lengths, weights
+
+
+def _validate_coord_line(words, line, completed_length, aln_length):
+    """Validate an optional coordinate header line at the start of a block."""
+    try:
+        start = int(words[0])
+    except ValueError:
+        start = -1
+    if start != completed_length + 1:
+        raise ValueError(
+            "Expected GCG MSF coordinate line starting %i, got: %r"
+            % (completed_length + 1, line)
+        )
+    if len(words) > 1:
+        # Final block usually not full 50 chars, so expect start only.
+        if len(words) != 2:
+            end = -1
+        else:
+            try:
+                end = int(words[1])
+            except ValueError:
+                end = -1
+        expected_end = min(aln_length, completed_length + 50)
+        if end != expected_end:
+            raise ValueError(
+                "Expected GCG MSF coordinate line %i to %i, got: %r"
+                % (completed_length + 1, expected_end, line)
+            )
+
+
+def _read_sequence_blocks(handle, ids, lengths, aln_length):
+    """Read interleaved sequence blocks until aln_length columns are covered."""
+    seqs = [[] for _ in ids]
+    completed_length = 0
+    while completed_length < aln_length:
+        for idx, name in enumerate(ids):
+            line = handle.readline()
+            if idx == 0 and not line.strip():
+                # T-COFFEE uses two blank lines between blocks, rather than one
+                while line and not line.strip():
+                    line = handle.readline()
+            if not line:
+                raise ValueError("End of file where expecting sequence data.")
+            words = line.strip().split()
+            if idx == 0 and words and words[0] != name:
+                _validate_coord_line(words, line, completed_length, aln_length)
+                line = handle.readline()
+                words = line.strip().split()
+
+            if not words:
+                # Should be sequence here, but perhaps it's a short one?
+                if (
+                    lengths[idx] < aln_length
+                    and len("".join(seqs[idx])) == lengths[idx]
+                ):
+                    pass
+                else:
+                    raise ValueError(f"Expected sequence for {name}, got: {line!r}")
+            elif words[0] == name:
+                if len(words) == 1:
+                    raise ValueError(f"Expected sequence after {name!r}, got: {line!r}")
+                seqs[idx].extend(words[1:])
+            else:
+                raise ValueError(f"Expected sequence for {name!r}, got: {line!r}")
+
+        completed_length += 50
+        line = handle.readline()
+        if line.strip():
+            raise ValueError(f"Expected blank line, got: {line!r}")
+    return seqs
+
+
+def _skip_trailing_lines(handle):
+    """Skip trailing blank lines and return the next alignment header, or None."""
+    while True:
+        line = handle.readline()
+        if not line:
+            return None
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.split()[0] in _KNOWN_HEADERS:
+            return line
+        raise ValueError(f"Unexpected line after GCG MSF alignment: {line!r}")
+
+
+def _finalize_sequences(seqs, lengths, aln_length):
+    """Join sequence fragments, remap gap characters, and pad truncated seqs."""
+    joined = ["".join(s).replace("~", "-").replace(".", "-") for s in seqs]
+    padded = False
+    for idx, (length, s) in enumerate(zip(lengths, joined)):
+        if len(s) < aln_length and len(s) == length:
+            padded = True
+            joined[idx] = s + "-" * (aln_length - len(s))
+    if padded:
+        import warnings
+
+        from Bio import BiopythonParserWarning
+
+        warnings.warn(
+            "One of more alignment sequences were truncated and have been gap padded",
+            BiopythonParserWarning,
+        )
+    return joined
+
 
 class MsfIterator(AlignmentIterator):
     """GCG MSF alignment iterator."""
@@ -47,276 +262,11 @@ class MsfIterator(AlignmentIterator):
         if not line:
             raise StopIteration
 
-        # Whitelisted headers we know about.
-        known_headers = ["!!NA_MULTIPLE_ALIGNMENT", "!!AA_MULTIPLE_ALIGNMENT", "PileUp"]
-        # Examples in "Molecular Biology Software Training Manual GCG version 10"
-        # by BBSRC Bioscuences IT Services (BITS), Harpenden, UK, Copyright 1996-2001
-        # would often start as follows:
-        #
-        # !!AA_MUTIPLE_ALIGNMENT 1.0
-        # PileUp of: @/usr/users2/culhane/...
-        #
-        # etc with other seemingly free format text before getting to the
-        # MSF/Type/Check line and the following Name: lines block and // line.
-        #
-        # MUSCLE just has a line "PileUp", while other sources just use the line
-        # "!!AA_MULTIPLE_ALIGNMENT" (amino acid) or "!!NA_MULTIPLE_ALIGNMENT"
-        # (nucleotide).
-        words = line.split()
-        if not words:
-            raise ValueError(
-                "blank first line is not a known GCG MSF header: %s"
-                % ", ".join(known_headers)
-            )
-        if words[0] not in known_headers:
-            raise ValueError(
-                "%s is not a known GCG MSF header: %s"
-                % (words[0], ", ".join(known_headers))
-            )
-
-        while line and " MSF: " not in line:
-            line = handle.readline()
-
-        if not line:
-            raise ValueError("Reached end of file without MSF/Type/Check header line")
-
-        # Quoting from "Molecular Biology Software Training Manual GCG version 10"
-        # by BBSRC Bioscuences IT Services (BITS), Harpenden, UK. Copyright 1996-2001.
-        # Page 31:
-        #
-        # "Header information is before a .. (double dot) in a GCG format file.
-        #  The file will also have a checksum specific for that file."
-        #
-        # This was followed by a single non-aligned sequence, but this convention
-        # appears to also be used in the GCG MSF files. Quoting other examples in
-        # this reference, page 31:
-        #
-        # localpileup_17.msf  MSF: 195  Type: P  January 6, 2000 15:41  Check: 4365 ..
-        #
-        # Except from page 148:
-        #
-        # localpileup_106.msf  MSF: 457  Type: P  November 28, 2000 16:09  Check: 2396 ..
-        #
-        # Quoting output from MUSCLE v3.8, have two leading spaces and a zero checksum:
-        #
-        #   MSF: 689  Type: N  Check: 0000  ..
-        #
-        # By observation, the MSF value is the column count, type is N (nucleotide)
-        # or P (protein / amino acid).
-        #
-        # In a possible bug, EMBOSS v6.6.0.0 uses CompCheck: rather than Check: as shown,
-        #
-        # $ seqret -sequence Tests/Fasta/f002 -auto -stdout -osformat msf
-        # !!NA_MULTIPLE_ALIGNMENT 1.0
-        #
-        #   stdout MSF: 633 Type: N 01/08/19 CompCheck: 8543 ..
-        #
-        #   Name: G26680     Len: 633  Check: 4334 Weight: 1.00
-        #   Name: G26685     Len: 633  Check: 3818 Weight: 1.00
-        #   Name: G29385     Len: 633  Check:  391 Weight: 1.00
-        #
-        # //
-        #
-        parts = line.strip("\n").split()
-        offset = parts.index("MSF:")
-        if (
-            parts[offset + 2] != "Type:"
-            or parts[-3] not in ("Check:", "CompCheck:")
-            or parts[-1] != ".."
-        ):
-            raise ValueError(
-                "GCG MSF header line should be "
-                "'<optional text> MSF: <int> Type: <letter> <optional date> Check: <int> ..', "
-                " not: %r" % line
-            )
-        try:
-            aln_length = int(parts[offset + 1])
-        except ValueError:
-            aln_length = -1
-        if aln_length < 0:
-            raise ValueError(
-                "GCG MSF header line should have MDF: <int> for column count, not %r"
-                % parts[offset + 1]
-            )
-        seq_type = parts[offset + 3]
-        if seq_type not in ["P", "N"]:
-            raise ValueError(
-                "GCG MSF header line should have 'Type: P' (protein) "
-                "or 'Type: N' (nucleotide), not 'Type: %s'" % seq_type
-            )
-
-        # There should be a blank line after that header line, then the Name: lines
-        #
-        # In a possible bug, T-COFFEE v12.00 adds 'oo' after the names, as shown here,
-        #
-        # PileUp
-        #
-        #
-        #
-        #    MSF:  628  Type: P    Check:   147   ..
-        #
-        #  Name: AK1H_ECOLI/1-378 oo  Len:  628  Check:  3643  Weight:  1.000
-        #  Name: AKH_HAEIN/1-382 oo  Len:  628  Check:  6504  Weight:  1.000
-        #
-        # //
-        ids = []
-        lengths = []
-        checks = []
-        weights = []
-        line = handle.readline()
-        while line and line.strip() != "//":
-            line = handle.readline()
-            if line.strip().startswith("Name: "):
-                if " Len: " in line and " Check: " in line and " Weight: " in line:
-                    rest = line[line.index("Name: ") + 6 :].strip()
-                    name, rest = rest.split(" Len: ")
-                    length, rest = rest.split(" Check: ")
-                    check, weight = rest.split(" Weight: ")
-                    name = name.strip()
-                    if name.endswith(" oo"):
-                        # T-COFFEE oddity, ignore this
-                        name = name[:-3]
-                    if name in ids:
-                        raise ValueError(f"Duplicated ID of {name!r}")
-                    if " " in name:
-                        raise NotImplementedError(f"Space in ID {name!r}")
-                    ids.append(name)
-                    # Expect aln_length <= int(length.strip()), see below
-                    lengths.append(int(length.strip()))
-                    checks.append(int(check.strip()))
-                    weights.append(float(weight.strip()))
-                else:
-                    raise ValueError(f"Malformed GCG MSF name line: {line!r}")
-        if not line:
-            raise ValueError("End of file while looking for end of header // line.")
-
-        if aln_length != max(lengths):
-            # In broken examples from IMGTHLA was possible to continue
-            # https://github.com/ANHIG/IMGTHLA/issues/201
-            max_length = max(lengths)
-            max_count = sum(1 for _ in lengths if _ == max_length)
-            raise ValueError(
-                "GCG MSF header said alignment length %i, but %s of %i sequences said Len: %s"
-                % (aln_length, max_count, len(ids), max_length)
-            )
-
-        line = handle.readline()
-        if not line:
-            raise ValueError("End of file after // line, expected sequences.")
-        if line.strip():
-            raise ValueError("After // line, expected blank line before sequences.")
-
-        # Now load the sequences
-        seqs = [[] for _ in ids]  # list of empty lists
-        completed_length = 0
-        while completed_length < aln_length:
-            # Note might have a coordinate header line (seems to be optional)
-            for idx, name in enumerate(ids):
-                line = handle.readline()
-                if idx == 0 and not line.strip():
-                    # T-COFFEE uses two blank lines between blocks, rather than one
-                    while line and not line.strip():
-                        line = handle.readline()
-                if not line:
-                    raise ValueError("End of file where expecting sequence data.")
-                # print("Looking for seq for %s in line: %r" % (name, line))
-                words = line.strip().split()
-                # Should we use column numbers, rather than assuming no spaces in names?
-                if idx == 0 and words and words[0] != name:
-                    # print("Actually have a coord line")
-                    # Hopefully this is a coordinate header before the first seq
-                    try:
-                        i = int(words[0])
-                    except ValueError:
-                        i = -1
-                    if i != completed_length + 1:
-                        raise ValueError(
-                            "Expected GCG MSF coordinate line starting %i, got: %r"
-                            % (completed_length + 1, line)
-                        )
-                    if len(words) > 1:
-                        # Final block usually not full 50 chars, so expect start only.
-                        if len(words) != 2:
-                            i = -1
-                        else:
-                            try:
-                                i = int(words[1])
-                            except ValueError:
-                                i = -1
-                        if i != min(aln_length, completed_length + 50):
-                            raise ValueError(
-                                "Expected GCG MSF coordinate line %i to %i, got: %r"
-                                % (
-                                    completed_length + 1,
-                                    min(aln_length, completed_length + 50),
-                                    line,
-                                )
-                            )
-                    line = handle.readline()
-                    words = line.strip().split()
-                    # print("Still looking for seq for %s in line: %r" % (name, line))
-                # Dealt with any coordinate header line, should now be sequence
-                if not words:
-                    # Should be sequence here, but perhaps its a short one?
-                    if (
-                        lengths[idx] < aln_length
-                        and len("".join(seqs[idx])) == lengths[idx]
-                    ):
-                        # Is this actually allowed in the format? Personally I would
-                        # expect a line with name and a block of trailing ~ here.
-                        pass
-                    else:
-                        raise ValueError(f"Expected sequence for {name}, got: {line!r}")
-                elif words[0] == name:
-                    if len(words) == 1:
-                        raise ValueError(
-                            f"Expected sequence after {name!r}, got: {line!r}"
-                        )
-                    # print(i, name, repr(words))
-                    seqs[idx].extend(words[1:])
-                else:
-                    raise ValueError(f"Expected sequence for {name!r}, got: {line!r}")
-            # TODO - check the sequence lengths thus far are consistent
-            # with blocks of 50?
-            completed_length += 50
-            line = handle.readline()
-            if line.strip():
-                raise ValueError(f"Expected blank line, got: {line!r}")
-
-        # Skip over any whitespace at the end...
-        while True:
-            line = handle.readline()
-            if not line:
-                # End of file, no more alignments
-                break
-            elif not line.strip():
-                # Blank line, ignore
-                pass
-            elif line.strip().split()[0] in known_headers:
-                # Looks like the start of another alignment:
-                self._header = line
-                break
-            else:
-                raise ValueError(f"Unexpected line after GCG MSF alignment: {line!r}")
-
-        # Combine list of strings into single string, remap gaps
-        seqs = ["".join(s).replace("~", "-").replace(".", "-") for s in seqs]
-
-        # Apply any trailing padding for short sequences
-        padded = False
-        for idx, (length, s) in enumerate(zip(lengths, seqs)):
-            if len(s) < aln_length and len(s) == length:
-                padded = True
-                seqs[idx] = s + "-" * (aln_length - len(s))
-        if padded:
-            import warnings
-
-            from Bio import BiopythonParserWarning
-
-            warnings.warn(
-                "One of more alignment sequences were truncated and have been gap padded",
-                BiopythonParserWarning,
-            )
+        aln_length = _parse_msf_header(handle, line)
+        ids, lengths, weights = _parse_name_lines(handle, aln_length)
+        seqs = _read_sequence_blocks(handle, ids, lengths, aln_length)
+        self._header = _skip_trailing_lines(handle)
+        seqs = _finalize_sequences(seqs, lengths, aln_length)
 
         records = (
             SeqRecord(Seq(s), id=i, name=i, description=i, annotations={"weight": w})

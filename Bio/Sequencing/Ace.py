@@ -288,6 +288,163 @@ class Contig:
             self.uorc = header[5]
 
 
+def _next_nonblank(stream, line="", eof_msg=None):
+    """Return the first non-blank line (starting from line) or None on EOF."""
+    while not line.strip():
+        try:
+            line = next(stream)
+        except StopIteration:
+            if eof_msg is not None:
+                raise ValueError(eof_msg) from None
+            return None
+    return line
+
+
+def _read_sequence_block(stream):
+    """Read stripped sequence lines until a blank line or EOF."""
+    lines = []
+    for line in stream:
+        line = line.strip()
+        if not line:
+            break
+        lines.append(line)
+    return "".join(lines)
+
+
+def _read_prefixed_block(stream, line, prefix, cls, dest, eof_msg):
+    """Consume consecutive lines with prefix, appending cls(line) to dest."""
+    while line.startswith(prefix):
+        dest.append(cls(line))
+        try:
+            line = next(stream)
+        except StopIteration:
+            raise ValueError(eof_msg) from None
+    return line
+
+
+def _read_comment_block(stream, comments):
+    """Read COMMENT{ ... C} lines into comments."""
+    for line in stream:
+        line = line.strip()
+        if line.endswith("C}"):
+            break
+        comments.append(line)
+
+
+def _read_rt_block(stream, read_obj):
+    if read_obj.rt is None:
+        read_obj.rt = []
+    for line in stream:
+        line = line.strip()
+        if line.startswith("COMMENT{"):
+            if line[8:].strip():
+                # MIRA 3.0.5 would miss the new line out :(
+                read_obj.rt[-1].comment.append(line[8:])
+            _read_comment_block(stream, read_obj.rt[-1].comment)
+        elif line == "}":
+            break
+        else:
+            read_obj.rt.append(rt(line))
+
+
+def _read_wr_block(stream, read_obj):
+    if read_obj.wr is None:
+        read_obj.wr = []
+    for line in stream:
+        line = line.strip()
+        if line == "}":
+            break
+        read_obj.wr.append(wr(line))
+
+
+def _read_wa_block(stream, record):
+    if record.wa is None:
+        record.wa = []
+    try:
+        line = next(stream)
+    except StopIteration:
+        raise ValueError("Failed to read WA block") from None
+    record.wa.append(wa(line))
+    for line in stream:
+        line = line.strip()
+        if line == "}":
+            break
+        record.wa[-1].info.append(line)
+
+
+def _read_ct_block(stream, record):
+    if record.ct is None:
+        record.ct = []
+    try:
+        line = next(stream)
+    except StopIteration:
+        raise ValueError("Failed to read CT block") from None
+    record.ct.append(ct(line))
+    for line in stream:
+        line = line.strip()
+        if line == "COMMENT{":
+            _read_comment_block(stream, record.ct[-1].comment)
+        elif line == "}":
+            break
+        else:
+            record.ct[-1].info.append(line)
+
+
+def _read_trailing_tags(stream, line, record, read_obj):
+    """Read RT/WR/WA/CT blocks interspersed after a read; return next line."""
+    # Tags at the end of the file could belong to a previous read/contig;
+    # we store them where they appear and ACEFileRecord.sort() relocates them.
+    while True:
+        line = _next_nonblank(stream, line)
+        if line is None:
+            return ""
+        if line.startswith("RT{"):
+            _read_rt_block(stream, read_obj)
+        elif line.startswith("WR{"):
+            _read_wr_block(stream, read_obj)
+        elif line.startswith("WA{"):
+            _read_wa_block(stream, record)
+        elif line.startswith("CT{"):
+            _read_ct_block(stream, record)
+        else:
+            return line
+        line = ""
+
+
+def _read_contig_reads(stream, line, record):
+    """Read all RD/QA/DS blocks and trailing tags belonging to a contig."""
+    while True:
+        # each read must have a rd and qa
+        try:
+            while not line.startswith("RD "):
+                line = next(stream)
+        except StopIteration:
+            raise ValueError("Failed to find RD line") from None
+
+        read_obj = Reads(line)
+        record.reads.append(read_obj)
+        if read_obj.rd is None:
+            raise ValueError("Failed to parse RD line")
+        read_obj.rd.sequence = _read_sequence_block(stream)
+
+        line = _next_nonblank(stream) or ""
+        if not line.startswith("QA "):
+            raise ValueError("Failed to find QA line")
+        read_obj.qa = qa(line)
+
+        # now one optional DS can follow
+        line = _next_nonblank(stream)
+        if line is None:
+            return ""
+        if line.startswith("DS "):
+            read_obj.ds = ds(line)
+            line = ""
+
+        line = _read_trailing_tags(stream, line, record, read_obj)
+        if not line.startswith("RD"):  # another read?
+            return line
+
+
 def _parse(stream):
     """Iterate of ACE file contig by contig by reading from a file-like object.
 
@@ -304,24 +461,15 @@ def _parse(stream):
     while True:
         # at beginning, skip the AS and look for first CO command
         try:
-            while True:
-                if line.startswith("CO"):
-                    break
+            while not line.startswith("CO"):
                 line = next(stream)
         except StopIteration:
             return
 
         record = Contig(line)
+        record.sequence = _read_sequence_block(stream)
 
-        for line in stream:
-            line = line.strip()
-            if not line:
-                break
-            record.sequence += line
-
-        for line in stream:
-            if line.strip():
-                break
+        line = _next_nonblank(stream) or ""
         if not line.startswith("BQ"):
             raise ValueError("Failed to find BQ line")
 
@@ -330,165 +478,17 @@ def _parse(stream):
                 break
             record.quality.extend(int(x) for x in line.split())
 
-        for line in stream:
-            if line.strip():
-                break
+        line = _next_nonblank(stream) or ""
+        line = _read_prefixed_block(
+            stream, line, "AF ", af, record.af, "Unexpected end of AF block"
+        )
+        line = _next_nonblank(stream, line, eof_msg="Unexpected end of file")
+        line = _read_prefixed_block(
+            stream, line, "BS ", bs, record.bs, "Failed to find end of BS block"
+        )
 
-        while True:
-            if not line.startswith("AF "):
-                break
-            record.af.append(af(line))
-            try:
-                line = next(stream)
-            except StopIteration:
-                raise ValueError("Unexpected end of AF block") from None
-
-        while True:
-            if line.strip():
-                break
-            try:
-                line = next(stream)
-            except StopIteration:
-                raise ValueError("Unexpected end of file") from None
-
-        while True:
-            if not line.startswith("BS "):
-                break
-            record.bs.append(bs(line))
-            try:
-                line = next(stream)
-            except StopIteration:
-                raise ValueError("Failed to find end of BS block") from None
-
-        # now read all the read data
-        # it starts with a 'RD', and then a mandatory QA
-        # then follows an optional DS
-        # CT,RT,WA,WR may or may not be there in unlimited quantity.
-        # They might refer to the actual read or contig, or, if
-        # encountered at the end of file, to any previous read or contig.
-        # The sort() method deals with that later.
-        while True:
-            # each read must have a rd and qa
-            try:
-                while True:
-                    # If I've met the condition, then stop reading the line.
-                    if line.startswith("RD "):
-                        break
-                    line = next(stream)
-            except StopIteration:
-                raise ValueError("Failed to find RD line") from None
-
-            record.reads.append(Reads(line))
-
-            for line in stream:
-                line = line.strip()
-                if not line:
-                    break
-                record.reads[-1].rd.sequence += line
-
-            for line in stream:
-                if line.strip():
-                    break
-            if not line.startswith("QA "):
-                raise ValueError("Failed to find QA line")
-            record.reads[-1].qa = qa(line)
-
-            # now one ds can follow
-            for line in stream:
-                if line.strip():
-                    break
-            else:
-                break
-
-            if line.startswith("DS "):
-                record.reads[-1].ds = ds(line)
-                line = ""
-            # the file could just end, or there's some more stuff.
-            # In ace files, anything can happen.
-            # the following tags are interspersed between reads and can appear multiple times.
-            while True:
-                # something left
-                try:
-                    while True:
-                        if line.strip():
-                            break
-                        line = next(stream)
-                except StopIteration:
-                    # file ends here
-                    break
-                if line.startswith("RT{"):
-                    # now if we're at the end of the file, this rt could
-                    # belong to a previous read, not the actual one.
-                    # we store it here were it appears, the user can sort later.
-                    if record.reads[-1].rt is None:
-                        record.reads[-1].rt = []
-                    for line in stream:
-                        line = line.strip()
-                        # if line=="COMMENT{":
-                        if line.startswith("COMMENT{"):
-                            if line[8:].strip():
-                                # MIRA 3.0.5 would miss the new line out :(
-                                record.reads[-1].rt[-1].comment.append(line[8:])
-                            for line in stream:
-                                line = line.strip()
-                                if line.endswith("C}"):
-                                    break
-                                record.reads[-1].rt[-1].comment.append(line)
-                        elif line == "}":
-                            break
-                        else:
-                            record.reads[-1].rt.append(rt(line))
-                    line = ""
-                elif line.startswith("WR{"):
-                    if record.reads[-1].wr is None:
-                        record.reads[-1].wr = []
-                    for line in stream:
-                        line = line.strip()
-                        if line == "}":
-                            break
-                        record.reads[-1].wr.append(wr(line))
-                    line = ""
-                elif line.startswith("WA{"):
-                    if record.wa is None:
-                        record.wa = []
-                    try:
-                        line = next(stream)
-                    except StopIteration:
-                        raise ValueError("Failed to read WA block") from None
-                    record.wa.append(wa(line))
-                    for line in stream:
-                        line = line.strip()
-                        if line == "}":
-                            break
-                        record.wa[-1].info.append(line)
-                    line = ""
-                elif line.startswith("CT{"):
-                    if record.ct is None:
-                        record.ct = []
-                    try:
-                        line = next(stream)
-                    except StopIteration:
-                        raise ValueError("Failed to read CT block") from None
-                    record.ct.append(ct(line))
-                    for line in stream:
-                        line = line.strip()
-                        if line == "COMMENT{":
-                            for line in stream:
-                                line = line.strip()
-                                if line.endswith("C}"):
-                                    break
-                                record.ct[-1].comment.append(line)
-                        elif line == "}":
-                            break
-                        else:
-                            record.ct[-1].info.append(line)
-                    line = ""
-                else:
-                    break
-
-            if not line.startswith("RD"):  # another read?
-                break
-
+        # now read all the read data (RD, QA, optional DS, and any trailing tags)
+        line = _read_contig_reads(stream, line, record)
         yield record
 
 
