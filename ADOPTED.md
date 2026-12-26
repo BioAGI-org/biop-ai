@@ -46,6 +46,23 @@ pull request.
 
 Entries are listed newest first.
 
+### [#5483](https://github.com/biopython/biopython/pull/5483) — xingaobio
+
+`Tm_NN` and `Tm_GC` failed with an `IndexError` or `ZeroDivisionError` on an
+empty sequence, or one with no usable bases. They now raise a `ValueError` that
+says what is wrong. The licence box is ticked.
+
+**Taken:** `41faae5c0`, cherry-picked with `-x`.
+
+**Added by the fork:** the all-N case is dropped from the `Tm_NN` test, because
+the fork already rejects N there with a more specific message.
+
+**Left behind:** nothing. Three other pull requests fix the same issue:
+[#5487](https://github.com/biopython/biopython/pull/5487),
+[#5491](https://github.com/biopython/biopython/pull/5491) and
+[#5492](https://github.com/biopython/biopython/pull/5492). This one was chosen
+because it names the function in the message and documents the error.
+
 ### [#5381](https://github.com/biopython/biopython/pull/5381) — Shubhodeep Chatterjee (shubhodeepcx)
 
 The pull request is for upstream issue

@@ -55,6 +55,11 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
+``Tm_NN`` and ``Tm_GC`` in ``Bio.SeqUtils.MeltingTemp`` raise a ``ValueError``
+which says so when the sequence has no usable bases, not an ``IndexError`` or
+``ZeroDivisionError``. By xingaobio (biopython/biopython#5483, for
+biopython/biopython#5481).
+
 The sequential PHYLIP parser (``phylip-sequential``) in ``Bio.AlignIO`` raises
 a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
