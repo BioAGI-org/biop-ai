@@ -288,6 +288,7 @@ https://biopython.org
 - Maximilian Peters <maximili.peters at mail.huji.ac.il>
 - Melissa Gymrek <https://github.com/mgymrek>
 - Meridia Jane Bryant <https://github.com/meridiajane>
+- Metin Kaan Temizer <https://github.com/kaans13>
 - Michael Hoffman <https://github.com/michaelmhoffman>
 - Michael Koksharov <https://github.com/LuciferaseMaster>
 - Michael M. <https://github.com/michaelfm1211>
