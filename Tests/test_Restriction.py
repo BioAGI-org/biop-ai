@@ -809,7 +809,7 @@ class TestSearchFallback(unittest.TestCase):
             fseq = FormattedSeq(Seq("A"))
             self.assertIsNone(Restriction._site_matcher(enzyme, fseq, True))
             self.assertEqual(enzyme.search(Seq("AC")), [])
-            self.assertEqual(enzyme.search(Seq("AC"), linear=False), [1, 2, 1, 2, 3, 4])
+            self.assertEqual(enzyme.search(Seq("AC"), linear=False), [1, 1, 2, 2, 3, 4])
             self.assertEqual(RestrictionBatch([enzyme]).search(Seq("AC")), {enzyme: []})
 
     def test_formattedseq_subclass_overriding_finditer(self):
@@ -834,11 +834,11 @@ class TestSearchFallback(unittest.TestCase):
         )
         self.assertEqual(enzyme.search(Seq("AAGATAA")), [])
         self.assertEqual(enzyme.on_minus, [])
-        self.assertEqual(enzyme.search(Seq("AAGATAAGATAA"), linear=False), [10, 3])
+        self.assertEqual(enzyme.search(Seq("AAGATAAGATAA"), linear=False), [3, 10])
         self.assertEqual(enzyme.on_minus, [])
         self.assertEqual(
             RestrictionBatch([enzyme]).search(Seq("AAGATAAGATAA"), linear=False),
-            {enzyme: [10, 3]},
+            {enzyme: [3, 10]},
         )
 
     def test_negative_size_circular(self):
@@ -953,7 +953,7 @@ class TestSearchOwnMethods(unittest.TestCase):
         RestrictionBatch([enzyme, EcoRI]).search(FormattedSeq(seq))
         restored = pickle.loads(pickled[0])
         restored.circularise()
-        self.assertEqual(EcoRI.search(restored), [17, 1])
+        self.assertEqual(EcoRI.search(restored), [1, 17])
 
     def test_matcher_cache_is_bounded(self):
         """Test the compsite matcher cache has a size limit."""
