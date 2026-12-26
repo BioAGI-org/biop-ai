@@ -32,9 +32,9 @@ from math import log
 from math import pi
 from math import sin
 
+from Bio.Data import CodonTable
 from Bio.Data import IUPACData
 from Bio.Data.CodonTable import standard_dna_table
-from Bio.Data.CodonTable import unambiguous_dna_by_id
 from Bio.Seq import back_transcribe
 from Bio.Seq import complement
 from Bio.Seq import complement_rna
@@ -877,7 +877,7 @@ class CodonAdaptationIndex(dict):
                 pref_codons["*"] = codon
         # Create amino acid sequence if DNA was provided
         if seq_type == "DNA" or seq_type == "RNA":
-            if unambiguous_dna_by_id.get(self._table.id) is self._table:
+            if CodonTable.unambiguous_dna_by_id.get(self._table.id) is self._table:
                 # Translating by table number supports IUPAC ambiguity codes.
                 aa_seq = translate(seq, table=self._table.id)
             else:
