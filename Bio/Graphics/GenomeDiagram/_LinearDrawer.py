@@ -22,13 +22,18 @@ the diagram: http://www.reportlab.com
 
 from math import ceil
 
-from reportlab.graphics.shapes import Drawing
 from reportlab.graphics.shapes import Group
 from reportlab.graphics.shapes import Line
 from reportlab.graphics.shapes import Polygon
 from reportlab.graphics.shapes import String
 from reportlab.lib import colors
 
+from ._AbstractDrawer import _format_tick_label
+from ._AbstractDrawer import _graph_axis_labels
+from ._AbstractDrawer import _graph_scale_params
+from ._AbstractDrawer import _make_label_group
+from ._AbstractDrawer import _prepare_sigil_kwargs
+from ._AbstractDrawer import _strand_bounds
 from ._AbstractDrawer import _stroke_and_fill_colors
 from ._AbstractDrawer import AbstractDrawer
 from ._AbstractDrawer import angle2trig
@@ -37,7 +42,6 @@ from ._AbstractDrawer import draw_arrow
 from ._AbstractDrawer import draw_box
 from ._AbstractDrawer import draw_cut_corner_box
 from ._AbstractDrawer import intermediate_points
-from ._FeatureSet import FeatureSet
 from ._GraphSet import GraphSet
 
 
@@ -117,8 +121,6 @@ class LinearDrawer(AbstractDrawer):
            margins to the page
          - xl        Float (0->1) describing the relative size of the left X
            margin to the page (overrides x)
-         - xl        Float (0->1) describing the relative size of the left X
-           margin to the page (overrides x)
          - xr        Float (0->1) describing the relative size of the right X
            margin to the page (overrides x)
          - yt        Float (0->1) describing the relative size of the top Y
@@ -138,7 +140,6 @@ class LinearDrawer(AbstractDrawer):
          - cross_track_links List of tuples each with four entries (track A,
            feature A, track B, feature B) to be linked.
         """
-        # Use the superclass' instantiation method
         AbstractDrawer.__init__(
             self,
             parent,
@@ -160,110 +161,41 @@ class LinearDrawer(AbstractDrawer):
         self.fragments = fragments
         if fragment_size is not None:
             self.fragment_size = fragment_size
+        elif self.fragments == 1:
+            # For single fragments, default to full height
+            self.fragment_size = 1
         else:
-            if self.fragments == 1:
-                # For single fragments, default to full height
-                self.fragment_size = 1
-            else:
-                # Otherwise keep a 10% gap between fragments
-                self.fragment_size = 0.9
+            # Otherwise keep a 10% gap between fragments
+            self.fragment_size = 0.9
         self.track_size = track_size
 
-    def draw(self):
-        """Draw a linear diagram of the data in the parent Diagram object."""
-        # Instantiate the drawing canvas
-        self.drawing = Drawing(self.pagesize[0], self.pagesize[1])
-
-        feature_elements = []  # holds feature elements
-        feature_labels = []  # holds feature labels
-        greytrack_bgs = []  # holds track background
-        greytrack_labels = []  # holds track foreground labels
-        scale_axes = []  # holds scale axes
-        scale_labels = []  # holds scale axis labels
-
-        # Get the tracks to be drawn
-        self.drawn_tracks = self._parent.get_drawn_levels()
-
-        # Set fragment and track sizes
+    def _init_layout(self):
+        """Initialize fragments and track heights before drawing (PRIVATE)."""
         self.init_fragments()
         self.set_track_heights()
 
-        # Go through each track in the parent (if it is to be drawn) one by
-        # one and collate the data as drawing elements
-        for track_level in self.drawn_tracks:  # only use tracks to be drawn
-            self.current_track_level = track_level  # establish track level
-            track = self._parent[track_level]  # get the track at that level
-            gbgs, glabels = self.draw_greytrack(track)  # get greytrack elements
-            greytrack_bgs.append(gbgs)
-            greytrack_labels.append(glabels)
-            features, flabels = self.draw_track(track)  # get feature and graph elements
-            feature_elements.append(features)
-            feature_labels.append(flabels)
-            if track.scale:
-                axes, slabels = self.draw_scale(track)  # get scale elements
-                scale_axes.append(axes)
-                scale_labels.append(slabels)
-
-        feature_cross_links = []
-        for cross_link_obj in self.cross_track_links:
-            cross_link_elements = self.draw_cross_link(cross_link_obj)
-            if cross_link_elements:
-                feature_cross_links.append(cross_link_elements)
-
-        # Groups listed in order of addition to page (from back to front)
-        # Draw track backgrounds
-        # Draw feature cross track links
-        # Draw features and graphs
-        # Draw scale axes
-        # Draw scale labels
-        # Draw feature labels
-        # Draw track labels
-        element_groups = [
-            greytrack_bgs,
-            feature_cross_links,
-            feature_elements,
-            scale_axes,
-            scale_labels,
-            feature_labels,
-            greytrack_labels,
-        ]
-        for element_group in element_groups:
-            for element_list in element_group:
-                [self.drawing.add(element) for element in element_list]
-
-        if self.tracklines:  # Draw test tracks over top of diagram
-            self.draw_test_tracks()
-
     def init_fragments(self):
         """Initialize useful values for positioning diagram elements."""
-        # Set basic heights, lengths etc
         self.fragment_height = self.pageheight / self.fragments
-        # total fragment height in pixels
         self.fragment_bases = ceil(self.length / self.fragments)
-        # fragment length in bases
 
-        # Key fragment base and top lines by fragment number
         # Holds bottom and top line locations of fragments, keyed by fragment number
         self.fragment_lines = {}
-        # Number of pixels to crop the fragment:
         fragment_crop = (1 - self.fragment_size) / 2
-        fragy = self.ylim  # Holder for current absolute fragment base
+        fragy = self.ylim
         for fragment in range(self.fragments):
-            fragtop = fragy - fragment_crop * self.fragment_height  # top - crop
-            fragbtm = (
-                fragy - (1 - fragment_crop) * self.fragment_height
-            )  # bottom + crop
+            fragtop = fragy - fragment_crop * self.fragment_height
+            fragbtm = fragy - (1 - fragment_crop) * self.fragment_height
             self.fragment_lines[fragment] = (fragbtm, fragtop)
-            fragy -= self.fragment_height  # next fragment base
+            fragy -= self.fragment_height
 
-        # Key base starts and ends for each fragment by fragment number
-        self.fragment_limits = {}  # Holds first and last base positions in a fragment
-        fragment_step = self.fragment_bases  # bases per fragment
-        fragment_count = 0
-        # Add start and end positions for each fragment to dictionary
-        for marker in range(int(self.start), int(self.end), int(fragment_step)):
+        # Holds first and last base positions in a fragment, keyed by fragment number
+        self.fragment_limits = {}
+        fragment_step = int(self.fragment_bases)
+        for fragment_count, marker in enumerate(
+            range(int(self.start), int(self.end), fragment_step)
+        ):
             self.fragment_limits[fragment_count] = (marker, marker + fragment_step)
-            fragment_count += 1
 
     def set_track_heights(self):
         """Set track heights.
@@ -272,28 +204,9 @@ class LinearDrawer(AbstractDrawer):
         offsets of each track relative to the fragment top and bottom is
         stored in a dictionary - self.track_offsets, keyed by track number.
         """
-        bot_track = min(min(self.drawn_tracks), 1)
-        top_track = max(self.drawn_tracks)  # The 'highest' track number to draw
-
-        trackunit_sum = 0  # Total number of 'units' for the tracks
-        trackunits = {}  # The start and end units for each track, keyed by track number
-        heightholder = 0  # placeholder variable
-        for track in range(bot_track, top_track + 1):  # for all track numbers to 'draw'
-            try:
-                trackheight = self._parent[track].height  # Get track height
-            except Exception:  # TODO: IndexError?
-                trackheight = 1  # ...or default to 1
-            trackunit_sum += trackheight  # increment total track unit height
-            trackunits[track] = (heightholder, heightholder + trackheight)
-            heightholder += trackheight  # move to next height
+        trackunits, trackunit_sum = self._compute_track_units()
         trackunit_height = self.fragment_height * self.fragment_size / trackunit_sum
-
-        # Calculate top and bottom offsets for each track, relative to fragment
-        # base
-        track_offsets = {}  # The offsets from fragment base for each track
-        track_crop = (
-            trackunit_height * (1 - self.track_size) / 2.0
-        )  # 'step back' in pixels
+        track_crop = trackunit_height * (1 - self.track_size) / 2.0
         if not track_crop >= 0:
             raise ValueError(
                 "Cannot lay out the tracks: expected track_size and fragment_size "
@@ -301,12 +214,13 @@ class LinearDrawer(AbstractDrawer):
                 f"got track_size={self.track_size!r}, "
                 f"fragment_size={self.fragment_size!r}, fragments={self.fragments!r}"
             )
-        for track in trackunits:
-            top = trackunits[track][1] * trackunit_height - track_crop  # top offset
-            btm = trackunits[track][0] * trackunit_height + track_crop  # bottom offset
-            ctr = btm + (top - btm) / 2.0  # center offset
-            track_offsets[track] = (btm, ctr, top)
-        self.track_offsets = track_offsets
+
+        self.track_offsets = {}
+        for track, (unit_btm, unit_top) in trackunits.items():
+            top = unit_top * trackunit_height - track_crop
+            btm = unit_btm * trackunit_height + track_crop
+            ctr = btm + (top - btm) / 2.0
+            self.track_offsets[track] = (btm, ctr, top)
 
     def draw_test_tracks(self):
         """Draw test tracks.
@@ -314,56 +228,22 @@ class LinearDrawer(AbstractDrawer):
         Draw red lines indicating the top and bottom of each fragment,
         and blue ones indicating tracks to be drawn.
         """
-        # Add lines for each fragment
         for fbtm, ftop in self.fragment_lines.values():
             self.drawing.add(
                 Line(self.x0, ftop, self.xlim, ftop, strokeColor=colors.red)
-            )  # top line
+            )
             self.drawing.add(
                 Line(self.x0, fbtm, self.xlim, fbtm, strokeColor=colors.red)
-            )  # bottom line
-
-            # Add track lines for this fragment - but only for drawn tracks
+            )
             for track in self.drawn_tracks:
-                trackbtm = fbtm + self.track_offsets[track][0]
-                trackctr = fbtm + self.track_offsets[track][1]
-                tracktop = fbtm + self.track_offsets[track][2]
-                self.drawing.add(
-                    Line(
-                        self.x0, tracktop, self.xlim, tracktop, strokeColor=colors.blue
-                    )
-                )  # top line
-                self.drawing.add(
-                    Line(
-                        self.x0, trackctr, self.xlim, trackctr, strokeColor=colors.green
-                    )
-                )  # center line
-                self.drawing.add(
-                    Line(
-                        self.x0, trackbtm, self.xlim, trackbtm, strokeColor=colors.blue
-                    )
-                )  # bottom line
-
-    def draw_track(self, track):
-        """Draw track.
-
-        Arguments:
-         - track     Track object
-
-        Returns a tuple (list of elements in the track, list of labels in
-        the track).
-        """
-        track_elements = []  # Holds elements from features and graphs
-        track_labels = []  # Holds labels from features and graphs
-
-        # Distribution dictionary for dealing with different set types
-        set_methods = {FeatureSet: self.draw_feature_set, GraphSet: self.draw_graph_set}
-
-        for set in track.get_sets():  # Draw the feature or graph sets
-            elements, labels = set_methods[set.__class__](set)
-            track_elements += elements
-            track_labels += labels
-        return track_elements, track_labels
+                btm, ctr, top = self.track_offsets[track]
+                for offset, color in (
+                    (top, colors.blue),
+                    (ctr, colors.green),
+                    (btm, colors.blue),
+                ):
+                    y = fbtm + offset
+                    self.drawing.add(Line(self.x0, y, self.xlim, y, strokeColor=color))
 
     def draw_tick(self, tickpos, ctr, ticklen, track, draw_label):
         """Draw tick.
@@ -389,81 +269,34 @@ class LinearDrawer(AbstractDrawer):
                 "Tick at %i, but showing %r to %r for track"
                 % (tickpos, track.start, track.end)
             )
-        fragment, tickx = self.canvas_location(tickpos)  # Tick coordinates
+        fragment, tickx = self.canvas_location(tickpos)
         assert fragment >= 0, "Fragment %i, tickpos %i" % (fragment, tickpos)
-        tctr = ctr + self.fragment_lines[fragment][0]  # Center line of the track
-        tickx += self.x0  # Tick X co-ord
-        ticktop = tctr + ticklen  # Y co-ord of tick top
+        tctr = ctr + self.fragment_lines[fragment][0]
+        tickx += self.x0
+        ticktop = tctr + ticklen
         tick = Line(tickx, tctr, tickx, ticktop, strokeColor=track.scale_color)
-        if draw_label:  # Put tick position on as label
-            if track.scale_format == "SInt":
-                if tickpos >= 1000000:
-                    tickstring = str(tickpos // 1000000) + " Mbp"
-                elif tickpos >= 1000:
-                    tickstring = str(tickpos // 1000) + " Kbp"
-                else:
-                    tickstring = str(tickpos)
-            else:
-                tickstring = str(tickpos)
-            label = String(
-                0,
-                0,
-                tickstring,  # Make label string
-                fontName=track.scale_font,
-                fontSize=track.scale_fontsize,
-                fillColor=track.scale_color,
-            )
-            labelgroup = Group(label)
-            rotation = angle2trig(track.scale_fontangle)
-            labelgroup.transform = (
-                rotation[0],
-                rotation[1],
-                rotation[2],
-                rotation[3],
-                tickx,
-                ticktop,
-            )
-        else:
-            labelgroup = None
+        if not draw_label:
+            return tick, None
+        rotation = angle2trig(track.scale_fontangle)
+        labelgroup = _make_label_group(
+            _format_tick_label(tickpos, track.scale_format),
+            track.scale_font,
+            track.scale_fontsize,
+            track.scale_color,
+            (*rotation, tickx, ticktop),
+        )
         return tick, labelgroup
 
-    def draw_scale(self, track):
-        """Draw scale.
-
-        Argument:
-         - track     Track object
-
-        Returns a tuple of (list of elements in the scale, list of labels
-        in the scale).
-        """
-        scale_elements = []  # Holds axes and ticks
-        scale_labels = []  # Holds labels
-
-        if not track.scale:  # No scale required, exit early
-            return [], []
-
-        # Get track location
-        btm, ctr, top = self.track_offsets[self.current_track_level]
-        trackheight = top - ctr
-
-        # For each fragment, draw the scale for this track
-        start, end = self._current_track_start_end()
-        start_f, start_x = self.canvas_location(start)
-        end_f, end_x = self.canvas_location(end)
-
+    def _draw_scale_axes(self, track, btm, ctr, top, start_f, start_x, end_f, end_x):
+        """Draw linear scale X/Y axis lines across fragments (PRIVATE)."""
+        axes = []
         for fragment in range(start_f, end_f + 1):
-            tbtm = btm + self.fragment_lines[fragment][0]
-            tctr = ctr + self.fragment_lines[fragment][0]
-            ttop = top + self.fragment_lines[fragment][0]
-            # X-axis
-            if fragment == start_f:
-                x_left = start_x
-            else:
-                x_left = 0
+            fbase = self.fragment_lines[fragment][0]
+            tbtm, tctr, ttop = btm + fbase, ctr + fbase, top + fbase
+            x_left = start_x if fragment == start_f else 0
             if fragment == end_f:
                 x_right = end_x
-                # Y-axis end marker
-                scale_elements.append(
+                axes.append(
                     Line(
                         self.x0 + x_right,
                         tbtm,
@@ -474,7 +307,7 @@ class LinearDrawer(AbstractDrawer):
                 )
             else:
                 x_right = self.xlim - self.x0
-            scale_elements.append(
+            axes.append(
                 Line(
                     self.x0 + x_left,
                     tctr,
@@ -483,8 +316,7 @@ class LinearDrawer(AbstractDrawer):
                     strokeColor=track.scale_color,
                 )
             )
-            # Y-axis start marker
-            scale_elements.append(
+            axes.append(
                 Line(
                     self.x0 + x_left,
                     tbtm,
@@ -493,94 +325,74 @@ class LinearDrawer(AbstractDrawer):
                     strokeColor=track.scale_color,
                 )
             )
+        return axes
 
-        if track.scale_ticks:  # Ticks are required on the scale
-            # Draw large ticks
-            # I want the ticks to be consistently positioned relative to
-            # the start of the sequence (position 0), not relative to the
-            # current viewpoint (self.start and self.end)
+    def _draw_scale_axis_labels(self, track, btm, ctr, top, start_f, start_x, end_f):
+        """Draw Y-axis min/mid/max labels for any GraphSet in the track (PRIVATE)."""
+        labels = []
+        rotation = angle2trig(track.scale_fontangle)
+        for data_set in track.get_sets():
+            if data_set.__class__ is not GraphSet:
+                continue
+            min_str, mid_str, max_str = _graph_axis_labels(
+                data_set, include_default_mid=False
+            )
+            for fragment in range(start_f, end_f + 1):
+                fbase = self.fragment_lines[fragment][0]
+                x_left = start_x if fragment == start_f else 0
+                for val, pos in (
+                    (min_str, btm + fbase),
+                    (max_str, top + fbase),
+                    (mid_str, ctr + fbase),
+                ):
+                    labels.append(
+                        _make_label_group(
+                            val,
+                            track.scale_font,
+                            track.scale_fontsize,
+                            track.scale_color,
+                            (*rotation, self.x0 + x_left, pos),
+                        )
+                    )
+        return labels
 
+    def draw_scale(self, track):
+        """Draw scale.
+
+        Argument:
+         - track     Track object
+
+        Returns a tuple of (list of elements in the scale, list of labels
+        in the scale).
+        """
+        if not track.scale:
+            return [], []
+
+        btm, ctr, top = self.track_offsets[self.current_track_level]
+        trackheight = top - ctr
+
+        start, end = self._current_track_start_end()
+        start_f, start_x = self.canvas_location(start)
+        end_f, end_x = self.canvas_location(end)
+
+        scale_elements = self._draw_scale_axes(
+            track, btm, ctr, top, start_f, start_x, end_f, end_x
+        )
+        scale_labels = []
+
+        if track.scale_ticks:
             # canvas_location puts fragment_bases bases across pagewidth
             points_per_base = self.pagewidth / self.fragment_bases
-            ticklen = track.scale_largeticks * trackheight
-            for tickpos in self._scale_tick_positions(
-                "scale_largetick_interval", points_per_base
-            ):
-                tick, label = self.draw_tick(
-                    tickpos, ctr, ticklen, track, track.scale_largetick_labels
-                )
-                scale_elements.append(tick)
-                if label is not None:  # If there's a label, add it
-                    scale_labels.append(label)
-            # Draw small ticks
-            ticklen = track.scale_smallticks * trackheight
-            for tickpos in self._scale_tick_positions(
-                "scale_smalltick_interval", points_per_base
-            ):
-                tick, label = self.draw_tick(
-                    tickpos, ctr, ticklen, track, track.scale_smalltick_labels
-                )
-                scale_elements.append(tick)
-                if label is not None:  # If there's a label, add it
-                    scale_labels.append(label)
+            tick_elems, tick_labels = self._draw_scale_ticks(
+                track, ctr, trackheight, points_per_base
+            )
+            scale_elements += tick_elems
+            scale_labels += tick_labels
 
-        # Check to see if the track contains a graph - if it does, get the
-        # minimum and maximum values, and put them on the scale Y-axis
         if track.axis_labels:
-            for set in track.get_sets():  # Check all sets...
-                if set.__class__ is GraphSet:  # ...for a graph set
-                    graph_label_min = []
-                    graph_label_mid = []
-                    graph_label_max = []
-                    for graph in set.get_graphs():
-                        quartiles = graph.quartiles()
-                        minval, maxval = quartiles[0], quartiles[4]
-                        if graph.center is None:
-                            midval = (maxval + minval) / 2.0
-                            graph_label_min.append(f"{minval:.3f}")
-                            graph_label_max.append(f"{maxval:.3f}")
-                        else:
-                            diff = max((graph.center - minval), (maxval - graph.center))
-                            minval = graph.center - diff
-                            maxval = graph.center + diff
-                            midval = graph.center
-                            graph_label_mid.append(f"{midval:.3f}")
-                            graph_label_min.append(f"{minval:.3f}")
-                            graph_label_max.append(f"{maxval:.3f}")
-                    for fragment in range(
-                        start_f, end_f + 1
-                    ):  # Add to all used fragment axes
-                        tbtm = btm + self.fragment_lines[fragment][0]
-                        tctr = ctr + self.fragment_lines[fragment][0]
-                        ttop = top + self.fragment_lines[fragment][0]
-                        if fragment == start_f:
-                            x_left = start_x
-                        else:
-                            x_left = 0
-                        for val, pos in [
-                            (";".join(graph_label_min), tbtm),
-                            (";".join(graph_label_max), ttop),
-                            (";".join(graph_label_mid), tctr),
-                        ]:
-                            label = String(
-                                0,
-                                0,
-                                val,
-                                fontName=track.scale_font,
-                                fontSize=track.scale_fontsize,
-                                fillColor=track.scale_color,
-                            )
-                            labelgroup = Group(label)
-                            rotation = angle2trig(track.scale_fontangle)
-                            labelgroup.transform = (
-                                rotation[0],
-                                rotation[1],
-                                rotation[2],
-                                rotation[3],
-                                self.x0 + x_left,
-                                pos,
-                            )
-                            scale_labels.append(labelgroup)
+            scale_labels += self._draw_scale_axis_labels(
+                track, btm, ctr, top, start_f, start_x, end_f
+            )
 
         return scale_elements, scale_labels
 
@@ -593,96 +405,54 @@ class LinearDrawer(AbstractDrawer):
         Put in a grey background to the current track in all fragments,
         if track specifies that we should.
         """
-        greytrack_bgs = []  # Holds grey track backgrounds
-        greytrack_labels = []  # Holds grey foreground labels
-
-        if not track.greytrack:  # No greytrack required, return early
+        if not track.greytrack:
             return [], []
 
-        # Get track location
-        btm, ctr, top = self.track_offsets[self.current_track_level]
+        greytrack_bgs = []
+        greytrack_labels = []
+        btm, _ctr, top = self.track_offsets[self.current_track_level]
 
         start, end = self._current_track_start_end()
         start_fragment, start_offset = self.canvas_location(start)
         end_fragment, end_offset = self.canvas_location(end)
 
-        # Add greytrack to all fragments for this track
-        for fragment in range(start_fragment, end_fragment + 1):
-            tbtm = btm + self.fragment_lines[fragment][0]
-            tctr = ctr + self.fragment_lines[fragment][0]
-            ttop = top + self.fragment_lines[fragment][0]
-            if fragment == start_fragment:
-                x1 = self.x0 + start_offset
-            else:
-                x1 = self.x0
-            if fragment == end_fragment:
-                x2 = self.x0 + end_offset
-            else:
-                x2 = self.xlim
-            box = draw_box(
-                (x1, tbtm),
-                (x2, ttop),
-                colors.Color(0.96, 0.96, 0.96),  # Grey track bg
-            )  # is just a box
-            greytrack_bgs.append(box)
+        bg_color = colors.Color(0.96, 0.96, 0.96)
+        rotation = (
+            angle2trig(track.greytrack_font_rotation)
+            if track.greytrack_labels
+            else None
+        )
 
-            if track.greytrack_labels:  # If labels are required
-                # # how far apart should they be?
+        for fragment in range(start_fragment, end_fragment + 1):
+            fbase = self.fragment_lines[fragment][0]
+            tbtm, ttop = btm + fbase, top + fbase
+            x1 = self.x0 + start_offset if fragment == start_fragment else self.x0
+            x2 = self.x0 + end_offset if fragment == end_fragment else self.xlim
+            greytrack_bgs.append(draw_box((x1, tbtm), (x2, ttop), bg_color))
+
+            if track.greytrack_labels:
                 labelstep = self.pagewidth / track.greytrack_labels
                 label = String(
                     0,
                     0,
-                    track.name,  # label contents
+                    track.name,
                     fontName=track.greytrack_font,
                     fontSize=track.greytrack_fontsize,
                     fillColor=track.greytrack_fontcolor,
                 )
-                # Create a new labelgroup at each position the label is required
+                label_width = label.getBounds()[2]
                 for x in range(int(self.x0), int(self.xlim), int(labelstep)):
                     if fragment == start_fragment and x < start_offset:
                         continue
-                    if (
-                        fragment == end_fragment
-                        and end_offset < x + label.getBounds()[2]
-                    ):
+                    if fragment == end_fragment and end_offset < x + label_width:
+                        continue
+                    if self.xlim - x <= labelstep:
                         continue
                     labelgroup = Group(label)
-                    rotation = angle2trig(track.greytrack_font_rotation)
-                    labelgroup.transform = (
-                        rotation[0],
-                        rotation[1],
-                        rotation[2],
-                        rotation[3],
-                        x,
-                        tbtm,
-                    )
-                    if not self.xlim - x <= labelstep:
-                        # Don't overlap the end of the track
-                        greytrack_labels.append(labelgroup)
+                    labelgroup.transform = (*rotation, x, tbtm)
+                    greytrack_labels.append(labelgroup)
 
         return greytrack_bgs, greytrack_labels
-
-    def draw_feature_set(self, set):
-        """Draw feature set.
-
-        Arguments:
-         - set       FeatureSet object
-
-        Returns a tuple (list of elements describing features, list of
-        labels for elements).
-        """
-        # print("draw feature set")
-        feature_elements = []  # Holds diagram elements belonging to the features
-        label_elements = []  # Holds diagram elements belonging to feature labels
-
-        # Collect all the elements for the feature set
-        for feature in set.get_features():
-            if self.is_in_bounds(feature.start) or self.is_in_bounds(feature.end):
-                features, labels = self.draw_feature(feature)  # get elements and labels
-                feature_elements += features
-                label_elements += labels
-
-        return feature_elements, label_elements
 
     def draw_feature(self, feature):
         """Draw feature.
@@ -693,355 +463,217 @@ class LinearDrawer(AbstractDrawer):
         Returns tuple of (list of elements describing single feature, list
         of labels for those elements).
         """
-        if feature.hide:  # Feature hidden, don't draw it...
-            return [], []
-
-        feature_elements = []  # Holds diagram elements belonging to the feature
-        label_elements = []  # Holds labels belonging to the feature
-
-        start, end = self._current_track_start_end()
-        # A single feature may be split into subfeatures, so loop over them
-        for locstart, locend in feature.locations:
-            if locend < start:
-                continue
-            locstart = max(locstart, start)
-            if end < locstart:
-                continue
-            locend = min(locend, end)
-            feature_boxes = self.draw_feature_location(feature, locstart, locend)
-            for box, label in feature_boxes:
+        feature_elements = []
+        label_elements = []
+        for locstart, locend in self._iter_feature_locations(feature):
+            for box, label in self.draw_feature_location(feature, locstart, locend):
                 feature_elements.append(box)
                 if label is not None:
                     label_elements.append(label)
-
         return feature_elements, label_elements
 
     def draw_feature_location(self, feature, locstart, locend):
         """Draw feature location."""
         feature_boxes = []
-        # Get start and end positions for feature/subfeatures
         start_fragment, start_offset = self.canvas_location(locstart)
         end_fragment, end_offset = self.canvas_location(locend)
-        # print("start_fragment, start_offset", start_fragment, start_offset)
-        # print("end_fragment, end_offset", end_fragment, end_offset)
-        # print("start, end", locstart, locend)
 
-        # Note that there is a strange situation where a feature may be in
-        # several parts, and one or more of those parts may end up being
-        # drawn on a non-existent fragment.  So we check that the start and
-        # end fragments do actually exist in terms of the drawing
-        allowed_fragments = list(self.fragment_limits.keys())
-        if start_fragment in allowed_fragments and end_fragment in allowed_fragments:
-            # print(feature.name, feature.start, feature.end, start_offset, end_offset)
-            if start_fragment == end_fragment:  # Feature is found on one fragment
-                feature_box, label = self.get_feature_sigil(
+        if (
+            start_fragment not in self.fragment_limits
+            or end_fragment not in self.fragment_limits
+        ):
+            return feature_boxes
+
+        if start_fragment == end_fragment:
+            feature_boxes.append(
+                self.get_feature_sigil(
                     feature, start_offset, end_offset, start_fragment
                 )
-                feature_boxes.append((feature_box, label))
-                # feature_elements.append(feature_box)
-                # if label is not None:   # There is a label for the feature
-                #    label_elements.append(label)
-            else:  # Feature is split over two or more fragments
-                fragment = start_fragment
-                start = start_offset
-                # The bit that runs up to the end of the first fragment,
-                # and any bits that subsequently span whole fragments
-                while self.fragment_limits[fragment][1] < locend:
-                    # print(fragment, self.fragment_limits[fragment][1], locend)
-                    feature_box, label = self.get_feature_sigil(
-                        feature, start, self.pagewidth, fragment
-                    )
+            )
+            return feature_boxes
 
-                    fragment += 1  # move to next fragment
-                    start = 0  # start next sigil from start of fragment
-                    feature_boxes.append((feature_box, label))
-                    # feature_elements.append(feature_box)
-                    # if label is not None:   # There's a label for the feature
-                    #    label_elements.append(label)
-                # The last bit of the feature
-                # print(locend, self.end, fragment)
-                # print(self.fragment_bases, self.length)
-                feature_box, label = self.get_feature_sigil(
-                    feature, 0, end_offset, fragment
-                )
-                feature_boxes.append((feature_box, label))
-        # if locstart > locend:
-        #    print(locstart, locend, feature.location.strand, feature_boxes, feature.name)
+        fragment = start_fragment
+        start = start_offset
+        while self.fragment_limits[fragment][1] < locend:
+            feature_boxes.append(
+                self.get_feature_sigil(feature, start, self.pagewidth, fragment)
+            )
+            fragment += 1
+            start = 0
+        feature_boxes.append(self.get_feature_sigil(feature, 0, end_offset, fragment))
         return feature_boxes
+
+    def _fragment_x_bounds(
+        self, fragment, start_fragment, start_offset, end, end_offset
+    ):
+        """Return (xs, xe, crop_left, crop_right) for a span on one fragment (PRIVATE)."""
+        if self.fragment_limits[fragment][1] < end:
+            xe = self.x0 + self.pagewidth
+            crop_right = True
+        else:
+            xe = self.x0 + end_offset
+            crop_right = False
+
+        if fragment < start_fragment:
+            xs = xe = self.x0 + self.pagewidth
+            crop_left = False
+        elif fragment == start_fragment:
+            xs = self.x0 + start_offset
+            crop_left = False
+        else:
+            xs = self.x0
+            crop_left = True
+        return xs, xe, crop_left, crop_right
+
+    def _cross_link_edge_points(self, xs, xe, y_near, y_far, to_right, flip):
+        """Return polygon points for a cross-link end reaching a fragment margin (PRIVATE)."""
+        x_edge = self.x0 + self.pagewidth if to_right else self.x0
+        if flip:
+            extra = [x_edge, 0.5 * (y_near + y_far)]
+        elif to_right:
+            extra = [
+                x_edge,
+                0.7 * y_near + 0.3 * y_far,
+                x_edge,
+                0.3 * y_near + 0.7 * y_far,
+            ]
+        else:
+            extra = [
+                x_edge,
+                0.3 * y_near + 0.7 * y_far,
+                x_edge,
+                0.7 * y_near + 0.3 * y_far,
+            ]
+        return [xs, y_near, xe, y_near] + extra
+
+    def _cross_link_fragment_points(
+        self,
+        fragment,
+        spanA,
+        spanB,
+        yA,
+        yB,
+        flip,
+    ):
+        """Return flat polygon point list for a cross-link on one fragment (PRIVATE)."""
+        start_fragA, end_fragA, xAs, xAe, crop_leftA, crop_rightA = spanA
+        start_fragB, end_fragB, xBs, xBe, crop_leftB, crop_rightB = spanB
+
+        if fragment < start_fragB or end_fragB < fragment:
+            return self._cross_link_edge_points(
+                xAs, xAe, yA, yB, fragment < start_fragB, flip
+            )
+        if fragment < start_fragA or end_fragA < fragment:
+            return self._cross_link_edge_points(
+                xBs, xBe, yB, yA, fragment < start_fragA, flip
+            )
+        if not flip:
+            return [xAs, yA, xAe, yA, xBe, yB, xBs, yB]
+        if (crop_leftA and not crop_rightA) or (crop_leftB and not crop_rightB):
+            # On left end of fragment... force "crossing" to margin
+            return [xAs, yA, xAe, yA, self.x0, 0.5 * (yA + yB), xBe, yB, xBs, yB]
+        if (crop_rightA and not crop_leftA) or (crop_rightB and not crop_leftB):
+            # On right end... force "crossing" to margin
+            return [
+                xAs,
+                yA,
+                xAe,
+                yA,
+                xBe,
+                yB,
+                xBs,
+                yB,
+                self.x0 + self.pagewidth,
+                0.5 * (yA + yB),
+            ]
+        return [xAs, yA, xAe, yA, xBs, yB, xBe, yB]
 
     def draw_cross_link(self, cross_link):
         """Draw cross-link between two features."""
-        startA = cross_link.startA
-        startB = cross_link.startB
-        endA = cross_link.endA
-        endB = cross_link.endB
-
-        if not self.is_in_bounds(startA) and not self.is_in_bounds(endA):
+        resolved = self._resolve_cross_link(cross_link)
+        if resolved is None:
             return None
-        if not self.is_in_bounds(startB) and not self.is_in_bounds(endB):
-            return None
-
-        startA = max(startA, self.start)
-        startB = max(startB, self.start)
-        endA = min(endA, self.end)
-        endB = min(endB, self.end)
-
-        trackobjA = cross_link._trackA(list(self._parent.tracks.values()))
-        trackobjB = cross_link._trackB(list(self._parent.tracks.values()))
-        if trackobjA is None:
-            raise ValueError("Cross-link feature A is not in any track of this diagram")
-        if trackobjB is None:
-            raise ValueError("Cross-link feature B is not in any track of this diagram")
-        if trackobjA == trackobjB:
-            raise NotImplementedError
-
-        if trackobjA.start is not None:
-            if endA < trackobjA.start:
-                return
-            startA = max(startA, trackobjA.start)
-        if trackobjA.end is not None:
-            if trackobjA.end < startA:
-                return
-            endA = min(endA, trackobjA.end)
-        if trackobjB.start is not None:
-            if endB < trackobjB.start:
-                return
-            startB = max(startB, trackobjB.start)
-        if trackobjB.end is not None:
-            if trackobjB.end < startB:
-                return
-            endB = min(endB, trackobjB.end)
-
-        for track_level in self._parent.get_drawn_levels():
-            track = self._parent[track_level]
-            if track == trackobjA:
-                trackA = track_level
-            if track == trackobjB:
-                trackB = track_level
-        if trackA == trackB:
-            raise NotImplementedError
+        trackA, startA, endA, trackB, startB, endB = resolved
 
         strokecolor, fillcolor = _stroke_and_fill_colors(
             cross_link.color, cross_link.border
         )
 
-        allowed_fragments = list(self.fragment_limits.keys())
-
-        start_fragmentA, start_offsetA = self.canvas_location(startA)
-        end_fragmentA, end_offsetA = self.canvas_location(endA)
-        if (
-            start_fragmentA not in allowed_fragments
-            or end_fragmentA not in allowed_fragments
+        start_fragA, start_offA = self.canvas_location(startA)
+        end_fragA, end_offA = self.canvas_location(endA)
+        start_fragB, start_offB = self.canvas_location(startB)
+        end_fragB, end_offB = self.canvas_location(endB)
+        if any(
+            f not in self.fragment_limits
+            for f in (start_fragA, end_fragA, start_fragB, end_fragB)
         ):
-            return
-
-        start_fragmentB, start_offsetB = self.canvas_location(startB)
-        end_fragmentB, end_offsetB = self.canvas_location(endB)
-        if (
-            start_fragmentB not in allowed_fragments
-            or end_fragmentB not in allowed_fragments
-        ):
-            return
+            return None
 
         # TODO - Better drawing of flips when split between fragments
+        btmA, ctrA, topA = self.track_offsets[trackA]
+        btmB, ctrB, topB = self.track_offsets[trackB]
+        yA_off, yB_off = (topA, btmB) if ctrA < ctrB else (btmA, topB)
 
         answer = []
         for fragment in range(
-            min(start_fragmentA, start_fragmentB), max(end_fragmentA, end_fragmentB) + 1
+            min(start_fragA, start_fragB), max(end_fragA, end_fragB) + 1
         ):
-            btmA, ctrA, topA = self.track_offsets[trackA]
-            btmA += self.fragment_lines[fragment][0]
-            ctrA += self.fragment_lines[fragment][0]
-            topA += self.fragment_lines[fragment][0]
-
-            btmB, ctrB, topB = self.track_offsets[trackB]
-            btmB += self.fragment_lines[fragment][0]
-            ctrB += self.fragment_lines[fragment][0]
-            topB += self.fragment_lines[fragment][0]
-
-            if self.fragment_limits[fragment][1] < endA:
-                xAe = self.x0 + self.pagewidth
-                crop_rightA = True
-            else:
-                xAe = self.x0 + end_offsetA
-                crop_rightA = False
-            if self.fragment_limits[fragment][1] < endB:
-                xBe = self.x0 + self.pagewidth
-                crop_rightB = True
-            else:
-                xBe = self.x0 + end_offsetB
-                crop_rightB = False
-
-            if fragment < start_fragmentA:
-                xAs = self.x0 + self.pagewidth
-                xAe = xAs
-                crop_leftA = False
-            elif fragment == start_fragmentA:
-                xAs = self.x0 + start_offsetA
-                crop_leftA = False
-            else:
-                xAs = self.x0
-                crop_leftA = True
-
-            if fragment < start_fragmentB:
-                xBs = self.x0 + self.pagewidth
-                xBe = xBs
-                crop_leftB = False
-            elif fragment == start_fragmentB:
-                xBs = self.x0 + start_offsetB
-                crop_leftB = False
-            else:
-                xBs = self.x0
-                crop_leftB = True
-
-            if ctrA < ctrB:
-                yA = topA
-                yB = btmB
-            else:
-                yA = btmA
-                yB = topB
-
-            if fragment < start_fragmentB or end_fragmentB < fragment:
-                if cross_link.flip:
-                    # Just draw A as a triangle to left/right
-                    if fragment < start_fragmentB:
-                        extra = [self.x0 + self.pagewidth, 0.5 * (yA + yB)]
-                    else:
-                        extra = [self.x0, 0.5 * (yA + yB)]
-                else:
-                    if fragment < start_fragmentB:
-                        extra = [
-                            self.x0 + self.pagewidth,
-                            0.7 * yA + 0.3 * yB,
-                            self.x0 + self.pagewidth,
-                            0.3 * yA + 0.7 * yB,
-                        ]
-                    else:
-                        extra = [
-                            self.x0,
-                            0.3 * yA + 0.7 * yB,
-                            self.x0,
-                            0.7 * yA + 0.3 * yB,
-                        ]
-                answer.append(
-                    Polygon(
-                        deduplicate([xAs, yA, xAe, yA] + extra),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
+            fbase = self.fragment_lines[fragment][0]
+            boundsA = self._fragment_x_bounds(
+                fragment, start_fragA, start_offA, endA, end_offA
+            )
+            boundsB = self._fragment_x_bounds(
+                fragment, start_fragB, start_offB, endB, end_offB
+            )
+            points = self._cross_link_fragment_points(
+                fragment,
+                (start_fragA, end_fragA, *boundsA),
+                (start_fragB, end_fragB, *boundsB),
+                yA_off + fbase,
+                yB_off + fbase,
+                cross_link.flip,
+            )
+            answer.append(
+                Polygon(
+                    deduplicate(points),
+                    strokeColor=strokecolor,
+                    fillColor=fillcolor,
+                    # default is mitre/miter which can stick out too much:
+                    strokeLineJoin=1,  # 1=round
+                    strokewidth=0,
                 )
-            elif fragment < start_fragmentA or end_fragmentA < fragment:
-                if cross_link.flip:
-                    # Just draw B as a triangle to left
-                    if fragment < start_fragmentA:
-                        extra = [self.x0 + self.pagewidth, 0.5 * (yA + yB)]
-                    else:
-                        extra = [self.x0, 0.5 * (yA + yB)]
-                else:
-                    if fragment < start_fragmentA:
-                        extra = [
-                            self.x0 + self.pagewidth,
-                            0.3 * yA + 0.7 * yB,
-                            self.x0 + self.pagewidth,
-                            0.7 * yA + 0.3 * yB,
-                        ]
-                    else:
-                        extra = [
-                            self.x0,
-                            0.7 * yA + 0.3 * yB,
-                            self.x0,
-                            0.3 * yA + 0.7 * yB,
-                        ]
-                answer.append(
-                    Polygon(
-                        deduplicate([xBs, yB, xBe, yB] + extra),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
-                )
-            elif cross_link.flip and (
-                (crop_leftA and not crop_rightA) or (crop_leftB and not crop_rightB)
-            ):
-                # On left end of fragment... force "crossing" to margin
-                answer.append(
-                    Polygon(
-                        deduplicate(
-                            [
-                                xAs,
-                                yA,
-                                xAe,
-                                yA,
-                                self.x0,
-                                0.5 * (yA + yB),
-                                xBe,
-                                yB,
-                                xBs,
-                                yB,
-                            ]
-                        ),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
-                )
-            elif cross_link.flip and (
-                (crop_rightA and not crop_leftA) or (crop_rightB and not crop_leftB)
-            ):
-                # On right end... force "crossing" to margin
-                answer.append(
-                    Polygon(
-                        deduplicate(
-                            [
-                                xAs,
-                                yA,
-                                xAe,
-                                yA,
-                                xBe,
-                                yB,
-                                xBs,
-                                yB,
-                                self.x0 + self.pagewidth,
-                                0.5 * (yA + yB),
-                            ]
-                        ),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
-                )
-            elif cross_link.flip:
-                answer.append(
-                    Polygon(
-                        deduplicate([xAs, yA, xAe, yA, xBs, yB, xBe, yB]),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
-                )
-            else:
-                answer.append(
-                    Polygon(
-                        deduplicate([xAs, yA, xAe, yA, xBe, yB, xBs, yB]),
-                        strokeColor=strokecolor,
-                        fillColor=fillcolor,
-                        # default is mitre/miter which can stick out too much:
-                        strokeLineJoin=1,  # 1=round
-                        strokewidth=0,
-                    )
-                )
+            )
         return answer
+
+    def _feature_label(self, feature, x0, x1, btm, top):
+        """Build a rotated label Group for a linear feature, or None (PRIVATE)."""
+        if not feature.label:
+            return None
+        strand = feature.label_strand or feature.location.strand
+        if strand != -1:
+            rotation = angle2trig(feature.label_angle)
+            y_pos = top
+            start_x, end_x = x0, x1
+        else:
+            rotation = angle2trig(feature.label_angle + 180)
+            y_pos = btm
+            start_x, end_x = x1, x0
+
+        if feature.label_position in ("end", "3'", "right"):
+            pos = end_x
+        elif feature.label_position in ("middle", "center", "centre"):
+            pos = (x1 + x0) / 2.0
+        else:
+            # Default to start, i.e. 'start', "5'", 'left'
+            pos = start_x
+
+        return _make_label_group(
+            feature.name,
+            feature.label_font,
+            feature.label_size,
+            feature.label_color,
+            (*rotation, pos, y_pos),
+        )
 
     def get_feature_sigil(self, feature, x0, x1, fragment, **kwargs):
         """Get feature sigil.
@@ -1055,13 +687,13 @@ class LinearDrawer(AbstractDrawer):
         Returns a drawable indicator of the feature, and any required label
         for it.
         """
-        # Establish coordinates for drawing
         x0, x1 = self.x0 + x0, self.x0 + x1
         btm, ctr, top = self.track_offsets[self.current_track_level]
         try:
-            btm += self.fragment_lines[fragment][0]
-            ctr += self.fragment_lines[fragment][0]
-            top += self.fragment_lines[fragment][0]
+            fbase = self.fragment_lines[fragment][0]
+            btm += fbase
+            ctr += fbase
+            top += fbase
         except Exception:  # Only called if the method screws up big time
             print("We've got a screw-up")
             print(f"{self.start} {self.end}")
@@ -1073,7 +705,6 @@ class LinearDrawer(AbstractDrawer):
             print(f"FEATURE\n{feature}")
             raise
 
-        # Distribution dictionary for various ways of drawing the feature
         draw_methods = {
             "BOX": self._draw_sigil_box,
             "ARROW": self._draw_sigil_arrow,
@@ -1081,19 +712,9 @@ class LinearDrawer(AbstractDrawer):
             "OCTO": self._draw_sigil_octo,
             "JAGGY": self._draw_sigil_jaggy,
         }
-
         method = draw_methods[feature.sigil]
-        kwargs["head_length_ratio"] = feature.arrowhead_length
-        kwargs["shaft_height_ratio"] = feature.arrowshaft_height
+        _prepare_sigil_kwargs(feature, kwargs)
 
-        # Support for clickable links... needs ReportLab 2.4 or later
-        # which added support for links in SVG output.
-        if hasattr(feature, "url"):
-            kwargs["hrefURL"] = feature.url
-            kwargs["hrefTitle"] = feature.name
-
-        # Get sigil for the feature, give it the bounding box straddling
-        # the axis (it decides strand specific placement)
         sigil = method(
             btm,
             ctr,
@@ -1105,83 +726,7 @@ class LinearDrawer(AbstractDrawer):
             border=feature.border,
             **kwargs,
         )
-
-        if feature.label_strand:
-            strand = feature.label_strand
-        else:
-            strand = feature.location.strand
-        if feature.label:  # Feature requires a label
-            label = String(
-                0,
-                0,
-                feature.name,
-                fontName=feature.label_font,
-                fontSize=feature.label_size,
-                fillColor=feature.label_color,
-            )
-            labelgroup = Group(label)
-            # Feature is on top, or covers both strands (location affects
-            # the height and rotation of the label)
-            if strand != -1:
-                rotation = angle2trig(feature.label_angle)
-                if feature.label_position in ("end", "3'", "right"):
-                    pos = x1
-                elif feature.label_position in ("middle", "center", "centre"):
-                    pos = (x1 + x0) / 2.0
-                else:
-                    # Default to start, i.e. 'start', "5'", 'left'
-                    pos = x0
-                labelgroup.transform = (
-                    rotation[0],
-                    rotation[1],
-                    rotation[2],
-                    rotation[3],
-                    pos,
-                    top,
-                )
-            else:  # Feature on bottom strand
-                rotation = angle2trig(feature.label_angle + 180)
-                if feature.label_position in ("end", "3'", "right"):
-                    pos = x0
-                elif feature.label_position in ("middle", "center", "centre"):
-                    pos = (x1 + x0) / 2.0
-                else:
-                    # Default to start, i.e. 'start', "5'", 'left'
-                    pos = x1
-                labelgroup.transform = (
-                    rotation[0],
-                    rotation[1],
-                    rotation[2],
-                    rotation[3],
-                    pos,
-                    btm,
-                )
-        else:
-            labelgroup = None
-        return sigil, labelgroup
-
-    def draw_graph_set(self, set):
-        """Draw graph set.
-
-        Arguments:
-         - set       GraphSet object
-
-        Returns tuple (list of graph elements, list of graph labels).
-        """
-        # print('draw graph set')
-        elements = []  # Holds graph elements
-
-        # Distribution dictionary for how to draw the graph
-        style_methods = {
-            "line": self.draw_line_graph,
-            "heat": self.draw_heat_graph,
-            "bar": self.draw_bar_graph,
-        }
-
-        for graph in set.get_graphs():
-            elements += style_methods[graph.style](graph)
-
-        return elements, []
+        return sigil, self._feature_label(feature, x0, x1, btm, top)
 
     def draw_line_graph(self, graph):
         """Return a line graph as a list of drawable elements.
@@ -1190,249 +735,126 @@ class LinearDrawer(AbstractDrawer):
          - graph     Graph object
 
         """
-        # print('\tdraw_line_graph')
-        line_elements = []  # Holds drawable elements
-
-        # Get graph data
-        data_quartiles = graph.quartiles()
-        minval, maxval = data_quartiles[0], data_quartiles[4]
+        line_elements = []
         btm, ctr, top = self.track_offsets[self.current_track_level]
-        trackheight = 0.5 * (top - btm)
-        datarange = maxval - minval
-        if datarange == 0:
-            datarange = trackheight
+        midval, trackheight, resolution = _graph_scale_params(graph, btm, top)
 
         start, end = self._current_track_start_end()
         data = graph[start:end]
 
-        # midval is the value at which the x-axis is plotted, and is the
-        # central ring in the track
-        if graph.center is None:
-            midval = (maxval + minval) / 2.0
-        else:
-            midval = graph.center
-        # Whichever is the greatest difference: max-midval or min-midval, is
-        # taken to specify the number of pixel units resolved along the
-        # y-axis
-        resolution = max((midval - minval), (maxval - midval))
-
-        # Start from first data point
-        pos, val = data[0]
-        lastfrag, lastx = self.canvas_location(pos)
-        lastx += self.x0  # Start xy co-ords
-        lasty = (
-            trackheight * (val - midval) / resolution
-            + self.fragment_lines[lastfrag][0]
-            + ctr
-        )
-        lastval = val
-        # Add a series of lines linking consecutive data points
-        for pos, val in data:
-            frag, x = self.canvas_location(pos)
-            x += self.x0  # next xy co-ords
-            y = (
+        def y_at(frag, val):
+            return (
                 trackheight * (val - midval) / resolution
                 + self.fragment_lines[frag][0]
                 + ctr
             )
-            if frag == lastfrag:  # Points on the same fragment: draw the line
+
+        pos, val = data[0]
+        lastfrag, lastx = self.canvas_location(pos)
+        lastx += self.x0
+        lasty = y_at(lastfrag, val)
+
+        for pos, val in data:
+            frag, x = self.canvas_location(pos)
+            x += self.x0
+            y = y_at(frag, val)
+            if frag == lastfrag:
+                segments = ((lastx, lasty, x, y),)
+            else:
+                segments = (
+                    (lastx, lasty, self.xlim, y_at(lastfrag, val)),
+                    (self.x0, y, x, y),
+                )
+            for sx0, sy0, sx1, sy1 in segments:
                 line_elements.append(
                     Line(
-                        lastx,
-                        lasty,
-                        x,
-                        y,
+                        sx0,
+                        sy0,
+                        sx1,
+                        sy1,
                         strokeColor=graph.poscolor,
                         strokeWidth=graph.linewidth,
                     )
                 )
-            else:  # Points not on the same fragment, so interpolate
-                tempy = (
-                    trackheight * (val - midval) / resolution
-                    + self.fragment_lines[lastfrag][0]
-                    + ctr
-                )
-                line_elements.append(
-                    Line(
-                        lastx,
-                        lasty,
-                        self.xlim,
-                        tempy,
-                        strokeColor=graph.poscolor,
-                        strokeWidth=graph.linewidth,
-                    )
-                )
-                tempy = (
-                    trackheight * (val - midval) / resolution
-                    + self.fragment_lines[frag][0]
-                    + ctr
-                )
-                line_elements.append(
-                    Line(
-                        self.x0,
-                        tempy,
-                        x,
-                        y,
-                        strokeColor=graph.poscolor,
-                        strokeWidth=graph.linewidth,
-                    )
-                )
-            lastfrag, lastx, lasty, lastval = frag, x, y, val
+            lastfrag, lastx, lasty = frag, x, y
 
         return line_elements
 
+    def _iter_fragment_x_spans(self, pos0, pos1, inclusive_end=False):
+        """Yield (fragment, x_start, x_end) spans for a bin across fragments (PRIVATE)."""
+        fragment0, x0 = self.canvas_location(pos0)
+        fragment1, x1 = self.canvas_location(pos1)
+        x0, x1 = self.x0 + x0, self.x0 + x1
+
+        if fragment0 == fragment1:
+            if pos1 >= self.fragment_limits[fragment0][1]:
+                x1 = self.xlim
+            yield fragment0, x0, x1
+            return
+
+        fragment = fragment0
+        start_x = x0
+        while (
+            self.fragment_limits[fragment][1] <= pos1
+            if inclusive_end
+            else self.fragment_limits[fragment][1] < pos1
+        ):
+            yield fragment, start_x, self.xlim
+            fragment += 1
+            start_x = self.x0
+        last_frag = fragment if inclusive_end else fragment1
+        yield last_frag, self.x0, x1
+
     def draw_heat_graph(self, graph):
         """Return a list of drawable elements for the heat graph."""
-        # print('\tdraw_heat_graph')
-        # At each point contained in the graph data, we draw a box that is the
-        # full height of the track, extending from the midpoint between the
-        # previous and current data points to the midpoint between the current
-        # and next data points
-        heat_elements = []  # Holds drawable elements for the graph
-
-        # Get graph data and information
+        heat_elements = []
         data_quartiles = graph.quartiles()
         minval, maxval = data_quartiles[0], data_quartiles[4]
-        midval = (maxval + minval) / 2.0  # mid is the value at the X-axis
-        btm, ctr, top = self.track_offsets[self.current_track_level]
-        trackheight = top - btm
+        btm, _ctr, top = self.track_offsets[self.current_track_level]
 
         start, end = self._current_track_start_end()
         data = intermediate_points(start, end, graph[start:end])
-
         if not data:
             return []
 
-        # Create elements on the graph, indicating a large positive value by
-        # the graph's poscolor, and a large negative value by the graph's
-        # negcolor attributes
         for pos0, pos1, val in data:
-            # assert start <= pos0 <= pos1 <= end
-            fragment0, x0 = self.canvas_location(pos0)
-            fragment1, x1 = self.canvas_location(pos1)
-            x0, x1 = self.x0 + x0, self.x0 + x1  # account for margin
-            # print('x1 before:', x1)
-
-            # Calculate the heat color, based on the differential between
-            # the value and the median value
             heat = colors.linearlyInterpolatedColor(
                 graph.poscolor, graph.negcolor, maxval, minval, val
             )
-
-            # Draw heat box
-            if fragment0 == fragment1:  # Box is contiguous on one fragment
-                if pos1 >= self.fragment_limits[fragment0][1]:
-                    x1 = self.xlim
-                ttop = top + self.fragment_lines[fragment0][0]
-                tbtm = btm + self.fragment_lines[fragment0][0]
-                # print('equal', pos0, pos1, val)
-                # print(pos0, pos1, fragment0, fragment1)
+            for fragment, sx0, sx1 in self._iter_fragment_x_spans(
+                pos0, pos1, inclusive_end=True
+            ):
+                fbase = self.fragment_lines[fragment][0]
                 heat_elements.append(
-                    draw_box((x0, tbtm), (x1, ttop), color=heat, border=None)
-                )
-            else:  # box is split over two or more fragments
-                # if pos0 >= self.fragment_limits[fragment0][0]:
-                #    fragment0 += 1
-                fragment = fragment0
-                start_x = x0
-                while self.fragment_limits[fragment][1] <= pos1:
-                    # print(pos0, self.fragment_limits[fragment][1], pos1)
-                    ttop = top + self.fragment_lines[fragment][0]
-                    tbtm = btm + self.fragment_lines[fragment][0]
-                    heat_elements.append(
-                        draw_box(
-                            (start_x, tbtm), (self.xlim, ttop), color=heat, border=None
-                        )
+                    draw_box(
+                        (sx0, btm + fbase), (sx1, top + fbase), color=heat, border=None
                     )
-                    fragment += 1
-                    start_x = self.x0
-                ttop = top + self.fragment_lines[fragment][0]
-                tbtm = btm + self.fragment_lines[fragment][0]
-                # Add the last part of the bar
-                # print('x1 after:', x1, '\n')
-                heat_elements.append(
-                    draw_box((self.x0, tbtm), (x1, ttop), color=heat, border=None)
                 )
 
         return heat_elements
 
     def draw_bar_graph(self, graph):
         """Return list of drawable elements for a bar graph."""
-        # print('\tdraw_bar_graph')
-        # At each point contained in the graph data, we draw a vertical bar
-        # from the track center to the height of the datapoint value (positive
-        # values go up in one color, negative go down in the alternative
-        # color).
-        bar_elements = []  # Holds drawable elements for the graph
-
-        # Set the number of pixels per unit for the data
-        data_quartiles = graph.quartiles()
-        minval, maxval = data_quartiles[0], data_quartiles[4]
+        bar_elements = []
         btm, ctr, top = self.track_offsets[self.current_track_level]
-        trackheight = 0.5 * (top - btm)
-        datarange = maxval - minval
-        if datarange == 0:
-            datarange = trackheight
-        data = graph[self.start : self.end]
-        # midval is the value at which the x-axis is plotted, and is the
-        # central ring in the track
-        if graph.center is None:
-            midval = (maxval + minval) / 2.0
-        else:
-            midval = graph.center
+        midval, trackheight, resolution = _graph_scale_params(
+            graph, btm, top, default_zero_resolution=True
+        )
 
-        # Convert data into 'binned' blocks, covering half the distance to the
-        # next data point on either side, accounting for the ends of fragments
-        # and tracks
         start, end = self._current_track_start_end()
         data = intermediate_points(start, end, graph[start:end])
-
         if not data:
             return []
 
-        # Whichever is the greatest difference: max-midval or min-midval, is
-        # taken to specify the number of pixel units resolved along the
-        # y-axis
-        resolution = max((midval - minval), (maxval - midval))
-        if resolution == 0:
-            resolution = trackheight
-
-        # Create elements for the bar graph based on newdata
         for pos0, pos1, val in data:
-            fragment0, x0 = self.canvas_location(pos0)
-            fragment1, x1 = self.canvas_location(pos1)
-            x0, x1 = self.x0 + x0, self.x0 + x1  # account for margin
             barval = trackheight * (val - midval) / resolution
-            if barval >= 0:  # Different colors for bars that extend above...
-                barcolor = graph.poscolor
-            else:  # ...or below the axis
-                barcolor = graph.negcolor
-
-            # Draw bar
-            if fragment0 == fragment1:  # Box is contiguous
-                if pos1 >= self.fragment_limits[fragment0][1]:
-                    x1 = self.xlim
-                tctr = ctr + self.fragment_lines[fragment0][0]
-                barval += tctr
-                bar_elements.append(draw_box((x0, tctr), (x1, barval), color=barcolor))
-            else:  # Box is split over two or more fragments
-                fragment = fragment0
-                # if pos0 >= self.fragment_limits[fragment0][0]:
-                #    fragment += 1
-                start = x0
-                while self.fragment_limits[fragment][1] < pos1:
-                    tctr = ctr + self.fragment_lines[fragment][0]
-                    thisbarval = barval + tctr
-                    bar_elements.append(
-                        draw_box((start, tctr), (self.xlim, thisbarval), color=barcolor)
-                    )
-                    fragment += 1
-                    start = self.x0
-                tctr = ctr + self.fragment_lines[fragment1][0]
-                barval += tctr
-                # Add the last part of the bar
+            barcolor = graph.poscolor if barval >= 0 else graph.negcolor
+            for fragment, sx0, sx1 in self._iter_fragment_x_spans(
+                pos0, pos1, inclusive_end=False
+            ):
+                tctr = ctr + self.fragment_lines[fragment][0]
                 bar_elements.append(
-                    draw_box((self.x0, tctr), (x1, barval), color=barcolor)
+                    draw_box((sx0, tctr), (sx1, tctr + barval), color=barcolor)
                 )
 
         return bar_elements
@@ -1446,15 +868,15 @@ class LinearDrawer(AbstractDrawer):
         Returns the x-coordinate and fragment number of a base on the
         genome sequence, in the context of the current drawing setup
         """
-        base = int(base - self.start)  # number of bases we are from the start
+        base = int(base - self.start)
         fragment = int(base / self.fragment_bases)
-        if fragment < 1:  # First fragment
+        if fragment < 1:
             base_offset = base
             fragment = 0
         elif fragment >= self.fragments:
             fragment = self.fragments - 1
             base_offset = self.fragment_bases
-        else:  # Calculate number of bases from start of fragment
+        else:
             base_offset = base % self.fragment_bases
         assert fragment < self.fragments, (
             base,
@@ -1463,34 +885,17 @@ class LinearDrawer(AbstractDrawer):
             self.length,
             self.fragment_bases,
         )
-        # Calculate number of pixels from start of fragment
         x_offset = self.pagewidth * base_offset / self.fragment_bases
         return fragment, x_offset
 
     def _draw_sigil_box(self, bottom, center, top, x1, x2, strand, **kwargs):
         """Draw BOX sigil (PRIVATE)."""
-        if strand == 1:
-            y1 = center
-            y2 = top
-        elif strand == -1:
-            y1 = bottom
-            y2 = center
-        else:
-            y1 = bottom
-            y2 = top
+        y1, y2 = _strand_bounds(bottom, center, top, strand)
         return draw_box((x1, y1), (x2, y2), **kwargs)
 
     def _draw_sigil_octo(self, bottom, center, top, x1, x2, strand, **kwargs):
         """Draw OCTO sigil, a box with the corners cut off (PRIVATE)."""
-        if strand == 1:
-            y1 = center
-            y2 = top
-        elif strand == -1:
-            y1 = bottom
-            y2 = center
-        else:
-            y1 = bottom
-            y2 = top
+        y1, y2 = _strand_bounds(bottom, center, top, strand)
         return draw_cut_corner_box((x1, y1), (x2, y2), **kwargs)
 
     def _draw_sigil_jaggy(
@@ -1501,28 +906,12 @@ class LinearDrawer(AbstractDrawer):
         Although we may in future expose the head/tail jaggy lengths, for now
         both the left and right edges are drawn jagged.
         """
-        if strand == 1:
-            y1 = center
-            y2 = top
-            teeth = 2
-        elif strand == -1:
-            y1 = bottom
-            y2 = center
-            teeth = 2
-        else:
-            y1 = bottom
-            y2 = top
-            teeth = 4
+        y1, y2 = _strand_bounds(bottom, center, top, strand)
+        teeth = 2 if strand in (1, -1) else 4
 
-        xmin = min(x1, x2)
-        xmax = max(x1, x2)
+        xmin, xmax = min(x1, x2), max(x1, x2)
         height = y2 - y1
-        boxwidth = x2 - x1
-        tooth_length = min(height / teeth, boxwidth * 0.5)
-
-        headlength = tooth_length
-        taillength = tooth_length
-
+        tooth_length = min(height / teeth, (x2 - x1) * 0.5)
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
         points = []
@@ -1531,7 +920,7 @@ class LinearDrawer(AbstractDrawer):
                 (
                     xmin,
                     y1 + i * height / teeth,
-                    xmin + taillength,
+                    xmin + tooth_length,
                     y1 + (i + 1) * height / teeth,
                 )
             )
@@ -1540,7 +929,7 @@ class LinearDrawer(AbstractDrawer):
                 (
                     xmax,
                     y1 + (teeth - i) * height / teeth,
-                    xmax - headlength,
+                    xmax - tooth_length,
                     y1 + (teeth - i - 1) * height / teeth,
                 )
             )
@@ -1556,24 +945,11 @@ class LinearDrawer(AbstractDrawer):
 
     def _draw_sigil_arrow(self, bottom, center, top, x1, x2, strand, **kwargs):
         """Draw ARROW sigil (PRIVATE)."""
-        if strand == 1:
-            y1 = center
-            y2 = top
-            orientation = "right"
-        elif strand == -1:
-            y1 = bottom
-            y2 = center
-            orientation = "left"
-        else:
-            y1 = bottom
-            y2 = top
-            orientation = "right"  # backward compatibility
+        y1, y2 = _strand_bounds(bottom, center, top, strand)
+        orientation = "left" if strand == -1 else "right"
         return draw_arrow((x1, y1), (x2, y2), orientation=orientation, **kwargs)
 
     def _draw_sigil_big_arrow(self, bottom, center, top, x1, x2, strand, **kwargs):
         """Draw BIGARROW sigil, like ARROW but straddles the axis (PRIVATE)."""
-        if strand == -1:
-            orientation = "left"
-        else:
-            orientation = "right"
+        orientation = "left" if strand == -1 else "right"
         return draw_arrow((x1, bottom), (x2, top), orientation=orientation, **kwargs)

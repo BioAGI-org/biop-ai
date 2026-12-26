@@ -19,20 +19,27 @@ from math import sin
 
 from reportlab.graphics.shapes import ArcPath
 from reportlab.graphics.shapes import Circle
-from reportlab.graphics.shapes import Drawing
-from reportlab.graphics.shapes import Group
 from reportlab.graphics.shapes import Line
 from reportlab.graphics.shapes import Polygon
-from reportlab.graphics.shapes import String
 from reportlab.lib import colors
 
+from ._AbstractDrawer import _format_tick_label
+from ._AbstractDrawer import _graph_axis_labels
+from ._AbstractDrawer import _graph_scale_params
+from ._AbstractDrawer import _make_label_group
+from ._AbstractDrawer import _prepare_sigil_kwargs
+from ._AbstractDrawer import _strand_bounds
 from ._AbstractDrawer import _stroke_and_fill_colors
 from ._AbstractDrawer import AbstractDrawer
 from ._AbstractDrawer import draw_polygon
 from ._AbstractDrawer import intermediate_points
 from ._Colors import _warn_colour_alias
-from ._FeatureSet import FeatureSet
 from ._GraphSet import GraphSet
+
+
+def _rad_to_rl_deg(angle):
+    """Convert clockwise-from-vertical radians to ReportLab degrees (PRIVATE)."""
+    return 90 - (angle * 180 / pi)
 
 
 class CircularDrawer(AbstractDrawer):
@@ -99,8 +106,6 @@ class CircularDrawer(AbstractDrawer):
            margins to the page
          - xl        Float (0->1) describing the relative size of the left X
            margin to the page (overrides x)
-         - xl        Float (0->1) describing the relative size of the left X
-           margin to the page (overrides x)
          - xr        Float (0->1) describing the relative size of the right X
            margin to the page (overrides x)
          - yt        Float (0->1) describing the relative size of the top Y
@@ -121,7 +126,6 @@ class CircularDrawer(AbstractDrawer):
            feature A, track B, feature B) to be linked.
 
         """
-        # Use the superclass' instantiation method
         AbstractDrawer.__init__(
             self,
             parent,
@@ -139,14 +143,13 @@ class CircularDrawer(AbstractDrawer):
             cross_track_links,
         )
 
-        # Useful measurements on the page
         self.track_size = track_size
         self.circle_core = circle_core
-        # Determine proportion of circumference around which information will be drawn
-        if not circular:
-            self.sweep = 0.9
-        else:
-            self.sweep = 1.0
+        self.sweep = 1.0 if circular else 0.9
+
+    def _polar_sc(self, radius, sinval, cosval):
+        """Convert (radius, sin, cos) to canvas (x, y) coordinates (PRIVATE)."""
+        return self.xcenter + radius * sinval, self.ycenter + radius * cosval
 
     def set_track_heights(self):
         """Initialize track heights.
@@ -155,152 +158,74 @@ class CircularDrawer(AbstractDrawer):
         radius for each track is stored in a dictionary - self.track_radii,
         keyed by track number
         """
-        bot_track = min(min(self.drawn_tracks), 1)
-        top_track = max(self.drawn_tracks)  # The 'highest' track to draw
-
-        trackunit_sum = 0  # Total number of 'units' taken up by all tracks
-        trackunits = {}  # Start and & units for each track keyed by track number
-        heightholder = 0  # placeholder variable
-        for track in range(bot_track, top_track + 1):  # track numbers to 'draw'
-            try:
-                trackheight = self._parent[track].height  # Get track height
-            except Exception:  # TODO: ValueError? IndexError?
-                trackheight = 1
-            trackunit_sum += trackheight  # increment total track unit height
-            trackunits[track] = (heightholder, heightholder + trackheight)
-            heightholder += trackheight  # move to next height
-
+        trackunits, trackunit_sum = self._compute_track_units()
         max_radius = 0.5 * min(self.pagewidth, self.pageheight)
         trackunit_height = max_radius * (1 - self.circle_core) / trackunit_sum
         track_core = max_radius * self.circle_core
+        track_crop = trackunit_height * (1 - self.track_size) / 2.0
 
-        # Calculate top and bottom radii for each track
-        self.track_radii = {}  # The inner, outer and center radii for each track
-        track_crop = (
-            trackunit_height * (1 - self.track_size) / 2.0
-        )  # 'step back' in pixels
-        for track in trackunits:
-            top = trackunits[track][1] * trackunit_height - track_crop + track_core
-            btm = trackunits[track][0] * trackunit_height + track_crop + track_core
+        self.track_radii = {}
+        for track, (unit_btm, unit_top) in trackunits.items():
+            top = unit_top * trackunit_height - track_crop + track_core
+            btm = unit_btm * trackunit_height + track_crop + track_core
             ctr = btm + (top - btm) / 2.0
             self.track_radii[track] = (btm, ctr, top)
 
-    def draw(self):
-        """Draw a circular diagram of the stored data."""
-        # Instantiate the drawing canvas
-        self.drawing = Drawing(self.pagesize[0], self.pagesize[1])
-
-        feature_elements = []  # holds feature elements
-        feature_labels = []  # holds feature labels
-        greytrack_bgs = []  # holds track background
-        greytrack_labels = []  # holds track foreground labels
-        scale_axes = []  # holds scale axes
-        scale_labels = []  # holds scale axis labels
-
-        # Get tracks to be drawn and set track sizes
-        self.drawn_tracks = self._parent.get_drawn_levels()
-        self.set_track_heights()
-
-        # Go through each track in the parent (if it is to be drawn) one by
-        # one and collate the data as drawing elements
-        for track_level in self._parent.get_drawn_levels():
-            self.current_track_level = track_level
-            track = self._parent[track_level]
-            gbgs, glabels = self.draw_greytrack(track)  # Greytracks
-            greytrack_bgs.append(gbgs)
-            greytrack_labels.append(glabels)
-            features, flabels = self.draw_track(track)  # Features and graphs
-            feature_elements.append(features)
-            feature_labels.append(flabels)
-            if track.scale:
-                axes, slabels = self.draw_scale(track)  # Scale axes
-                scale_axes.append(axes)
-                scale_labels.append(slabels)
-
-        feature_cross_links = []
-        for cross_link_obj in self.cross_track_links:
-            cross_link_elements = self.draw_cross_link(cross_link_obj)
-            if cross_link_elements:
-                feature_cross_links.append(cross_link_elements)
-
-        # Groups listed in order of addition to page (from back to front)
-        # Draw track backgrounds
-        # Draw feature cross track links
-        # Draw features and graphs
-        # Draw scale axes
-        # Draw scale labels
-        # Draw feature labels
-        # Draw track labels
-        element_groups = [
-            greytrack_bgs,
-            feature_cross_links,
-            feature_elements,
-            scale_axes,
-            scale_labels,
-            feature_labels,
-            greytrack_labels,
-        ]
-        for element_group in element_groups:
-            for element_list in element_group:
-                [self.drawing.add(element) for element in element_list]
-
-        if self.tracklines:
-            # Draw test tracks over top of diagram
-            self.draw_test_tracks()
-
-    def draw_track(self, track):
-        """Return list of track elements and list of track labels."""
-        track_elements = []  # Holds elements for features and graphs
-        track_labels = []  # Holds labels for features and graphs
-
-        # Distribution dictionary for dealing with different set types
-        set_methods = {FeatureSet: self.draw_feature_set, GraphSet: self.draw_graph_set}
-
-        for set in track.get_sets():  # Draw the feature or graph sets
-            elements, labels = set_methods[set.__class__](set)
-            track_elements += elements
-            track_labels += labels
-        return track_elements, track_labels
-
-    def draw_feature_set(self, set):
-        """Return list of feature elements and list of labels for them."""
-        # print('draw feature set')
-        feature_elements = []  # Holds diagram elements belonging to the features
-        label_elements = []  # Holds diagram elements belonging to feature labels
-
-        # Collect all the elements for the feature set
-        for feature in set.get_features():
-            if self.is_in_bounds(feature.start) or self.is_in_bounds(feature.end):
-                features, labels = self.draw_feature(feature)
-                feature_elements += features
-                label_elements += labels
-
-        return feature_elements, label_elements
-
     def draw_feature(self, feature):
         """Return list of feature elements and list of labels for them."""
-        feature_elements = []  # Holds drawable elements for a single feature
-        label_elements = []  # Holds labels for a single feature
-
-        if feature.hide:  # Don't show feature: return early
-            return feature_elements, label_elements
-
-        start, end = self._current_track_start_end()
-        # A single feature may be split into subfeatures, so loop over them
-        for locstart, locend in feature.locations:
-            if locend < start:
-                continue
-            locstart = max(locstart, start)
-            if end < locstart:
-                continue
-            locend = min(locend, end)
-            # Get sigil for the feature/ each subfeature
+        feature_elements = []
+        label_elements = []
+        for locstart, locend in self._iter_feature_locations(feature):
             feature_sigil, label = self.get_feature_sigil(feature, locstart, locend)
             feature_elements.append(feature_sigil)
-            if label is not None:  # If there's a label
+            if label is not None:
                 label_elements.append(label)
-
         return feature_elements, label_elements
+
+    def _feature_label(self, feature, locstart, locend, btm, top):
+        """Build a radial label Group for a circular feature, or None (PRIVATE)."""
+        if not feature.label:
+            return None
+
+        start_info = self.canvas_angle(locstart)
+        end_info = self.canvas_angle(locend)
+        mid_info = self.canvas_angle((locend + locstart) / 2)
+        startangle = start_info[0]
+        strand = feature.label_strand or feature.location.strand
+
+        if feature.label_position in ("start", "5'", "left"):
+            base_angle, cosval, sinval = start_info if strand != -1 else end_info
+        elif feature.label_position in ("middle", "center", "centre"):
+            base_angle, cosval, sinval = mid_info
+        elif feature.label_position in ("end", "3'", "right"):
+            base_angle, cosval, sinval = end_info if strand != -1 else start_info
+        elif startangle < pi:
+            base_angle, cosval, sinval = end_info
+        else:
+            base_angle, cosval, sinval = start_info
+
+        label_angle = base_angle + 0.5 * pi  # Make text radial
+        radius = top if strand != -1 else btm
+        text_anchor = None
+        if startangle < pi:
+            label_angle -= pi
+            if strand == -1:
+                text_anchor = "end"
+        elif strand != -1:
+            text_anchor = "end"
+
+        x_pos, y_pos = self._polar_sc(radius, sinval, cosval)
+        coslabel, sinlabel = cos(label_angle), sin(label_angle)
+        # The spaces are a hack to force a little space between the label
+        # and the edge of the feature
+        return _make_label_group(
+            f" {feature.name.strip()} ",
+            feature.label_font,
+            feature.label_size,
+            feature.label_color,
+            (coslabel, -sinlabel, sinlabel, coslabel, x_pos, y_pos),
+            text_anchor=text_anchor,
+        )
 
     def get_feature_sigil(self, feature, locstart, locend, **kwargs):
         """Return graphics for feature, and any required label for it.
@@ -311,16 +236,10 @@ class CircularDrawer(AbstractDrawer):
          - locend        The end position of the feature
 
         """
-        # Establish the coordinates for the sigil
         btm, ctr, top = self.track_radii[self.current_track_level]
+        startangle = self.canvas_angle(locstart)[0]
+        endangle = self.canvas_angle(locend)[0]
 
-        startangle, startcos, startsin = self.canvas_angle(locstart)
-        endangle, endcos, endsin = self.canvas_angle(locend)
-        midangle, midcos, midsin = self.canvas_angle((locend + locstart) / 2)
-
-        # Distribution dictionary for various ways of drawing the feature
-        # Each method takes the inner and outer radii, the start and end angle
-        # subtended at the diagram center, and the color as arguments
         draw_methods = {
             "BOX": self._draw_sigil_box,
             "OCTO": self._draw_sigil_cut_corner_box,
@@ -328,17 +247,8 @@ class CircularDrawer(AbstractDrawer):
             "ARROW": self._draw_sigil_arrow,
             "BIGARROW": self._draw_sigil_big_arrow,
         }
-
-        # Get sigil for the feature, location dependent on the feature strand
         method = draw_methods[feature.sigil]
-        kwargs["head_length_ratio"] = feature.arrowhead_length
-        kwargs["shaft_height_ratio"] = feature.arrowshaft_height
-
-        # Support for clickable links... needs ReportLab 2.4 or later
-        # which added support for links in SVG output.
-        if hasattr(feature, "url"):
-            kwargs["hrefURL"] = feature.url
-            kwargs["hrefTitle"] = feature.name
+        _prepare_sigil_kwargs(feature, kwargs)
 
         sigil = method(
             btm,
@@ -351,196 +261,37 @@ class CircularDrawer(AbstractDrawer):
             border=feature.border,
             **kwargs,
         )
-
-        if feature.label:  # Feature needs a label
-            # The spaces are a hack to force a little space between the label
-            # and the edge of the feature
-            label = String(
-                0,
-                0,
-                f" {feature.name.strip()} ",
-                fontName=feature.label_font,
-                fontSize=feature.label_size,
-                fillColor=feature.label_color,
-            )
-            labelgroup = Group(label)
-            if feature.label_strand:
-                strand = feature.label_strand
-            else:
-                strand = feature.location.strand
-            if feature.label_position in ("start", "5'", "left"):
-                # Position the label at the feature's start
-                if strand != -1:
-                    label_angle = startangle + 0.5 * pi  # Make text radial
-                    sinval, cosval = startsin, startcos
-                else:
-                    label_angle = endangle + 0.5 * pi  # Make text radial
-                    sinval, cosval = endsin, endcos
-            elif feature.label_position in ("middle", "center", "centre"):
-                # Position the label at the feature's midpoint
-                label_angle = midangle + 0.5 * pi  # Make text radial
-                sinval, cosval = midsin, midcos
-            elif feature.label_position in ("end", "3'", "right"):
-                # Position the label at the feature's end
-                if strand != -1:
-                    label_angle = endangle + 0.5 * pi  # Make text radial
-                    sinval, cosval = endsin, endcos
-                else:
-                    label_angle = startangle + 0.5 * pi  # Make text radial
-                    sinval, cosval = startsin, startcos
-            elif startangle < pi:
-                # Default to placing the label the bottom of the feature
-                # as drawn on the page, meaning feature end on left half
-                label_angle = endangle + 0.5 * pi  # Make text radial
-                sinval, cosval = endsin, endcos
-            else:
-                # Default to placing the label on the bottom of the feature,
-                # which means the feature end when on right hand half
-                label_angle = startangle + 0.5 * pi  # Make text radial
-                sinval, cosval = startsin, startcos
-            if strand != -1:
-                # Feature label on top
-                radius = top
-                if startangle < pi:  # Turn text round
-                    label_angle -= pi
-                else:
-                    labelgroup.contents[0].textAnchor = "end"
-            else:
-                # Feature label on bottom
-                radius = btm
-                if startangle < pi:  # Turn text round and anchor end
-                    label_angle -= pi
-                    labelgroup.contents[0].textAnchor = "end"
-            x_pos = self.xcenter + radius * sinval
-            y_pos = self.ycenter + radius * cosval
-            coslabel = cos(label_angle)
-            sinlabel = sin(label_angle)
-            labelgroup.transform = (
-                coslabel,
-                -sinlabel,
-                sinlabel,
-                coslabel,
-                x_pos,
-                y_pos,
-            )
-        else:
-            # No label required
-            labelgroup = None
-        # if locstart > locend:
-        #    print(locstart, locend, feature.location.strand, sigil, feature.name)
-        # print(locstart, locend, feature.name)
-        return sigil, labelgroup
+        return sigil, self._feature_label(feature, locstart, locend, btm, top)
 
     def draw_cross_link(self, cross_link):
         """Draw a cross-link between features."""
-        startA = cross_link.startA
-        startB = cross_link.startB
-        endA = cross_link.endA
-        endB = cross_link.endB
-
-        if not self.is_in_bounds(startA) and not self.is_in_bounds(endA):
+        resolved = self._resolve_cross_link(cross_link)
+        if resolved is None:
             return None
-        if not self.is_in_bounds(startB) and not self.is_in_bounds(endB):
-            return None
+        trackA, startA, endA, trackB, startB, endB = resolved
 
-        startA = max(startA, self.start)
-        startB = max(startB, self.start)
-        endA = min(endA, self.end)
-        endB = min(endB, self.end)
-
-        trackobjA = cross_link._trackA(list(self._parent.tracks.values()))
-        trackobjB = cross_link._trackB(list(self._parent.tracks.values()))
-        if trackobjA is None:
-            raise ValueError("Cross-link feature A is not in any track of this diagram")
-        if trackobjB is None:
-            raise ValueError("Cross-link feature B is not in any track of this diagram")
-        if trackobjA == trackobjB:
-            raise NotImplementedError
-
-        if trackobjA.start is not None:
-            if endA < trackobjA.start:
-                return
-            startA = max(startA, trackobjA.start)
-        if trackobjA.end is not None:
-            if trackobjA.end < startA:
-                return
-            endA = min(endA, trackobjA.end)
-        if trackobjB.start is not None:
-            if endB < trackobjB.start:
-                return
-            startB = max(startB, trackobjB.start)
-        if trackobjB.end is not None:
-            if trackobjB.end < startB:
-                return
-            endB = min(endB, trackobjB.end)
-
-        for track_level in self._parent.get_drawn_levels():
-            track = self._parent[track_level]
-            if track == trackobjA:
-                trackA = track_level
-            if track == trackobjB:
-                trackB = track_level
-        if trackA == trackB:
-            raise NotImplementedError
-
-        startangleA, startcosA, startsinA = self.canvas_angle(startA)
-        startangleB, startcosB, startsinB = self.canvas_angle(startB)
-        endangleA, endcosA, endsinA = self.canvas_angle(endA)
-        endangleB, endcosB, endsinB = self.canvas_angle(endB)
+        startangleA = self.canvas_angle(startA)[0]
+        startangleB = self.canvas_angle(startB)[0]
+        endangleA = self.canvas_angle(endA)[0]
+        endangleB = self.canvas_angle(endB)[0]
 
         btmA, ctrA, topA = self.track_radii[trackA]
         btmB, ctrB, topB = self.track_radii[trackB]
+        radiusA, radiusB = (topA, btmB) if ctrA < ctrB else (btmA, topB)
 
-        if ctrA < ctrB:
-            return [
-                self._draw_arc_poly(
-                    topA,
-                    btmB,
-                    startangleA,
-                    endangleA,
-                    startangleB,
-                    endangleB,
-                    cross_link.color,
-                    cross_link.border,
-                    cross_link.flip,
-                )
-            ]
-        else:
-            return [
-                self._draw_arc_poly(
-                    btmA,
-                    topB,
-                    startangleA,
-                    endangleA,
-                    startangleB,
-                    endangleB,
-                    cross_link.color,
-                    cross_link.border,
-                    cross_link.flip,
-                )
-            ]
-
-    def draw_graph_set(self, set):
-        """Return list of graph elements and list of their labels.
-
-        Arguments:
-         - set       GraphSet object
-
-        """
-        # print('draw graph set')
-        elements = []  # Holds graph elements
-
-        # Distribution dictionary for how to draw the graph
-        style_methods = {
-            "line": self.draw_line_graph,
-            "heat": self.draw_heat_graph,
-            "bar": self.draw_bar_graph,
-        }
-
-        for graph in set.get_graphs():
-            elements += style_methods[graph.style](graph)
-
-        return elements, []
+        return [
+            self._draw_arc_poly(
+                radiusA,
+                radiusB,
+                startangleA,
+                endangleA,
+                startangleB,
+                endangleB,
+                cross_link.color,
+                cross_link.border,
+                cross_link.flip,
+            )
+        ]
 
     def draw_line_graph(self, graph):
         """Return line graph as list of drawable elements.
@@ -549,46 +300,24 @@ class CircularDrawer(AbstractDrawer):
          - graph     GraphData object
 
         """
-        line_elements = []  # holds drawable elements
-
-        # Get graph data
-        data_quartiles = graph.quartiles()
-        minval, maxval = data_quartiles[0], data_quartiles[4]
+        line_elements = []
         btm, ctr, top = self.track_radii[self.current_track_level]
-        trackheight = 0.5 * (top - btm)
-        datarange = maxval - minval
-        if datarange == 0:
-            datarange = trackheight
+        midval, trackheight, resolution = _graph_scale_params(graph, btm, top)
 
         start, end = self._current_track_start_end()
         data = graph[start:end]
-
         if not data:
             return []
 
-        # midval is the value at which the x-axis is plotted, and is the
-        # central ring in the track
-        if graph.center is None:
-            midval = (maxval + minval) / 2.0
-        else:
-            midval = graph.center
-        # Whichever is the greatest difference: max-midval or min-midval, is
-        # taken to specify the number of pixel units resolved along the
-        # y-axis
-        resolution = max((midval - minval), (maxval - midval))
-
-        # Start from first data point
         pos, val = data[0]
-        lastangle, lastcos, lastsin = self.canvas_angle(pos)
-        # We calculate the track height
+        _, lastcos, lastsin = self.canvas_angle(pos)
         posheight = trackheight * (val - midval) / resolution + ctr
-        lastx = self.xcenter + posheight * lastsin  # start xy coords
-        lasty = self.ycenter + posheight * lastcos
+        lastx, lasty = self._polar_sc(posheight, lastsin, lastcos)
+
         for pos, val in data:
-            posangle, poscos, possin = self.canvas_angle(pos)
+            _, poscos, possin = self.canvas_angle(pos)
             posheight = trackheight * (val - midval) / resolution + ctr
-            x = self.xcenter + posheight * possin  # next xy coords
-            y = self.ycenter + posheight * poscos
+            x, y = self._polar_sc(posheight, possin, poscos)
             line_elements.append(
                 Line(
                     lastx,
@@ -609,56 +338,22 @@ class CircularDrawer(AbstractDrawer):
          - graph     Graph object
 
         """
-        # At each point contained in the graph data, we draw a vertical bar
-        # from the track center to the height of the datapoint value (positive
-        # values go up in one color, negative go down in the alternative
-        # color).
         bar_elements = []
-
-        # Set the number of pixels per unit for the data
-        data_quartiles = graph.quartiles()
-        minval, maxval = data_quartiles[0], data_quartiles[4]
         btm, ctr, top = self.track_radii[self.current_track_level]
-        trackheight = 0.5 * (top - btm)
-        datarange = maxval - minval
-        if datarange == 0:
-            datarange = trackheight
-        data = graph[self.start : self.end]
-        # midval is the value at which the x-axis is plotted, and is the
-        # central ring in the track
-        if graph.center is None:
-            midval = (maxval + minval) / 2.0
-        else:
-            midval = graph.center
+        midval, trackheight, resolution = _graph_scale_params(
+            graph, btm, top, default_zero_resolution=True
+        )
 
-        # Convert data into 'binned' blocks, covering half the distance to the
-        # next data point on either side, accounting for the ends of fragments
-        # and tracks
         start, end = self._current_track_start_end()
         data = intermediate_points(start, end, graph[start:end])
-
         if not data:
             return []
 
-        # Whichever is the greatest difference: max-midval or min-midval, is
-        # taken to specify the number of pixel units resolved along the
-        # y-axis
-        resolution = max((midval - minval), (maxval - midval))
-        if resolution == 0:
-            resolution = trackheight
-
-        # Create elements for the bar graph based on newdata
         for pos0, pos1, val in data:
-            pos0angle, pos0cos, pos0sin = self.canvas_angle(pos0)
-            pos1angle, pos1cos, pos1sin = self.canvas_angle(pos1)
-
+            pos0angle = self.canvas_angle(pos0)[0]
+            pos1angle = self.canvas_angle(pos1)[0]
             barval = trackheight * (val - midval) / resolution
-            if barval >= 0:
-                barcolor = graph.poscolor
-            else:
-                barcolor = graph.negcolor
-
-            # Draw bar
+            barcolor = graph.poscolor if barval >= 0 else graph.negcolor
             bar_elements.append(
                 self._draw_arc(ctr, ctr + barval, pos0angle, pos1angle, barcolor)
             )
@@ -671,40 +366,98 @@ class CircularDrawer(AbstractDrawer):
          - graph     Graph object
 
         """
-        # At each point contained in the graph data, we draw a box that is the
-        # full height of the track, extending from the midpoint between the
-        # previous and current data points to the midpoint between the current
-        # and next data points
-        heat_elements = []  # holds drawable elements
-
-        # Get graph data
+        heat_elements = []
         data_quartiles = graph.quartiles()
         minval, maxval = data_quartiles[0], data_quartiles[4]
-        midval = (maxval + minval) / 2.0  # mid is the value at the X-axis
-        btm, ctr, top = self.track_radii[self.current_track_level]
-        trackheight = top - btm
+        btm, _ctr, top = self.track_radii[self.current_track_level]
 
         start, end = self._current_track_start_end()
         data = intermediate_points(start, end, graph[start:end])
 
-        # Create elements on the graph, indicating a large positive value by
-        # the graph's poscolor, and a large negative value by the graph's
-        # negcolor attributes
         for pos0, pos1, val in data:
-            pos0angle, pos0cos, pos0sin = self.canvas_angle(pos0)
-            pos1angle, pos1cos, pos1sin = self.canvas_angle(pos1)
-
-            # Calculate the heat color, based on the differential between
-            # the value and the median value
+            pos0angle = self.canvas_angle(pos0)[0]
+            pos1angle = self.canvas_angle(pos1)[0]
             heat = colors.linearlyInterpolatedColor(
                 graph.poscolor, graph.negcolor, maxval, minval, val
             )
-
-            # Draw heat box
             heat_elements.append(
                 self._draw_arc(btm, top, pos0angle, pos1angle, heat, border=heat)
             )
         return heat_elements
+
+    def _draw_scale_axis(self, track, btm, ctr, top, start, end):
+        """Draw circular scale axis arc/circle and end markers (PRIVATE)."""
+        if track.start is not None or track.end is not None:
+            startangle, startcos, startsin = self.canvas_angle(start)
+            endangle, endcos, endsin = self.canvas_angle(end)
+            arc_start = _rad_to_rl_deg(endangle)
+            arc_end = _rad_to_rl_deg(startangle)
+        elif self.sweep < 1:
+            startcos, startsin = 1.0, 0.0
+            alpha = 2 * pi * self.sweep
+            endcos, endsin = cos(alpha), sin(alpha)
+            arc_start = 90 - 360 * self.sweep
+            arc_end = 90
+        else:
+            return [
+                Circle(
+                    self.xcenter,
+                    self.ycenter,
+                    ctr,
+                    strokeColor=track.scale_color,
+                    fillColor=None,
+                )
+            ]
+
+        p = ArcPath(strokeColor=track.scale_color, fillColor=None)
+        p.addArc(self.xcenter, self.ycenter, ctr, arc_start, arc_end)
+        s0 = self._polar_sc(btm, startsin, startcos)
+        s1 = self._polar_sc(top, startsin, startcos)
+        e0 = self._polar_sc(btm, endsin, endcos)
+        e1 = self._polar_sc(top, endsin, endcos)
+        return [
+            p,
+            Line(*s0, *s1, strokeColor=track.scale_color),
+            Line(*e0, *e1, strokeColor=track.scale_color),
+        ]
+
+    def _draw_scale_axis_labels(self, track, btm, top, start, end):
+        """Draw radial Y-axis lines and min/mid/max labels for GraphSets (PRIVATE)."""
+        elements = []
+        labels = []
+        startangle = self.canvas_angle(start)[0]
+        endangle = self.canvas_angle(end)[0]
+        for data_set in track.get_sets():
+            if data_set.__class__ is not GraphSet:
+                continue
+            min_str, mid_str, max_str = _graph_axis_labels(
+                data_set, include_default_mid=True
+            )
+            for n in range(7):
+                angle = n * 1.0471975511965976
+                if angle < startangle or endangle < angle:
+                    continue
+                ticksin, tickcos = sin(angle), cos(angle)
+                x0, y0 = self._polar_sc(btm, ticksin, tickcos)
+                x1, y1 = self._polar_sc(top, ticksin, tickcos)
+                elements.append(Line(x0, y0, x1, y1, strokeColor=track.scale_color))
+                xmid, ymid = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+                for text, x, y in (
+                    (min_str, x0, y0),
+                    (max_str, x1, y1),
+                    (mid_str, xmid, ymid),
+                ):
+                    labels.append(
+                        _make_label_group(
+                            text,
+                            track.scale_font,
+                            track.scale_fontsize,
+                            track.scale_color,
+                            (tickcos, -ticksin, ticksin, tickcos, x, y),
+                            text_anchor="middle",
+                        )
+                    )
+        return elements, labels
 
     def draw_scale(self, track):
         """Return list of elements in the scale and list of their labels.
@@ -713,181 +466,32 @@ class CircularDrawer(AbstractDrawer):
          - track     Track object
 
         """
-        scale_elements = []  # holds axes and ticks
-        scale_labels = []  # holds labels
-
         if not track.scale:
-            # no scale required, exit early
             return [], []
 
-        # Get track locations
         btm, ctr, top = self.track_radii[self.current_track_level]
         trackheight = top - ctr
-
-        # X-axis
         start, end = self._current_track_start_end()
-        if track.start is not None or track.end is not None:
-            # Draw an arc, leaving out the wedge
-            p = ArcPath(strokeColor=track.scale_color, fillColor=None)
-            startangle, startcos, startsin = self.canvas_angle(start)
-            endangle, endcos, endsin = self.canvas_angle(end)
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                ctr,
-                90 - (endangle * 180 / pi),
-                90 - (startangle * 180 / pi),
-            )
-            scale_elements.append(p)
-            del p
-            # Y-axis start marker
-            x0, y0 = self.xcenter + btm * startsin, self.ycenter + btm * startcos
-            x1, y1 = self.xcenter + top * startsin, self.ycenter + top * startcos
-            scale_elements.append(Line(x0, y0, x1, y1, strokeColor=track.scale_color))
-            # Y-axis end marker
-            x0, y0 = self.xcenter + btm * endsin, self.ycenter + btm * endcos
-            x1, y1 = self.xcenter + top * endsin, self.ycenter + top * endcos
-            scale_elements.append(Line(x0, y0, x1, y1, strokeColor=track.scale_color))
-        elif self.sweep < 1:
-            # Draw an arc, leaving out the wedge
-            p = ArcPath(strokeColor=track.scale_color, fillColor=None)
-            # Note reportlab counts angles anti-clockwise from the horizontal
-            # (as in mathematics, e.g. complex numbers and polar coordinates)
-            # in degrees.
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                ctr,
-                startangledegrees=90 - 360 * self.sweep,
-                endangledegrees=90,
-            )
-            scale_elements.append(p)
-            del p
-            # Y-axis start marker
-            x0, y0 = self.xcenter, self.ycenter + btm
-            x1, y1 = self.xcenter, self.ycenter + top
-            scale_elements.append(Line(x0, y0, x1, y1, strokeColor=track.scale_color))
-            # Y-axis end marker
-            alpha = 2 * pi * self.sweep
-            x0, y0 = self.xcenter + btm * sin(alpha), self.ycenter + btm * cos(alpha)
-            x1, y1 = self.xcenter + top * sin(alpha), self.ycenter + top * cos(alpha)
-            scale_elements.append(Line(x0, y0, x1, y1, strokeColor=track.scale_color))
-        else:
-            # Draw a full circle
-            scale_elements.append(
-                Circle(
-                    self.xcenter,
-                    self.ycenter,
-                    ctr,
-                    strokeColor=track.scale_color,
-                    fillColor=None,
-                )
-            )
 
-        start, end = self._current_track_start_end()
-        if track.scale_ticks:  # Ticks are required on the scale
-            # Draw large ticks
-            # I want the ticks to be consistently positioned relative to
-            # the start of the sequence (position 0), not relative to the
-            # current viewpoint (self.start and self.end)
+        scale_elements = self._draw_scale_axis(track, btm, ctr, top, start, end)
+        scale_labels = []
 
+        if track.scale_ticks:
             # Ticks start on the scale circle, radius ctr, where canvas_angle
             # puts self.length bases round self.sweep of the circumference
             points_per_base = 2 * pi * ctr * self.sweep / self.length
-            ticklen = track.scale_largeticks * trackheight
-            for tickpos in self._scale_tick_positions(
-                "scale_largetick_interval", points_per_base
-            ):
-                tick, label = self.draw_tick(
-                    tickpos, ctr, ticklen, track, track.scale_largetick_labels
-                )
-                scale_elements.append(tick)
-                if label is not None:  # If there's a label, add it
-                    scale_labels.append(label)
-            # Draw small ticks
-            ticklen = track.scale_smallticks * trackheight
-            for tickpos in self._scale_tick_positions(
-                "scale_smalltick_interval", points_per_base
-            ):
-                tick, label = self.draw_tick(
-                    tickpos, ctr, ticklen, track, track.scale_smalltick_labels
-                )
-                scale_elements.append(tick)
-                if label is not None:  # If there's a label, add it
-                    scale_labels.append(label)
+            tick_elems, tick_labels = self._draw_scale_ticks(
+                track, ctr, trackheight, points_per_base
+            )
+            scale_elements += tick_elems
+            scale_labels += tick_labels
 
-        # Check to see if the track contains a graph - if it does, get the
-        # minimum and maximum values, and put them on the scale Y-axis
-        # at 60 degree intervals, ordering the labels by graph_id
-        startangle, startcos, startsin = self.canvas_angle(start)
-        endangle, endcos, endsin = self.canvas_angle(end)
         if track.axis_labels:
-            for set in track.get_sets():
-                if set.__class__ is GraphSet:
-                    # Y-axis
-                    for n in range(7):
-                        angle = n * 1.0471975511965976
-                        if angle < startangle or endangle < angle:
-                            continue
-                        ticksin, tickcos = sin(angle), cos(angle)
-                        x0, y0 = (
-                            self.xcenter + btm * ticksin,
-                            self.ycenter + btm * tickcos,
-                        )
-                        x1, y1 = (
-                            self.xcenter + top * ticksin,
-                            self.ycenter + top * tickcos,
-                        )
-                        scale_elements.append(
-                            Line(x0, y0, x1, y1, strokeColor=track.scale_color)
-                        )
-
-                        graph_label_min = []
-                        graph_label_max = []
-                        graph_label_mid = []
-                        for graph in set.get_graphs():
-                            quartiles = graph.quartiles()
-                            minval, maxval = quartiles[0], quartiles[4]
-                            if graph.center is None:
-                                midval = (maxval + minval) / 2.0
-                                graph_label_min.append(f"{minval:.3f}")
-                                graph_label_max.append(f"{maxval:.3f}")
-                                graph_label_mid.append(f"{midval:.3f}")
-                            else:
-                                diff = max(
-                                    (graph.center - minval), (maxval - graph.center)
-                                )
-                                minval = graph.center - diff
-                                maxval = graph.center + diff
-                                midval = graph.center
-                                graph_label_mid.append(f"{midval:.3f}")
-                                graph_label_min.append(f"{minval:.3f}")
-                                graph_label_max.append(f"{maxval:.3f}")
-                        xmid, ymid = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-                        for limit, x, y in [
-                            (graph_label_min, x0, y0),
-                            (graph_label_max, x1, y1),
-                            (graph_label_mid, xmid, ymid),
-                        ]:
-                            label = String(
-                                0,
-                                0,
-                                ";".join(limit),
-                                fontName=track.scale_font,
-                                fontSize=track.scale_fontsize,
-                                fillColor=track.scale_color,
-                            )
-                            label.textAnchor = "middle"
-                            labelgroup = Group(label)
-                            labelgroup.transform = (
-                                tickcos,
-                                -ticksin,
-                                ticksin,
-                                tickcos,
-                                x,
-                                y,
-                            )
-                            scale_labels.append(labelgroup)
+            axis_elems, axis_labels = self._draw_scale_axis_labels(
+                track, btm, top, start, end
+            )
+            scale_elements += axis_elems
+            scale_labels += axis_labels
 
         return scale_elements, scale_labels
 
@@ -902,158 +506,100 @@ class CircularDrawer(AbstractDrawer):
          - draw_label    Boolean, write the tick label?
 
         """
-        # Calculate tick coordinates
         tickangle, tickcos, ticksin = self.canvas_angle(tickpos)
-        x0, y0 = self.xcenter + ctr * ticksin, self.ycenter + ctr * tickcos
-        x1, y1 = (
-            self.xcenter + (ctr + ticklen) * ticksin,
-            self.ycenter + (ctr + ticklen) * tickcos,
-        )
-        # Calculate height of text label so it can be offset on lower half
-        # of diagram
-        # LP: not used, as not all fonts have ascent_descent data in reportlab.pdfbase._fontdata
-        # label_offset = _fontdata.ascent_descent[track.scale_font][0]*\
-        #               track.scale_fontsize/1000.
+        x0, y0 = self._polar_sc(ctr, ticksin, tickcos)
+        x1, y1 = self._polar_sc(ctr + ticklen, ticksin, tickcos)
         tick = Line(x0, y0, x1, y1, strokeColor=track.scale_color)
-        if draw_label:
-            # Put tick position on as label
-            if track.scale_format == "SInt":
-                if tickpos >= 1000000:
-                    tickstring = str(tickpos // 1000000) + " Mbp"
-                elif tickpos >= 1000:
-                    tickstring = str(tickpos // 1000) + " Kbp"
-                else:
-                    tickstring = str(tickpos)
-            else:
-                tickstring = str(tickpos)
-            label = String(
-                0,
-                0,
-                tickstring,  # Make label string
-                fontName=track.scale_font,
-                fontSize=track.scale_fontsize,
-                fillColor=track.scale_color,
-            )
-            if tickangle > pi:
-                label.textAnchor = "end"
-            # LP: This label_offset depends on ascent_descent data, which is not available for all
-            # fonts, so has been deprecated.
-            # if 0.5*pi < tickangle < 1.5*pi:
-            #    y1 -= label_offset
-            labelgroup = Group(label)
-            labelgroup.transform = (1, 0, 0, 1, x1, y1)
-        else:
-            labelgroup = None
+        if not draw_label:
+            return tick, None
+        labelgroup = _make_label_group(
+            _format_tick_label(tickpos, track.scale_format),
+            track.scale_font,
+            track.scale_fontsize,
+            track.scale_color,
+            (1, 0, 0, 1, x1, y1),
+            text_anchor="end" if tickangle > pi else None,
+        )
         return tick, labelgroup
 
     def draw_test_tracks(self):
         """Draw blue test tracks with grene line down their center."""
-        # Add lines only for drawn tracks
         for track in self.drawn_tracks:
             btm, ctr, top = self.track_radii[track]
-            self.drawing.add(
-                Circle(
-                    self.xcenter,
-                    self.ycenter,
-                    top,
-                    strokeColor=colors.blue,
-                    fillColor=None,
+            for radius, color in (
+                (top, colors.blue),
+                (ctr, colors.green),
+                (btm, colors.blue),
+            ):
+                self.drawing.add(
+                    Circle(
+                        self.xcenter,
+                        self.ycenter,
+                        radius,
+                        strokeColor=color,
+                        fillColor=None,
+                    )
                 )
-            )  # top line
-            self.drawing.add(
-                Circle(
-                    self.xcenter,
-                    self.ycenter,
-                    ctr,
-                    strokeColor=colors.green,
-                    fillColor=None,
-                )
-            )  # middle line
-            self.drawing.add(
-                Circle(
-                    self.xcenter,
-                    self.ycenter,
-                    btm,
-                    strokeColor=colors.blue,
-                    fillColor=None,
-                )
-            )  # bottom line
 
     def draw_greytrack(self, track):
         """Drawing element for grey background to passed Track object."""
-        greytrack_bgs = []  # Holds track backgrounds
-        greytrack_labels = []  # Holds track foreground labels
-
-        if not track.greytrack:  # No greytrack required, return early
+        if not track.greytrack:
             return [], []
 
-        # Get track location
+        greytrack_bgs = []
+        greytrack_labels = []
         btm, ctr, top = self.track_radii[self.current_track_level]
 
         start, end = self._current_track_start_end()
-        startangle, startcos, startsin = self.canvas_angle(start)
-        endangle, endcos, endsin = self.canvas_angle(end)
+        startangle = self.canvas_angle(start)[0]
+        endangle = self.canvas_angle(end)[0]
+        bg_color = colors.Color(0.96, 0.96, 0.96)
 
-        # Make background
         if track.start is not None or track.end is not None:
-            # Draw an arc, leaving out the wedge
-            p = ArcPath(strokeColor=track.scale_color, fillColor=None)
             greytrack_bgs.append(
-                self._draw_arc(
-                    btm, top, startangle, endangle, colors.Color(0.96, 0.96, 0.96)
-                )
+                self._draw_arc(btm, top, startangle, endangle, bg_color)
             )
         elif self.sweep < 1:
-            # Make a partial circle, a large arc box
-            # This method assumes the correct center for us.
             greytrack_bgs.append(
-                self._draw_arc(
-                    btm, top, 0, 2 * pi * self.sweep, colors.Color(0.96, 0.96, 0.96)
-                )
+                self._draw_arc(btm, top, 0, 2 * pi * self.sweep, bg_color)
             )
         else:
-            # Make a full circle (using a VERY thick linewidth)
             greytrack_bgs.append(
                 Circle(
                     self.xcenter,
                     self.ycenter,
                     ctr,
-                    strokeColor=colors.Color(0.96, 0.96, 0.96),
+                    strokeColor=bg_color,
                     fillColor=None,
                     strokeWidth=top - btm,
                 )
             )
 
         if track.greytrack_labels:
-            # Labels are required for this track
-            labelstep = self.length // track.greytrack_labels  # label interval
+            labelstep = self.length // track.greytrack_labels
             for pos in range(self.start, self.end, labelstep):
-                label = String(
-                    0,
-                    0,
-                    track.name,  # Add a new label at
-                    fontName=track.greytrack_font,  # each interval
-                    fontSize=track.greytrack_fontsize,
-                    fillColor=track.greytrack_fontcolor,
-                )
                 theta, costheta, sintheta = self.canvas_angle(pos)
                 if theta < startangle or endangle < theta:
                     continue
-                x, y = (
-                    self.xcenter + btm * sintheta,
-                    self.ycenter + btm * costheta,
-                )  # start text halfway up marker
-                labelgroup = Group(label)
-                labelangle = (
-                    self.sweep * 2 * pi * (pos - self.start) / self.length - pi / 2
-                )
+                x, y = self._polar_sc(btm, sintheta, costheta)
+                if self.length - x <= labelstep:
+                    continue
+                labelangle = theta - pi / 2
+                text_anchor = None
                 if theta > pi:
-                    label.textAnchor = "end"  # Anchor end of text to inner radius
-                    labelangle += pi  # and reorient it
+                    text_anchor = "end"
+                    labelangle += pi
                 cosA, sinA = cos(labelangle), sin(labelangle)
-                labelgroup.transform = (cosA, -sinA, sinA, cosA, x, y)
-                if not self.length - x <= labelstep:  # Don't overrun the circle
-                    greytrack_labels.append(labelgroup)
+                greytrack_labels.append(
+                    _make_label_group(
+                        track.name,
+                        track.greytrack_font,
+                        track.greytrack_fontsize,
+                        track.greytrack_fontcolor,
+                        (cosA, -sinA, sinA, cosA, x, y),
+                        text_anchor=text_anchor,
+                    )
+                )
 
         return greytrack_bgs, greytrack_labels
 
@@ -1066,15 +612,7 @@ class CircularDrawer(AbstractDrawer):
         self, bottom, center, top, startangle, endangle, strand, **kwargs
     ):
         """Draw BOX sigil (PRIVATE)."""
-        if strand == 1:
-            inner_radius = center
-            outer_radius = top
-        elif strand == -1:
-            inner_radius = bottom
-            outer_radius = center
-        else:
-            inner_radius = bottom
-            outer_radius = top
+        inner_radius, outer_radius = _strand_bounds(bottom, center, top, strand)
         return self._draw_arc(
             inner_radius, outer_radius, startangle, endangle, **kwargs
         )
@@ -1106,7 +644,6 @@ class CircularDrawer(AbstractDrawer):
         the passed values.  For very small angles, a simple four sided
         polygon is used.
         """
-        # Let the UK spelling (colour) override the USA spelling (color)
         if colour is not None:
             _warn_colour_alias("colour", "color")
             color = colour
@@ -1114,41 +651,37 @@ class CircularDrawer(AbstractDrawer):
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
         if abs(endangle - startangle) > 0.01:
-            # Wide arc, must use full curves
             p = ArcPath(strokeColor=strokecolor, fillColor=color, strokewidth=0)
-            # Note reportlab counts angles anti-clockwise from the horizontal
-            # (as in mathematics, e.g. complex numbers and polar coordinates)
-            # but we use clockwise from the vertical.  Also reportlab uses
-            # degrees, but we use radians.
+            arc_start, arc_end = _rad_to_rl_deg(endangle), _rad_to_rl_deg(startangle)
             p.addArc(
                 self.xcenter,
                 self.ycenter,
                 inner_radius,
-                90 - (endangle * 180 / pi),
-                90 - (startangle * 180 / pi),
+                arc_start,
+                arc_end,
                 moveTo=True,
             )
             p.addArc(
                 self.xcenter,
                 self.ycenter,
                 outer_radius,
-                90 - (endangle * 180 / pi),
-                90 - (startangle * 180 / pi),
+                arc_start,
+                arc_end,
                 reverse=True,
             )
             p.closePath()
             return p
-        else:
-            # Cheat and just use a four sided polygon.
-            # Calculate trig values for angle and coordinates
-            startcos, startsin = cos(startangle), sin(startangle)
-            endcos, endsin = cos(endangle), sin(endangle)
-            x0, y0 = self.xcenter, self.ycenter  # origin of the circle
-            x1, y1 = (x0 + inner_radius * startsin, y0 + inner_radius * startcos)
-            x2, y2 = (x0 + inner_radius * endsin, y0 + inner_radius * endcos)
-            x3, y3 = (x0 + outer_radius * endsin, y0 + outer_radius * endcos)
-            x4, y4 = (x0 + outer_radius * startsin, y0 + outer_radius * startcos)
-            return draw_polygon([(x1, y1), (x2, y2), (x3, y3), (x4, y4)], color, border)
+
+        # Cheat and just use a four sided polygon.
+        startcos, startsin = cos(startangle), sin(startangle)
+        endcos, endsin = cos(endangle), sin(endangle)
+        points = [
+            self._polar_sc(inner_radius, startsin, startcos),
+            self._polar_sc(inner_radius, endsin, endcos),
+            self._polar_sc(outer_radius, endsin, endcos),
+            self._polar_sc(outer_radius, startsin, startcos),
+        ]
+        return draw_polygon(points, color, border)
 
     def _draw_arc_line(
         self, path, start_radius, end_radius, start_angle, end_angle, move=False
@@ -1159,25 +692,22 @@ class CircularDrawer(AbstractDrawer):
 
         Represents what would be a straight line on a linear diagram.
         """
-        x0, y0 = self.xcenter, self.ycenter  # origin of the circle
+        x0, y0 = self.xcenter, self.ycenter
         radius_diff = end_radius - start_radius
         angle_diff = end_angle - start_angle
         dx = 0.01  # heuristic
         a = start_angle * pi / 180
+        start_pt = (x0 + start_radius * cos(a), y0 + start_radius * sin(a))
         if move:
-            path.moveTo(x0 + start_radius * cos(a), y0 + start_radius * sin(a))
+            path.moveTo(*start_pt)
         else:
-            path.lineTo(x0 + start_radius * cos(a), y0 + start_radius * sin(a))
+            path.lineTo(*start_pt)
         x = dx
-        if 0.01 <= abs(dx):
-            while x < 1:
-                r = start_radius + x * radius_diff
-                a = (
-                    (start_angle + x * (angle_diff)) * pi / 180
-                )  # to radians for sin/cos
-                # print(x0+r*cos(a), y0+r*sin(a))
-                path.lineTo(x0 + r * cos(a), y0 + r * sin(a))
-                x += dx
+        while x < 1:
+            r = start_radius + x * radius_diff
+            a = (start_angle + x * angle_diff) * pi / 180
+            path.lineTo(x0 + r * cos(a), y0 + r * sin(a))
+            x += dx
         a = end_angle * pi / 180
         path.lineTo(x0 + end_radius * cos(a), y0 + end_radius * sin(a))
 
@@ -1197,78 +727,63 @@ class CircularDrawer(AbstractDrawer):
         """Return polygon path describing an arc."""
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
-        x0, y0 = self.xcenter, self.ycenter  # origin of the circle
         if (
             abs(inner_endangle - outer_startangle) > 0.01
             or abs(outer_endangle - inner_startangle) > 0.01
             or abs(inner_startangle - outer_startangle) > 0.01
-            or abs(outer_startangle - outer_startangle) > 0.01
         ):
-            # Wide arc, must use full curves
             p = ArcPath(
                 strokeColor=strokecolor,
                 fillColor=color,
-                # default is mitre/miter which can stick out too much:
                 strokeLineJoin=1,  # 1=round
                 strokewidth=0,
             )
-            # Note reportlab counts angles anti-clockwise from the horizontal
-            # (as in mathematics, e.g. complex numbers and polar coordinates)
-            # but we use clockwise from the vertical.  Also reportlab uses
-            # degrees, but we use radians.
-            i_start = 90 - (inner_startangle * 180 / pi)
-            i_end = 90 - (inner_endangle * 180 / pi)
-            o_start = 90 - (outer_startangle * 180 / pi)
-            o_end = 90 - (outer_endangle * 180 / pi)
-            p.addArc(x0, y0, inner_radius, i_end, i_start, moveTo=True, reverse=True)
+            i_start = _rad_to_rl_deg(inner_startangle)
+            i_end = _rad_to_rl_deg(inner_endangle)
+            o_start = _rad_to_rl_deg(outer_startangle)
+            o_end = _rad_to_rl_deg(outer_endangle)
+            p.addArc(
+                self.xcenter,
+                self.ycenter,
+                inner_radius,
+                i_end,
+                i_start,
+                moveTo=True,
+                reverse=True,
+            )
             if flip:
-                # Flipped, join end to start,
                 self._draw_arc_line(p, inner_radius, outer_radius, i_end, o_start)
-                p.addArc(x0, y0, outer_radius, o_end, o_start, reverse=True)
+                p.addArc(
+                    self.xcenter,
+                    self.ycenter,
+                    outer_radius,
+                    o_end,
+                    o_start,
+                    reverse=True,
+                )
                 self._draw_arc_line(p, outer_radius, inner_radius, o_end, i_start)
             else:
-                # Not flipped, join start to start, end to end
                 self._draw_arc_line(p, inner_radius, outer_radius, i_end, o_end)
-                p.addArc(x0, y0, outer_radius, o_end, o_start, reverse=False)
+                p.addArc(
+                    self.xcenter,
+                    self.ycenter,
+                    outer_radius,
+                    o_end,
+                    o_start,
+                    reverse=False,
+                )
                 self._draw_arc_line(p, outer_radius, inner_radius, o_start, i_start)
             p.closePath()
             return p
-        else:
-            # Cheat and just use a four sided polygon.
-            # Calculate trig values for angle and coordinates
-            inner_startcos, inner_startsin = (
-                cos(inner_startangle),
-                sin(inner_startangle),
-            )
-            inner_endcos, inner_endsin = cos(inner_endangle), sin(inner_endangle)
-            outer_startcos, outer_startsin = (
-                cos(outer_startangle),
-                sin(outer_startangle),
-            )
-            outer_endcos, outer_endsin = cos(outer_endangle), sin(outer_endangle)
-            x1, y1 = (
-                x0 + inner_radius * inner_startsin,
-                y0 + inner_radius * inner_startcos,
-            )
-            x2, y2 = (
-                x0 + inner_radius * inner_endsin,
-                y0 + inner_radius * inner_endcos,
-            )
-            x3, y3 = (
-                x0 + outer_radius * outer_endsin,
-                y0 + outer_radius * outer_endcos,
-            )
-            x4, y4 = (
-                x0 + outer_radius * outer_startsin,
-                y0 + outer_radius * outer_startcos,
-            )
-            return draw_polygon(
-                [(x1, y1), (x2, y2), (x3, y3), (x4, y4)],
-                color,
-                border,
-                # default is mitre/miter which can stick out too much:
-                strokeLineJoin=1,  # 1=round
-            )
+
+        # Cheat and just use a four sided polygon.
+        points = [
+            self._polar_sc(inner_radius, sin(inner_startangle), cos(inner_startangle)),
+            self._polar_sc(inner_radius, sin(inner_endangle), cos(inner_endangle)),
+            self._polar_sc(outer_radius, sin(outer_endangle), cos(outer_endangle)),
+            self._polar_sc(outer_radius, sin(outer_startangle), cos(outer_startangle)),
+        ]
+        return draw_polygon(points, color, border, strokeLineJoin=1)
 
     def _draw_sigil_cut_corner_box(
         self,
@@ -1284,38 +799,26 @@ class CircularDrawer(AbstractDrawer):
         **kwargs,
     ):
         """Draw OCTO sigil, box with corners cut off (PRIVATE)."""
-        if strand == 1:
-            inner_radius = center
-            outer_radius = top
-        elif strand == -1:
-            inner_radius = bottom
-            outer_radius = center
-        else:
-            inner_radius = bottom
-            outer_radius = top
-
+        inner_radius, outer_radius = _strand_bounds(bottom, center, top, strand)
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
         startangle, endangle = min(startangle, endangle), max(startangle, endangle)
         angle = endangle - startangle
-
         middle_radius = 0.5 * (inner_radius + outer_radius)
         boxheight = outer_radius - inner_radius
 
         corner_len = min(0.5 * boxheight, 0.5 * boxheight * corner)
         shaft_inner_radius = inner_radius + corner_len
         shaft_outer_radius = outer_radius - corner_len
-
         cornerangle_delta = max(
             0.0, min(abs(boxheight) * 0.5 * corner / middle_radius, abs(angle * 0.5))
         )
-        if angle < 0:
-            cornerangle_delta *= -1  # reverse it
 
-        # Calculate trig values for angle and coordinates
         startcos, startsin = cos(startangle), sin(startangle)
         endcos, endsin = cos(endangle), sin(endangle)
-        x0, y0 = self.xcenter, self.ycenter  # origin of the circle
+        arc_start = _rad_to_rl_deg(endangle - cornerangle_delta)
+        arc_end = _rad_to_rl_deg(startangle + cornerangle_delta)
+
         p = ArcPath(
             strokeColor=strokecolor,
             fillColor=color,
@@ -1323,31 +826,17 @@ class CircularDrawer(AbstractDrawer):
             strokewidth=0,
             **kwargs,
         )
-        # Inner curved edge
         p.addArc(
-            self.xcenter,
-            self.ycenter,
-            inner_radius,
-            90 - ((endangle - cornerangle_delta) * 180 / pi),
-            90 - ((startangle + cornerangle_delta) * 180 / pi),
-            moveTo=True,
+            self.xcenter, self.ycenter, inner_radius, arc_start, arc_end, moveTo=True
         )
         # Corner edge - straight lines assumes small angle!
-        # TODO - Use self._draw_arc_line(p, ...) here if we expose corner setting
-        p.lineTo(x0 + shaft_inner_radius * startsin, y0 + shaft_inner_radius * startcos)
-        p.lineTo(x0 + shaft_outer_radius * startsin, y0 + shaft_outer_radius * startcos)
-        # Outer curved edge
+        p.lineTo(*self._polar_sc(shaft_inner_radius, startsin, startcos))
+        p.lineTo(*self._polar_sc(shaft_outer_radius, startsin, startcos))
         p.addArc(
-            self.xcenter,
-            self.ycenter,
-            outer_radius,
-            90 - ((endangle - cornerangle_delta) * 180 / pi),
-            90 - ((startangle + cornerangle_delta) * 180 / pi),
-            reverse=True,
+            self.xcenter, self.ycenter, outer_radius, arc_start, arc_end, reverse=True
         )
-        # Corner edges
-        p.lineTo(x0 + shaft_outer_radius * endsin, y0 + shaft_outer_radius * endcos)
-        p.lineTo(x0 + shaft_inner_radius * endsin, y0 + shaft_inner_radius * endcos)
+        p.lineTo(*self._polar_sc(shaft_outer_radius, endsin, endcos))
+        p.lineTo(*self._polar_sc(shaft_inner_radius, endsin, endcos))
         p.closePath()
         return p
 
@@ -1355,18 +844,8 @@ class CircularDrawer(AbstractDrawer):
         self, bottom, center, top, startangle, endangle, strand, **kwargs
     ):
         """Draw ARROW sigil (PRIVATE)."""
-        if strand == 1:
-            inner_radius = center
-            outer_radius = top
-            orientation = "right"
-        elif strand == -1:
-            inner_radius = bottom
-            outer_radius = center
-            orientation = "left"
-        else:
-            inner_radius = bottom
-            outer_radius = top
-            orientation = "right"  # backwards compatibility
+        inner_radius, outer_radius = _strand_bounds(bottom, center, top, strand)
+        orientation = "left" if strand == -1 else "right"
         return self._draw_arc_arrow(
             inner_radius,
             outer_radius,
@@ -1380,10 +859,7 @@ class CircularDrawer(AbstractDrawer):
         self, bottom, center, top, startangle, endangle, strand, **kwargs
     ):
         """Draw BIGARROW sigil, like ARROW but straddles the axis (PRIVATE)."""
-        if strand == -1:
-            orientation = "left"
-        else:
-            orientation = "right"
+        orientation = "left" if strand == -1 else "right"
         return self._draw_arc_arrow(
             bottom, top, startangle, endangle, orientation=orientation, **kwargs
         )
@@ -1403,25 +879,19 @@ class CircularDrawer(AbstractDrawer):
         **kwargs,
     ):
         """Draw an arrow along an arc (PRIVATE)."""
-        # Let the UK spelling (colour) override the USA spelling (color)
         if colour is not None:
             _warn_colour_alias("colour", "color")
             color = colour
 
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
-        # if orientation == 'right':
-        #    startangle, endangle = min(startangle, endangle), max(startangle, endangle)
-        # elif orientation == 'left':
-        #    startangle, endangle = max(startangle, endangle), min(startangle, endangle)
-        # else:
         startangle, endangle = min(startangle, endangle), max(startangle, endangle)
-        if orientation != "left" and orientation != "right":
+        if orientation not in ("left", "right"):
             raise ValueError(
                 f"Invalid orientation {orientation!r}, should be 'left' or 'right'"
             )
 
-        angle = endangle - startangle  # angle subtended by arc
+        angle = endangle - startangle
         middle_radius = 0.5 * (inner_radius + outer_radius)
         boxheight = outer_radius - inner_radius
         shaft_height = boxheight * shaft_height_ratio
@@ -1430,43 +900,36 @@ class CircularDrawer(AbstractDrawer):
         headangle_delta = max(
             0.0, min(abs(boxheight) * head_length_ratio / middle_radius, abs(angle))
         )
-        if angle < 0:
-            headangle_delta *= -1  # reverse it
-        if orientation == "right":
-            headangle = endangle - headangle_delta
-        else:
-            headangle = startangle + headangle_delta
-        if startangle <= endangle:
-            headangle = max(min(headangle, endangle), startangle)
-        else:
-            headangle = max(min(headangle, startangle), endangle)
-        if not (
-            startangle <= headangle <= endangle or endangle <= headangle <= startangle
-        ):
-            raise RuntimeError(
-                "Problem drawing arrow, invalid positions. "
-                "Start angle: %s, Head angle: %s, "
-                "End angle: %s, Angle: %s" % (startangle, headangle, endangle, angle)
-            )
+        headangle = (
+            endangle - headangle_delta
+            if orientation == "right"
+            else startangle + headangle_delta
+        )
+        headangle = max(min(headangle, endangle), startangle)
 
-        # Calculate trig values for angle and coordinates
         startcos, startsin = cos(startangle), sin(startangle)
         headcos, headsin = cos(headangle), sin(headangle)
         endcos, endsin = cos(endangle), sin(endangle)
-        x0, y0 = self.xcenter, self.ycenter  # origin of the circle
+
         if 0.5 >= abs(angle) and abs(headangle_delta) >= abs(angle):
-            # If the angle is small, and the arrow is all head,
-            # cheat and just use a triangle.
+            # Small angle and all head: cheat and use a triangle.
             if orientation == "right":
-                x1, y1 = (x0 + inner_radius * startsin, y0 + inner_radius * startcos)
-                x2, y2 = (x0 + outer_radius * startsin, y0 + outer_radius * startcos)
-                x3, y3 = (x0 + middle_radius * endsin, y0 + middle_radius * endcos)
+                base_sin, base_cos, tip_sin, tip_cos = (
+                    startsin,
+                    startcos,
+                    endsin,
+                    endcos,
+                )
             else:
-                x1, y1 = (x0 + inner_radius * endsin, y0 + inner_radius * endcos)
-                x2, y2 = (x0 + outer_radius * endsin, y0 + outer_radius * endcos)
-                x3, y3 = (x0 + middle_radius * startsin, y0 + middle_radius * startcos)
-            # return draw_polygon([(x1,y1),(x2,y2),(x3,y3)], color, border,
-            #                    stroke_line_join=1)
+                base_sin, base_cos, tip_sin, tip_cos = (
+                    endsin,
+                    endcos,
+                    startsin,
+                    startcos,
+                )
+            x1, y1 = self._polar_sc(inner_radius, base_sin, base_cos)
+            x2, y2 = self._polar_sc(outer_radius, base_sin, base_cos)
+            x3, y3 = self._polar_sc(middle_radius, tip_sin, tip_cos)
             return Polygon(
                 [x1, y1, x2, y2, x3, y3],
                 strokeColor=border or color,
@@ -1474,109 +937,50 @@ class CircularDrawer(AbstractDrawer):
                 strokeLineJoin=1,  # 1=round, not mitre!
                 strokewidth=0,
             )
-        elif orientation == "right":
-            p = ArcPath(
-                strokeColor=strokecolor,
-                fillColor=color,
-                # default is mitre/miter which can stick out too much:
-                strokeLineJoin=1,  # 1=round
-                strokewidth=0,
-                **kwargs,
-            )
-            # Note reportlab counts angles anti-clockwise from the horizontal
-            # (as in mathematics, e.g. complex numbers and polar coordinates)
-            # but we use clockwise from the vertical.  Also reportlab uses
-            # degrees, but we use radians.
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                shaft_inner_radius,
-                90 - (headangle * 180 / pi),
-                90 - (startangle * 180 / pi),
-                moveTo=True,
-            )
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                shaft_outer_radius,
-                90 - (headangle * 180 / pi),
-                90 - (startangle * 180 / pi),
-                reverse=True,
-            )
-            if abs(angle) < 0.5:
-                p.lineTo(x0 + outer_radius * headsin, y0 + outer_radius * headcos)
-                p.lineTo(x0 + middle_radius * endsin, y0 + middle_radius * endcos)
-                p.lineTo(x0 + inner_radius * headsin, y0 + inner_radius * headcos)
-            else:
-                self._draw_arc_line(
-                    p,
-                    outer_radius,
-                    middle_radius,
-                    90 - (headangle * 180 / pi),
-                    90 - (endangle * 180 / pi),
-                )
-                self._draw_arc_line(
-                    p,
-                    middle_radius,
-                    inner_radius,
-                    90 - (endangle * 180 / pi),
-                    90 - (headangle * 180 / pi),
-                )
-            p.closePath()
-            return p
+
+        if orientation == "right":
+            arc_start, arc_end = _rad_to_rl_deg(headangle), _rad_to_rl_deg(startangle)
+            inner_rev, outer_rev = False, True
+            tip_angle, tip_sin, tip_cos = endangle, endsin, endcos
         else:
-            p = ArcPath(
-                strokeColor=strokecolor,
-                fillColor=color,
-                # default is mitre/miter which can stick out too much:
-                strokeLineJoin=1,  # 1=round
-                strokewidth=0,
-                **kwargs,
-            )
-            # Note reportlab counts angles anti-clockwise from the horizontal
-            # (as in mathematics, e.g. complex numbers and polar coordinates)
-            # but we use clockwise from the vertical.  Also reportlab uses
-            # degrees, but we use radians.
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                shaft_inner_radius,
-                90 - (endangle * 180 / pi),
-                90 - (headangle * 180 / pi),
-                moveTo=True,
-                reverse=True,
-            )
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                shaft_outer_radius,
-                90 - (endangle * 180 / pi),
-                90 - (headangle * 180 / pi),
-                reverse=False,
-            )
-            # Note - two staight lines is only a good approximation for small
-            # head angle, in general will need to curved lines here:
-            if abs(angle) < 0.5:
-                p.lineTo(x0 + outer_radius * headsin, y0 + outer_radius * headcos)
-                p.lineTo(x0 + middle_radius * startsin, y0 + middle_radius * startcos)
-                p.lineTo(x0 + inner_radius * headsin, y0 + inner_radius * headcos)
-            else:
-                self._draw_arc_line(
-                    p,
-                    outer_radius,
-                    middle_radius,
-                    90 - (headangle * 180 / pi),
-                    90 - (startangle * 180 / pi),
-                )
-                self._draw_arc_line(
-                    p,
-                    middle_radius,
-                    inner_radius,
-                    90 - (startangle * 180 / pi),
-                    90 - (headangle * 180 / pi),
-                )
-            p.closePath()
-            return p
+            arc_start, arc_end = _rad_to_rl_deg(endangle), _rad_to_rl_deg(headangle)
+            inner_rev, outer_rev = True, False
+            tip_angle, tip_sin, tip_cos = startangle, startsin, startcos
+
+        p = ArcPath(
+            strokeColor=strokecolor,
+            fillColor=color,
+            strokeLineJoin=1,  # 1=round
+            strokewidth=0,
+            **kwargs,
+        )
+        p.addArc(
+            self.xcenter,
+            self.ycenter,
+            shaft_inner_radius,
+            arc_start,
+            arc_end,
+            moveTo=True,
+            reverse=inner_rev,
+        )
+        p.addArc(
+            self.xcenter,
+            self.ycenter,
+            shaft_outer_radius,
+            arc_start,
+            arc_end,
+            reverse=outer_rev,
+        )
+        if abs(angle) < 0.5:
+            p.lineTo(*self._polar_sc(outer_radius, headsin, headcos))
+            p.lineTo(*self._polar_sc(middle_radius, tip_sin, tip_cos))
+            p.lineTo(*self._polar_sc(inner_radius, headsin, headcos))
+        else:
+            head_deg, tip_deg = _rad_to_rl_deg(headangle), _rad_to_rl_deg(tip_angle)
+            self._draw_arc_line(p, outer_radius, middle_radius, head_deg, tip_deg)
+            self._draw_arc_line(p, middle_radius, inner_radius, tip_deg, head_deg)
+        p.closePath()
+        return p
 
     def _draw_sigil_jaggy(
         self,
@@ -1595,131 +999,44 @@ class CircularDrawer(AbstractDrawer):
         Although we may in future expose the head/tail jaggy lengths, for now
         both the left and right edges are drawn jagged.
         """
-        if strand == 1:
-            inner_radius = center
-            outer_radius = top
-            teeth = 2
-        elif strand == -1:
-            inner_radius = bottom
-            outer_radius = center
-            teeth = 2
-        else:
-            inner_radius = bottom
-            outer_radius = top
-            teeth = 4
-
-        # TODO, expose these settings?
-        tail_length_ratio = 1.0
-        head_length_ratio = 1.0
-
+        inner_radius, outer_radius = _strand_bounds(bottom, center, top, strand)
+        teeth = 2 if strand in (1, -1) else 4
         strokecolor, color = _stroke_and_fill_colors(color, border)
 
         startangle, endangle = min(startangle, endangle), max(startangle, endangle)
-        angle = endangle - startangle  # angle subtended by arc
+        angle = endangle - startangle
         height = outer_radius - inner_radius
+        tooth_angle = min(height / (center * teeth), angle * 0.5)
+        headangle = max(endangle - tooth_angle, startangle)
+        tailangle = min(min(startangle + tooth_angle, endangle), headangle)
 
-        assert startangle <= endangle and angle >= 0
-        if head_length_ratio and tail_length_ratio:
-            headangle = max(
-                endangle
-                - min(height * head_length_ratio / (center * teeth), angle * 0.5),
-                startangle,
-            )
-            tailangle = min(
-                startangle
-                + min(height * tail_length_ratio / (center * teeth), angle * 0.5),
-                endangle,
-            )
-            # With very small features, can due to floating point calculations
-            # violate the assertion below that start <= tail <= head <= end
-            tailangle = min(tailangle, headangle)
-        elif head_length_ratio:
-            headangle = max(
-                endangle - min(height * head_length_ratio / (center * teeth), angle),
-                startangle,
-            )
-            tailangle = startangle
-        else:
-            headangle = endangle
-            tailangle = min(
-                startangle + min(height * tail_length_ratio / (center * teeth), angle),
-                endangle,
-            )
-
-        if not startangle <= tailangle <= headangle <= endangle:
-            raise RuntimeError(
-                "Problem drawing jaggy sigil, invalid "
-                "positions. Start angle: %s, "
-                "Tail angle: %s, Head angle: %s, End angle %s, "
-                "Angle: %s" % (startangle, tailangle, headangle, endangle, angle)
-            )
-
-        # Calculate trig values for angle and coordinates
-        startcos, startsin = cos(startangle), sin(startangle)
-        headcos, headsin = cos(headangle), sin(headangle)
-        endcos, endsin = cos(endangle), sin(endangle)
-        x0, y0 = self.xcenter, self.ycenter  # origin of the circle
+        start_deg = _rad_to_rl_deg(startangle)
+        tail_deg = _rad_to_rl_deg(tailangle)
+        head_deg = _rad_to_rl_deg(headangle)
+        end_deg = _rad_to_rl_deg(endangle)
 
         p = ArcPath(
             strokeColor=strokecolor,
             fillColor=color,
-            # default is mitre/miter which can stick out too much:
             strokeLineJoin=1,  # 1=round
             strokewidth=0,
             **kwargs,
         )
-        # Note reportlab counts angles anti-clockwise from the horizontal
-        # (as in mathematics, e.g. complex numbers and polar coordinates)
-        # but we use clockwise from the vertical.  Also reportlab uses
-        # degrees, but we use radians.
         p.addArc(
-            self.xcenter,
-            self.ycenter,
-            inner_radius,
-            90 - (headangle * 180 / pi),
-            90 - (tailangle * 180 / pi),
-            moveTo=True,
+            self.xcenter, self.ycenter, inner_radius, head_deg, tail_deg, moveTo=True
         )
         for i in range(teeth):
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                inner_radius + i * height / teeth,
-                90 - (tailangle * 180 / pi),
-                90 - (startangle * 180 / pi),
-            )
-            # Curved line needed when drawing long jaggies
-            self._draw_arc_line(
-                p,
-                inner_radius + i * height / teeth,
-                inner_radius + (i + 1) * height / teeth,
-                90 - (startangle * 180 / pi),
-                90 - (tailangle * 180 / pi),
-            )
+            r0 = inner_radius + i * height / teeth
+            r1 = inner_radius + (i + 1) * height / teeth
+            p.addArc(self.xcenter, self.ycenter, r0, tail_deg, start_deg)
+            self._draw_arc_line(p, r0, r1, start_deg, tail_deg)
         p.addArc(
-            self.xcenter,
-            self.ycenter,
-            outer_radius,
-            90 - (headangle * 180 / pi),
-            90 - (tailangle * 180 / pi),
-            reverse=True,
+            self.xcenter, self.ycenter, outer_radius, head_deg, tail_deg, reverse=True
         )
         for i in range(teeth):
-            p.addArc(
-                self.xcenter,
-                self.ycenter,
-                outer_radius - i * height / teeth,
-                90 - (endangle * 180 / pi),
-                90 - (headangle * 180 / pi),
-                reverse=True,
-            )
-            # Curved line needed when drawing long jaggies
-            self._draw_arc_line(
-                p,
-                outer_radius - i * height / teeth,
-                outer_radius - (i + 1) * height / teeth,
-                90 - (endangle * 180 / pi),
-                90 - (headangle * 180 / pi),
-            )
+            r0 = outer_radius - i * height / teeth
+            r1 = outer_radius - (i + 1) * height / teeth
+            p.addArc(self.xcenter, self.ycenter, r0, end_deg, head_deg, reverse=True)
+            self._draw_arc_line(p, r0, r1, end_deg, head_deg)
         p.closePath()
         return p
