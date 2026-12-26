@@ -31,7 +31,7 @@ def _number_structures(entities):
     Returns a dictionary from id(structure) to its number, in order of first
     appearance, or an empty dictionary if there are fewer than two structures.
     """
-    numbers = {}
+    numbers: dict = {}
     for entity in entities:
         structure = _get_structure(entity)
         if structure is not None:
@@ -93,7 +93,8 @@ class NeighborSearch:
             count=2 * len(neighbors),
         ).reshape(-1, 2)
         # Map each atom to its parent once per atom instead of once per pair
-        parents, seen = [], {}
+        parents: list = []
+        seen: dict = {}
         parent_idx = np.empty(len(self.atom_list), dtype=np.int64)
         for k, atom in enumerate(self.atom_list):
             parent = atom.get_parent()
@@ -121,7 +122,7 @@ class NeighborSearch:
             return uniqueify(
                 (p1, p2) if p1 < p2 else (p2, p1) for p1, p2 in pair_list if p1 != p2
             )
-        unique_pairs = {}
+        unique_pairs: dict = {}
         for p1, p2 in pair_list:
             s1 = numbers.get(id(_get_structure(p1)))
             s2 = numbers.get(id(_get_structure(p2)))
