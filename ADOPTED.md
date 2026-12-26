@@ -103,6 +103,18 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5456](https://github.com/biopython/biopython/pull/5456) — Joshua Pinckard (JoshuaPinckard)
+
+`substitution_matrices.Array` refused an explicit `alphabet` with dictionary
+data, and crashed on one-dimensional dictionaries. The licence box is ticked.
+
+**Taken:** `ae73f4ee0`, cherry-picked with `-x`.
+
+**Added by the fork:** nothing in the code. The commit message says it fixes
+upstream issue [#4431](https://github.com/biopython/biopython/issues/4431); the
+list-alignment case in that issue already worked here.
+
+**Left behind:** nothing.
 
 ### [#5478](https://github.com/biopython/biopython/pull/5478) — Metin Kaan Temizer (kaans13)
 
