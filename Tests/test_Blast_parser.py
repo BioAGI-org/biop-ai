@@ -15048,6 +15048,15 @@ class TestPSIBlast(unittest.TestCase):
 class TestBlastErrors(unittest.TestCase):
     """Tests if the Blast XML parser raises the appropriate Exception."""
 
+    def test_xml_to_xml2(self):
+        """Do not silently write invalid XML2 from legacy XML records."""
+        path = support.DATA / "Blast" / "xml_2218_blastp_002.xml"
+        stream = io.BytesIO()
+        with Blast.parse(path) as records:
+            with self.assertRaisesRegex(ValueError, "XML.*XML2"):
+                Blast.write(records, stream, "XML2")
+        self.assertEqual(stream.getvalue(), b"")
+
     def test_not_xml(self):
         """Try to parse a FASTA file."""
         message = "Failed to parse the XML data (syntax error: line 1, column 0). Please make sure that the input data are in XML format."
