@@ -188,16 +188,16 @@ class NeighborTest(unittest.TestCase):
         self.assertEqual([pair for pair in ids if pair[0] == pair[1]], [])
         self.assertEqual(len(ids), len(set(ids)))
 
-    def test_search_all_structures_with_same_id(self):
-        """search_all tells apart separate structures with the same id."""
+    def check_search_all_two_structures(self, first_id, second_id):
         parser = PDBParser(QUIET=True)
-        one = parser.get_structure("X", PDB_DIR / "1A8O.pdb")
-        two = parser.get_structure("X", PDB_DIR / "1A8O.pdb")
+        one = parser.get_structure(first_id, PDB_DIR / "1A8O.pdb")
+        two = parser.get_structure(second_id, PDB_DIR / "1A8O.pdb")
         within = len(NeighborSearch(list(one.get_atoms())).search_all(4.0, "R"))
         for atom in two.get_atoms():
             atom.coord = atom.coord + 1
         ns = NeighborSearch(list(one.get_atoms()) + list(two.get_atoms()))
         pairs = ns.search_all(4.0, "R")
+        self.assertEqual(len(pairs), 2069)
         self.assertEqual(len(pairs), len({(id(p1), id(p2)) for p1, p2 in pairs}))
         owner = {id(r): s for s in (one, two) for r in s.get_residues()}
         counts = {(a, b): 0 for a in (0, 1) for b in (0, 1)}
@@ -220,6 +220,14 @@ class NeighborTest(unittest.TestCase):
                 ((p1, p2),) = ns.search_all(4.0, level)
                 self.assertIs(p1, expected[0])
                 self.assertIs(p2, expected[1])
+
+    def test_search_all_structures_with_same_id(self):
+        """search_all tells apart separate structures with the same id."""
+        self.check_search_all_two_structures("X", "X")
+
+    def test_search_all_structures_with_different_ids(self):
+        """search_all keeps pairs with equal ids from different structures."""
+        self.check_search_all_two_structures("X", "Y")
 
 
 class KDTreeTest(unittest.TestCase):
