@@ -15,1310 +15,363 @@ from Bio import BiopythonParserWarning
 from Bio.SearchIO import parse
 from Bio.SearchIO import read
 from Bio.SearchIO import write
-from Bio.SearchIO._model import HSP
 from Bio.SearchIO._model import Hit
+from Bio.SearchIO._model import HSP
 from Bio.SearchIO._model import QueryResult
 
-# test case files are in the Blast directory
 TEST_DIR = support.DATA / "Blat"
 FMT = "blat-psl"
 
+# Shared expected PSL/PSLX query specs:
+# query: (id, seq_len, n_hits, [(hit_idx, hit_id, hit_len, n_hsps, [(hsp_idx, stats, q_ranges, h_ranges, seqs)])])
+# stats: (match, rep, mism, n, q_go, q_g, h_go, h_g, q_strand, q_start, q_end, h_start, h_end)
+_HG18 = (
+    "hg18_dna",
+    33,
+    3,
+    [
+        (
+            0,
+            "chr4",
+            191154276,
+            1,
+            [
+                (
+                    0,
+                    (16, 0, 0, 0, 0, 0, 0, 0, 1, 11, 27, 61646095, 61646111),
+                    [(11, 27)],
+                    [(61646095, 61646111)],
+                    [("aggtaaactgccttca", "aggtaaactgccttca")],
+                )
+            ],
+        ),
+        (
+            1,
+            "chr1",
+            249250621,
+            1,
+            [
+                (
+                    0,
+                    (33, 0, 0, 0, 0, 0, 0, 0, 1, 0, 33, 10271783, 10271816),
+                    [(0, 33)],
+                    [(10271783, 10271816)],
+                    [
+                        (
+                            "atgagcttccaaggtaaactgccttcaagattc",
+                            "atgagcttccaaggtaaactgccttcaagattc",
+                        )
+                    ],
+                )
+            ],
+        ),
+        (
+            2,
+            "chr2",
+            243199373,
+            1,
+            [
+                (
+                    0,
+                    (17, 0, 0, 0, 0, 0, 0, 0, -1, 8, 25, 53575980, 53575997),
+                    [(8, 25)],
+                    [(53575980, 53575997)],
+                    [("aaggcagtttaccttgg", "aaggcagtttaccttgg")],
+                )
+            ],
+        ),
+    ],
+)
 
-def get_file(filename):
-    """Return the path of a test file."""
-    return TEST_DIR / filename
+_HG19 = (
+    "hg19_dna",
+    50,
+    10,
+    [
+        (
+            0,
+            "chr9",
+            141213431,
+            1,
+            [
+                (
+                    0,
+                    (38, 0, 3, 0, 0, 0, 0, 0, 1, 9, 50, 85737865, 85737906),
+                    [(9, 50)],
+                    [(85737865, 85737906)],
+                    [
+                        (
+                            "acaaaggggctgggcgtggtggctcacacctgtaatcccaa",
+                            "acaaaggggctgggcgcagtggctcacgcctgtaatcccaa",
+                        )
+                    ],
+                )
+            ],
+        ),
+        (
+            1,
+            "chr8",
+            146364022,
+            1,
+            [
+                (
+                    0,
+                    (41, 0, 0, 0, 0, 0, 0, 0, 1, 8, 49, 95160479, 95160520),
+                    [(8, 49)],
+                    [(95160479, 95160520)],
+                    [
+                        (
+                            "cacaaaggggctgggcgtggtggctcacacctgtaatccca",
+                            "cacaaaggggctgggcgtggtggctcacacctgtaatccca",
+                        )
+                    ],
+                )
+            ],
+        ),
+        (
+            2,
+            "chr22",
+            51304566,
+            2,
+            [
+                (
+                    0,
+                    (33, 0, 3, 0, 0, 0, 0, 0, 1, 11, 47, 42144400, 42144436),
+                    [(11, 47)],
+                    [(42144400, 42144436)],
+                    [
+                        (
+                            "aaaggggctgggcgtggtggctcacacctgtaatcc",
+                            "aaaggggctgggcgtggtagctcatgcctgtaatcc",
+                        )
+                    ],
+                ),
+                (
+                    1,
+                    (35, 0, 2, 0, 0, 0, 0, 0, -1, 12, 49, 48997405, 48997442),
+                    [(12, 49)],
+                    [(48997405, 48997442)],
+                    [
+                        (
+                            "tgggattacaggtgtgagccaccacgcccagcccctt",
+                            "tgggattacaggcgggagccaccacgcccagcccctt",
+                        )
+                    ],
+                ),
+            ],
+        ),
+        (
+            3,
+            "chr2",
+            243199373,
+            2,
+            [
+                (
+                    0,
+                    (43, 0, 1, 0, 1, 4, 0, 0, 1, 1, 49, 183925984, 183926028),
+                    [(1, 7), (11, 49)],
+                    [(183925984, 183925990), (183925990, 183926028)],
+                    [
+                        ("aaaaat", "aaaaat"),
+                        (
+                            "aaaggggctgggcgtggtggctcacacctgtaatccca",
+                            "aaaggggctgggcgtggtggctcacgcctgtaatccca",
+                        ),
+                    ],
+                ),
+                (
+                    1,
+                    (35, 0, 1, 0, 0, 0, 0, 0, -1, 13, 49, 120641740, 120641776),
+                    [(13, 49)],
+                    [(120641740, 120641776)],
+                    [
+                        (
+                            "tgggattacaggtgtgagccaccacgcccagcccct",
+                            "tgggattacaggcgtgagccaccacgcccagcccct",
+                        )
+                    ],
+                ),
+            ],
+        ),
+        (
+            4,
+            "chr19",
+            59128983,
+            3,
+            [
+                (
+                    0,
+                    (34, 0, 2, 0, 0, 0, 1, 134, 1, 10, 46, 35483340, 35483510),
+                    [(10, 35), (35, 46)],
+                    [(35483340, 35483365), (35483499, 35483510)],
+                    [
+                        ("caaaggggctgggcgtggtggctca", "caaaggggctgggcgtagtggctga"),
+                        ("cacctgtaatc", "cacctgtaatc"),
+                    ],
+                ),
+                (
+                    1,
+                    (39, 0, 0, 0, 0, 0, 0, 0, -1, 10, 49, 54017130, 54017169),
+                    [(10, 49)],
+                    [(54017130, 54017169)],
+                    [
+                        (
+                            "tgggattacaggtgtgagccaccacgcccagcccctttg",
+                            "tgggattacaggtgtgagccaccacgcccagcccctttg",
+                        )
+                    ],
+                ),
+                (
+                    2,
+                    (36, 0, 3, 0, 0, 0, 0, 0, -1, 10, 49, 553742, 553781),
+                    [(10, 49)],
+                    [(553742, 553781)],
+                    [
+                        (
+                            "tgggattacaggtgtgagccaccacgcccagcccctttg",
+                            "tgggatgacaggggtgaggcaccacgcccagcccctttg",
+                        )
+                    ],
+                ),
+            ],
+        ),
+    ],
+)
+
+_CAG_35_001 = (
+    "CAG33136.1",
+    230,
+    2,
+    [
+        (
+            0,
+            "chr13",
+            114364328,
+            6,
+            [
+                (
+                    0,
+                    (52, 0, 0, 0, 0, 0, 0, 0, 0, 61, 113, 75566694, 75566850),
+                    [(61, 113)],
+                    [(75566694, 75566850)],
+                    None,
+                )
+            ],
+        )
+    ],
+)
+
+_CAG_35_002 = (
+    "CAG33136.1",
+    230,
+    3,
+    [
+        (
+            -1,
+            "KI537194",
+            37111980,
+            1,
+            [
+                (
+                    -1,
+                    (204, 0, 6, 0, 1, 20, 1, 1, 0, 0, 230, 20872390, 20873021),
+                    [(0, 183), (203, 230)],
+                    [(20872472, 20873021), (20872390, 20872471)],
+                    None,
+                )
+            ],
+        )
+    ],
+)
 
 
 class BlatPslCases(unittest.TestCase):
-    def test_psl_34_001(self, testf="psl_34_001.psl", pslx=False):
-        """Test parsing blat output (psl_34_001.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(2, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
+    """Tests for BLAT PSL and PSLX parsing."""
+
+    def _check_file(self, filename, expected_queries, pslx=False):
+        qresults = list(parse(TEST_DIR / filename, FMT, pslx=pslx))
+        self.assertEqual(len(expected_queries), len(qresults))
+        for qresult in qresults:
             for hit in qresult:
                 self.assertEqual(qresult.id, hit.query_id)
                 for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
+                    self.assertEqual((hit.id, qresult.id), (hsp.hit_id, hsp.query_id))
+        for qresult, (q_id, q_len, n_hits, hit_specs) in zip(
+            qresults, expected_queries
+        ):
+            self.assertEqual(
+                (q_id, "blat", q_len, n_hits),
+                (qresult.id, qresult.program, qresult.seq_len, len(qresult)),
+            )
+            for hit_i, hit_id, hit_len, n_hsps, hsp_specs in hit_specs:
+                hit = qresult[hit_i]
+                self.assertEqual(
+                    (hit_id, hit_len, n_hsps), (hit.id, hit.seq_len, len(hit.hsps))
+                )
+                for hsp_i, stats, q_ranges, h_ranges, seqs in hsp_specs:
+                    hsp = hit.hsps[hsp_i]
+                    actual_stats = (
+                        hsp.match_num,
+                        hsp.match_rep_num,
+                        hsp.mismatch_num,
+                        hsp.n_num,
+                        hsp.query_gapopen_num,
+                        hsp.query_gap_num,
+                        hsp.hit_gapopen_num,
+                        hsp.hit_gap_num,
+                        hsp[0].query_strand,
+                        hsp.query_start,
+                        hsp.query_end,
+                        hsp.hit_start,
+                        hsp.hit_end,
+                    )
+                    self.assertEqual(stats, actual_stats)
+                    self.assertEqual(len(q_ranges), len(hsp))
+                    self.assertEqual(q_ranges, hsp.query_range_all)
+                    self.assertEqual(h_ranges, hsp.hit_range_all)
+                    self.assertEqual([e - s for s, e in q_ranges], hsp.query_span_all)
+                    self.assertEqual([e - s for s, e in h_ranges], hsp.hit_span_all)
+                    self.assertEqual([s for s, _ in q_ranges], hsp.query_start_all)
+                    self.assertEqual([e for _, e in q_ranges], hsp.query_end_all)
+                    self.assertEqual([s for s, _ in h_ranges], hsp.hit_start_all)
+                    self.assertEqual([e for _, e in h_ranges], hsp.hit_end_all)
+                    if pslx and seqs is not None:
+                        self.assertEqual(
+                            seqs,
+                            [
+                                (str(q.seq), str(h.seq))
+                                for q, h in zip(hsp.query_all, hsp.hit_all)
+                            ],
+                        )
+        return qresults
 
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("hg18_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(33, qresult.seq_len)
-        self.assertEqual(3, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr4", hit.id)
-        self.assertEqual(191154276, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(16, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(61646095, hsp.hit_start)
-        self.assertEqual(27, hsp.query_end)
-        self.assertEqual(61646111, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([16], hsp.query_span_all)
-        self.assertEqual([16], hsp.hit_span_all)
-        self.assertEqual([(11, 27)], hsp.query_range_all)
-        self.assertEqual([(61646095, 61646111)], hsp.hit_range_all)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr1", hit.id)
-        self.assertEqual(249250621, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(10271783, hsp.hit_start)
-        self.assertEqual(33, hsp.query_end)
-        self.assertEqual(10271816, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([33], hsp.query_span_all)
-        self.assertEqual([33], hsp.hit_span_all)
-        self.assertEqual([(0, 33)], hsp.query_range_all)
-        self.assertEqual([(10271783, 10271816)], hsp.hit_range_all)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(17, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(53575980, hsp.hit_start)
-        self.assertEqual(25, hsp.query_end)
-        self.assertEqual(53575997, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([17], hsp.query_span_all)
-        self.assertEqual([17], hsp.hit_span_all)
-        self.assertEqual([(8, 25)], hsp.query_range_all)
-        self.assertEqual([(53575980, 53575997)], hsp.hit_range_all)
+    def test_psl_and_pslx_cases(self):
+        """Test parsing BLAT 34/35 PSL and PSLX output variants."""
+        cases = [
+            ("psl_34_001.psl", [_HG18, _HG19], False),
+            ("psl_34_002.psl", [], False),
+            ("psl_34_003.psl", [_HG18], False),
+            ("psl_34_004.psl", [_HG19], False),
+            ("psl_34_005.psl", [_HG18, _HG19], False),
+            ("psl_35_001.psl", [_CAG_35_001], False),
+            ("psl_35_002.psl", [_CAG_35_002], False),
+            ("pslx_34_001.pslx", [_HG18, _HG19], True),
+            ("pslx_34_002.pslx", [], True),
+            ("pslx_34_003.pslx", [_HG18], True),
+            ("pslx_34_004.pslx", [_HG19], True),
+            ("pslx_34_005.pslx", [_HG18, _HG19], True),
+        ]
+        for filename, expected, pslx in cases:
+            with self.subTest(filename=filename, pslx=pslx):
+                qresults = self._check_file(filename, expected, pslx=pslx)
+                if filename == "psl_35_002.psl":
+                    self.assertEqual(-1, qresults[0][-1].hsps[-1][0].hit_strand)
 
-        # test second qresult
-        qresult = self.qresults[1]
-        self.assertEqual("hg19_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(50, qresult.seq_len)
-        self.assertEqual(10, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr9", hit.id)
-        self.assertEqual(141213431, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(38, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(85737865, hsp.hit_start)
-        self.assertEqual(50, hsp.query_end)
-        self.assertEqual(85737906, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(9, 50)], hsp.query_range_all)
-        self.assertEqual([(85737865, 85737906)], hsp.hit_range_all)
-        # second qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr8", hit.id)
-        self.assertEqual(146364022, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(41, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(95160479, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(95160520, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(8, 49)], hsp.query_range_all)
-        self.assertEqual([(95160479, 95160520)], hsp.hit_range_all)
-        # second qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr22", hit.id)
-        self.assertEqual(51304566, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # second qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(42144400, hsp.hit_start)
-        self.assertEqual(47, hsp.query_end)
-        self.assertEqual(42144436, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(11, 47)], hsp.query_range_all)
-        self.assertEqual([(42144400, 42144436)], hsp.hit_range_all)
-        # second qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(48997405, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(48997442, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([37], hsp.query_span_all)
-        self.assertEqual([37], hsp.hit_span_all)
-        self.assertEqual([(12, 49)], hsp.query_range_all)
-        self.assertEqual([(48997405, 48997442)], hsp.hit_range_all)
-        # second qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # second qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(43, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(1, hsp.query_gapopen_num)
-        self.assertEqual(4, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(183925984, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(183926028, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([6, 38], hsp.query_span_all)
-        self.assertEqual([6, 38], hsp.hit_span_all)
-        self.assertEqual([(1, 7), (11, 49)], hsp.query_range_all)
-        self.assertEqual([1, 11], hsp.query_start_all)
-        self.assertEqual([7, 49], hsp.query_end_all)
-        self.assertEqual(
-            [(183925984, 183925990), (183925990, 183926028)], hsp.hit_range_all
-        )
-        self.assertEqual([183925984, 183925990], hsp.hit_start_all)
-        self.assertEqual([183925990, 183926028], hsp.hit_end_all)
-        # second qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(13, hsp.query_start)
-        self.assertEqual(120641740, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(120641776, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(13, 49)], hsp.query_range_all)
-        self.assertEqual([(120641740, 120641776)], hsp.hit_range_all)
-        # second qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("chr19", hit.id)
-        self.assertEqual(59128983, hit.seq_len)
-        self.assertEqual(3, len(hit.hsps))
-        # second qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(34, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(1, hsp.hit_gapopen_num)
-        self.assertEqual(134, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(35483340, hsp.hit_start)
-        self.assertEqual(46, hsp.query_end)
-        self.assertEqual(35483510, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([25, 11], hsp.query_span_all)
-        self.assertEqual([25, 11], hsp.hit_span_all)
-        self.assertEqual([(10, 35), (35, 46)], hsp.query_range_all)
-        self.assertEqual(
-            [(35483340, 35483365), (35483499, 35483510)], hsp.hit_range_all
-        )
-        # second qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(39, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(54017130, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(54017169, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(54017130, 54017169)], hsp.hit_range_all)
-        # second qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(36, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(553742, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(553781, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(553742, 553781)], hsp.hit_range_all)
-
-    def test_psl_34_002(self, testf="psl_34_002.psl", pslx=False):
-        """Test parsing blat output (psl_34_001.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(0, len(self.qresults))
-
-    def test_psl_34_003(self, testf="psl_34_003.psl", pslx=False):
-        """Test parsing blat output (psl_34_003.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(1, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("hg18_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(33, qresult.seq_len)
-        self.assertEqual(3, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr4", hit.id)
-        self.assertEqual(191154276, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(16, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(61646095, hsp.hit_start)
-        self.assertEqual(27, hsp.query_end)
-        self.assertEqual(61646111, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([16], hsp.query_span_all)
-        self.assertEqual([16], hsp.hit_span_all)
-        self.assertEqual([(11, 27)], hsp.query_range_all)
-        self.assertEqual([(61646095, 61646111)], hsp.hit_range_all)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr1", hit.id)
-        self.assertEqual(249250621, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(10271783, hsp.hit_start)
-        self.assertEqual(33, hsp.query_end)
-        self.assertEqual(10271816, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([33], hsp.query_span_all)
-        self.assertEqual([33], hsp.hit_span_all)
-        self.assertEqual([(0, 33)], hsp.query_range_all)
-        self.assertEqual([(10271783, 10271816)], hsp.hit_range_all)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(17, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(53575980, hsp.hit_start)
-        self.assertEqual(25, hsp.query_end)
-        self.assertEqual(53575997, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([17], hsp.query_span_all)
-        self.assertEqual([17], hsp.hit_span_all)
-        self.assertEqual([(8, 25)], hsp.query_range_all)
-        self.assertEqual([(53575980, 53575997)], hsp.hit_range_all)
-
-    def test_psl_34_004(self, testf="psl_34_004.psl", pslx=False):
-        """Test parsing blat output (psl_34_004.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(1, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("hg19_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(50, qresult.seq_len)
-        self.assertEqual(10, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr9", hit.id)
-        self.assertEqual(141213431, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(38, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(85737865, hsp.hit_start)
-        self.assertEqual(50, hsp.query_end)
-        self.assertEqual(85737906, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(9, 50)], hsp.query_range_all)
-        self.assertEqual([(85737865, 85737906)], hsp.hit_range_all)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr8", hit.id)
-        self.assertEqual(146364022, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(41, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(95160479, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(95160520, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(8, 49)], hsp.query_range_all)
-        self.assertEqual([(95160479, 95160520)], hsp.hit_range_all)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr22", hit.id)
-        self.assertEqual(51304566, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(42144400, hsp.hit_start)
-        self.assertEqual(47, hsp.query_end)
-        self.assertEqual(42144436, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(11, 47)], hsp.query_range_all)
-        self.assertEqual([(42144400, 42144436)], hsp.hit_range_all)
-        # first qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(48997405, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(48997442, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([37], hsp.query_span_all)
-        self.assertEqual([37], hsp.hit_span_all)
-        self.assertEqual([(12, 49)], hsp.query_range_all)
-        self.assertEqual([(48997405, 48997442)], hsp.hit_range_all)
-        # first qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # first qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(43, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(1, hsp.query_gapopen_num)
-        self.assertEqual(4, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(183925984, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(183926028, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([6, 38], hsp.query_span_all)
-        self.assertEqual([6, 38], hsp.hit_span_all)
-        self.assertEqual([(1, 7), (11, 49)], hsp.query_range_all)
-        self.assertEqual(
-            [(183925984, 183925990), (183925990, 183926028)], hsp.hit_range_all
-        )
-        # first qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(13, hsp.query_start)
-        self.assertEqual(120641740, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(120641776, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(13, 49)], hsp.query_range_all)
-        self.assertEqual([(120641740, 120641776)], hsp.hit_range_all)
-        # first qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("chr19", hit.id)
-        self.assertEqual(59128983, hit.seq_len)
-        self.assertEqual(3, len(hit.hsps))
-        # first qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(34, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(1, hsp.hit_gapopen_num)
-        self.assertEqual(134, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(35483340, hsp.hit_start)
-        self.assertEqual(46, hsp.query_end)
-        self.assertEqual(35483510, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([25, 11], hsp.query_span_all)
-        self.assertEqual([25, 11], hsp.hit_span_all)
-        self.assertEqual([(10, 35), (35, 46)], hsp.query_range_all)
-        self.assertEqual(
-            [(35483340, 35483365), (35483499, 35483510)], hsp.hit_range_all
-        )
-        # first qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(39, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(54017130, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(54017169, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(54017130, 54017169)], hsp.hit_range_all)
-        # first qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(36, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(553742, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(553781, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(553742, 553781)], hsp.hit_range_all)
-
-    def test_psl_34_005(self, testf="psl_34_005.psl", pslx=False):
-        """Test parsing blat output (psl_34_005.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(2, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("hg18_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(33, qresult.seq_len)
-        self.assertEqual(3, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr4", hit.id)
-        self.assertEqual(191154276, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(16, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(61646095, hsp.hit_start)
-        self.assertEqual(27, hsp.query_end)
-        self.assertEqual(61646111, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([16], hsp.query_span_all)
-        self.assertEqual([16], hsp.hit_span_all)
-        self.assertEqual([(11, 27)], hsp.query_range_all)
-        self.assertEqual([(61646095, 61646111)], hsp.hit_range_all)
-        # first qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr1", hit.id)
-        self.assertEqual(249250621, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(10271783, hsp.hit_start)
-        self.assertEqual(33, hsp.query_end)
-        self.assertEqual(10271816, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([33], hsp.query_span_all)
-        self.assertEqual([33], hsp.hit_span_all)
-        self.assertEqual([(0, 33)], hsp.query_range_all)
-        self.assertEqual([(10271783, 10271816)], hsp.hit_range_all)
-        # first qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(17, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(53575980, hsp.hit_start)
-        self.assertEqual(25, hsp.query_end)
-        self.assertEqual(53575997, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([17], hsp.query_span_all)
-        self.assertEqual([17], hsp.hit_span_all)
-        self.assertEqual([(8, 25)], hsp.query_range_all)
-        self.assertEqual([(53575980, 53575997)], hsp.hit_range_all)
-
-        # test second qresult
-        qresult = self.qresults[1]
-        self.assertEqual("hg19_dna", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(50, qresult.seq_len)
-        self.assertEqual(10, len(qresult))
-        # second qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr9", hit.id)
-        self.assertEqual(141213431, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(38, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(9, hsp.query_start)
-        self.assertEqual(85737865, hsp.hit_start)
-        self.assertEqual(50, hsp.query_end)
-        self.assertEqual(85737906, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(9, 50)], hsp.query_range_all)
-        self.assertEqual([(85737865, 85737906)], hsp.hit_range_all)
-        # second qresult, second hit
-        hit = qresult[1]
-        self.assertEqual("chr8", hit.id)
-        self.assertEqual(146364022, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(41, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(8, hsp.query_start)
-        self.assertEqual(95160479, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(95160520, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([41], hsp.query_span_all)
-        self.assertEqual([41], hsp.hit_span_all)
-        self.assertEqual([(8, 49)], hsp.query_range_all)
-        self.assertEqual([(95160479, 95160520)], hsp.hit_range_all)
-        # second qresult, third hit
-        hit = qresult[2]
-        self.assertEqual("chr22", hit.id)
-        self.assertEqual(51304566, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # second qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual(33, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(11, hsp.query_start)
-        self.assertEqual(42144400, hsp.hit_start)
-        self.assertEqual(47, hsp.query_end)
-        self.assertEqual(42144436, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(11, 47)], hsp.query_range_all)
-        self.assertEqual([(42144400, 42144436)], hsp.hit_range_all)
-        # second qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(12, hsp.query_start)
-        self.assertEqual(48997405, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(48997442, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([37], hsp.query_span_all)
-        self.assertEqual([37], hsp.hit_span_all)
-        self.assertEqual([(12, 49)], hsp.query_range_all)
-        self.assertEqual([(48997405, 48997442)], hsp.hit_range_all)
-        # second qresult, fourth hit
-        hit = qresult[3]
-        self.assertEqual("chr2", hit.id)
-        self.assertEqual(243199373, hit.seq_len)
-        self.assertEqual(2, len(hit.hsps))
-        # second qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual(43, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(1, hsp.query_gapopen_num)
-        self.assertEqual(4, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(1, hsp.query_start)
-        self.assertEqual(183925984, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(183926028, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([6, 38], hsp.query_span_all)
-        self.assertEqual([6, 38], hsp.hit_span_all)
-        self.assertEqual([(1, 7), (11, 49)], hsp.query_range_all)
-        self.assertEqual(
-            [(183925984, 183925990), (183925990, 183926028)], hsp.hit_range_all
-        )
-        # second qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual(35, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(1, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(13, hsp.query_start)
-        self.assertEqual(120641740, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(120641776, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([36], hsp.query_span_all)
-        self.assertEqual([36], hsp.hit_span_all)
-        self.assertEqual([(13, 49)], hsp.query_range_all)
-        self.assertEqual([(120641740, 120641776)], hsp.hit_range_all)
-        # second qresult, fifth hit
-        hit = qresult[4]
-        self.assertEqual("chr19", hit.id)
-        self.assertEqual(59128983, hit.seq_len)
-        self.assertEqual(3, len(hit.hsps))
-        # second qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual(34, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(2, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(1, hsp.hit_gapopen_num)
-        self.assertEqual(134, hsp.hit_gap_num)
-        self.assertEqual(1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(35483340, hsp.hit_start)
-        self.assertEqual(46, hsp.query_end)
-        self.assertEqual(35483510, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([25, 11], hsp.query_span_all)
-        self.assertEqual([25, 11], hsp.hit_span_all)
-        self.assertEqual([(10, 35), (35, 46)], hsp.query_range_all)
-        self.assertEqual(
-            [(35483340, 35483365), (35483499, 35483510)], hsp.hit_range_all
-        )
-        # second qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(39, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(54017130, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(54017169, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(54017130, 54017169)], hsp.hit_range_all)
-        # second qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(36, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(3, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(-1, hsp[0].query_strand)
-        self.assertEqual(10, hsp.query_start)
-        self.assertEqual(553742, hsp.hit_start)
-        self.assertEqual(49, hsp.query_end)
-        self.assertEqual(553781, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([39], hsp.query_span_all)
-        self.assertEqual([39], hsp.hit_span_all)
-        self.assertEqual([(10, 49)], hsp.query_range_all)
-        self.assertEqual([(553742, 553781)], hsp.hit_range_all)
-
-    def test_psl_35_001(self, testf="psl_35_001.psl", pslx=False):
-        """Test parsing blat output (psl_35_001.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(1, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("CAG33136.1", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(230, qresult.seq_len)
-        self.assertEqual(2, len(qresult))
-        # first qresult, first hit
-        hit = qresult[0]
-        self.assertEqual("chr13", hit.id)
-        self.assertEqual(114364328, hit.seq_len)
-        self.assertEqual(6, len(hit.hsps))
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(52, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(0, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(0, hsp.query_gapopen_num)
-        self.assertEqual(0, hsp.query_gap_num)
-        self.assertEqual(0, hsp.hit_gapopen_num)
-        self.assertEqual(0, hsp.hit_gap_num)
-        self.assertEqual(0, hsp[0].query_strand)
-        self.assertEqual(61, hsp.query_start)
-        self.assertEqual(75566694, hsp.hit_start)
-        self.assertEqual(113, hsp.query_end)
-        self.assertEqual(75566850, hsp.hit_end)
-        self.assertEqual(1, len(hsp))
-        self.assertEqual([52], hsp.query_span_all)
-        self.assertEqual([156], hsp.hit_span_all)
-        self.assertEqual([(61, 113)], hsp.query_range_all)
-        self.assertEqual([(75566694, 75566850)], hsp.hit_range_all)
-
-    def test_psl_35_002(self, testf="psl_35_002.psl", pslx=False):
-        """Test parsing blat output (psl_35_002.psl)."""
-        blat_file = get_file(testf)
-        self.qresults = list(parse(blat_file, FMT, pslx=pslx))
-        self.assertEqual(1, len(self.qresults))
-        # check common attributes
-        for qresult in self.qresults:
-            for hit in qresult:
-                self.assertEqual(qresult.id, hit.query_id)
-                for hsp in hit:
-                    self.assertEqual(hit.id, hsp.hit_id)
-                    self.assertEqual(qresult.id, hsp.query_id)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        self.assertEqual("CAG33136.1", qresult.id)
-        self.assertEqual("blat", qresult.program)
-        self.assertEqual(230, qresult.seq_len)
-        self.assertEqual(3, len(qresult))
-        # first qresult, last hit
-        hit = qresult[-1]
-        self.assertEqual("KI537194", hit.id)
-        self.assertEqual(37111980, hit.seq_len)
-        self.assertEqual(1, len(hit.hsps))
-        # # first qresult, last hit, first hsp
-        hsp = hit.hsps[-1]
-        self.assertEqual(204, hsp.match_num)
-        self.assertEqual(0, hsp.match_rep_num)
-        self.assertEqual(6, hsp.mismatch_num)
-        self.assertEqual(0, hsp.n_num)
-        self.assertEqual(1, hsp.query_gapopen_num)
-        self.assertEqual(20, hsp.query_gap_num)
-        self.assertEqual(1, hsp.hit_gapopen_num)
-        self.assertEqual(1, hsp.hit_gap_num)
-        self.assertEqual(0, hsp[0].query_strand)
+    def test_pslx_35_002(self):
+        """Test parsing protein-vs-translated-DNA PSLX output (pslx_35_002.pslx)."""
+        qresults = self._check_file("pslx_35_002.pslx", [_CAG_35_002], pslx=True)
+        hsp = qresults[0][-1].hsps[0]
         self.assertEqual(-1, hsp[0].hit_strand)
-        self.assertEqual(0, hsp.query_start)
-        self.assertEqual(20872390, hsp.hit_start)
-        self.assertEqual(230, hsp.query_end)
-        self.assertEqual(20873021, hsp.hit_end)
-        self.assertEqual(2, len(hsp))
-        self.assertEqual([183, 27], hsp.query_span_all)
-        self.assertEqual([549, 81], hsp.hit_span_all)
-        self.assertEqual([(0, 183), (203, 230)], hsp.query_range_all)
-        self.assertEqual(
-            [(20872472, 20873021), (20872390, 20872471)], hsp.hit_range_all
-        )
-
-
-class BlatPslxCases(BlatPslCases):
-    def test_pslx_34_001(self, testf="pslx_34_001.pslx"):
-        """Test parsing blat output (pslx_34_001.pslx)."""
-        BlatPslCases.test_psl_34_001(self, "pslx_34_001.pslx", pslx=True)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual("aggtaaactgccttca", hsp.query_all[0].seq)
-        self.assertEqual("aggtaaactgccttca", hsp.hit_all[0].seq)
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.query_all[0].seq)
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.hit_all[0].seq)
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaggcagtttaccttgg", hsp.query_all[0].seq)
-        self.assertEqual("aaggcagtttaccttgg", hsp.hit_all[0].seq)
-
-        # test second qresult
-        qresult = self.qresults[1]
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(
-            "acaaaggggctgggcgtggtggctcacacctgtaatcccaa", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "acaaaggggctgggcgcagtggctcacgcctgtaatcccaa", hsp.hit_all[0].seq
-        )
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.hit_all[0].seq
-        )
-        # second qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatcc", hsp.query_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtagctcatgcctgtaatcc", hsp.hit_all[0].seq)
-        # second qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctt", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgggagccaccacgcccagcccctt", hsp.hit_all[0].seq)
-        # second qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual("aaaaat", hsp.query_all[0].seq)
-        self.assertEqual("aaaaat", hsp.hit_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[1].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacgcctgtaatccca", hsp.hit_all[1].seq)
-        # second qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccct", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgtgagccaccacgcccagcccct", hsp.hit_all[0].seq)
-        # second qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual("caaaggggctgggcgtggtggctca", hsp.query_all[0].seq)
-        self.assertEqual("caaaggggctgggcgtagtggctga", hsp.hit_all[0].seq)
-        self.assertEqual("cacctgtaatc", hsp.query_all[1].seq)
-        self.assertEqual("cacctgtaatc", hsp.hit_all[1].seq)
-        # second qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.hit_all[0].seq)
-        # second qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggatgacaggggtgaggcaccacgcccagcccctttg", hsp.hit_all[0].seq)
-
-    def test_pslx_34_002(self, testf="pslx_34_002.pslx"):
-        """Test parsing blat output (pslx_34_002.pslx)."""
-        BlatPslCases.test_psl_34_002(self, "pslx_34_002.pslx", pslx=True)
-
-    def test_pslx_34_003(self, testf="pslx_34_003.pslx"):
-        """Test parsing blat output (pslx_34_003.pslx)."""
-        BlatPslCases.test_psl_34_003(self, "pslx_34_003.pslx", pslx=True)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual("aggtaaactgccttca", hsp.query_all[0].seq)
-        self.assertEqual("aggtaaactgccttca", hsp.hit_all[0].seq)
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.query_all[0].seq)
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.hit_all[0].seq)
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaggcagtttaccttgg", hsp.query_all[0].seq)
-        self.assertEqual("aaggcagtttaccttgg", hsp.hit_all[0].seq)
-
-    def test_pslx_34_004(self, testf="pslx_34_004.pslx"):
-        """Test parsing blat output (pslx_34_004.pslx)."""
-        BlatPslCases.test_psl_34_004(self, "pslx_34_004.pslx", pslx=True)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(
-            "acaaaggggctgggcgtggtggctcacacctgtaatcccaa", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "acaaaggggctgggcgcagtggctcacgcctgtaatcccaa", hsp.hit_all[0].seq
-        )
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.hit_all[0].seq
-        )
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatcc", hsp.query_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtagctcatgcctgtaatcc", hsp.hit_all[0].seq)
-        # first qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctt", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgggagccaccacgcccagcccctt", hsp.hit_all[0].seq)
-        # first qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual("aaaaat", hsp.query_all[0].seq)
-        self.assertEqual("aaaaat", hsp.hit_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[1].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacgcctgtaatccca", hsp.hit_all[1].seq)
-        # first qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccct", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgtgagccaccacgcccagcccct", hsp.hit_all[0].seq)
-        # first qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual("caaaggggctgggcgtggtggctca", hsp.query_all[0].seq)
-        self.assertEqual("caaaggggctgggcgtagtggctga", hsp.hit_all[0].seq)
-        self.assertEqual("cacctgtaatc", hsp.query_all[1].seq)
-        self.assertEqual("cacctgtaatc", hsp.hit_all[1].seq)
-        # first qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.hit_all[0].seq)
-        # first qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggatgacaggggtgaggcaccacgcccagcccctttg", hsp.hit_all[0].seq)
-
-    def test_pslx_34_005(self, testf="pslx_34_005.pslx"):
-        """Test parsing blat output (pslx_34_005.pslx)."""
-        BlatPslCases.test_psl_34_005(self, "pslx_34_005.pslx", pslx=True)
-
-        # test first qresult
-        qresult = self.qresults[0]
-        # first qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual("aggtaaactgccttca", hsp.query_all[0].seq)
-        self.assertEqual("aggtaaactgccttca", hsp.hit_all[0].seq)
-        # first qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.query_all[0].seq)
-        self.assertEqual("atgagcttccaaggtaaactgccttcaagattc", hsp.hit_all[0].seq)
-        # first qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaggcagtttaccttgg", hsp.query_all[0].seq)
-        self.assertEqual("aaggcagtttaccttgg", hsp.hit_all[0].seq)
-
-        # test second qresult
-        qresult = self.qresults[1]
-        # second qresult, first hit, first hsp
-        hsp = qresult[0].hsps[0]
-        self.assertEqual(
-            "acaaaggggctgggcgtggtggctcacacctgtaatcccaa", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "acaaaggggctgggcgcagtggctcacgcctgtaatcccaa", hsp.hit_all[0].seq
-        )
-        # second qresult, second hit, first hsp
-        hsp = qresult[1].hsps[0]
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[0].seq
-        )
-        self.assertEqual(
-            "cacaaaggggctgggcgtggtggctcacacctgtaatccca", hsp.hit_all[0].seq
-        )
-        # second qresult, third hit, first hsp
-        hsp = qresult[2].hsps[0]
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatcc", hsp.query_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtagctcatgcctgtaatcc", hsp.hit_all[0].seq)
-        # second qresult, third hit, second hsp
-        hsp = qresult[2].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctt", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgggagccaccacgcccagcccctt", hsp.hit_all[0].seq)
-        # second qresult, fourth hit, first hsp
-        hsp = qresult[3].hsps[0]
-        self.assertEqual("aaaaat", hsp.query_all[0].seq)
-        self.assertEqual("aaaaat", hsp.hit_all[0].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacacctgtaatccca", hsp.query_all[1].seq)
-        self.assertEqual("aaaggggctgggcgtggtggctcacgcctgtaatccca", hsp.hit_all[1].seq)
-        # second qresult, fourth hit, second hsp
-        hsp = qresult[3].hsps[1]
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccct", hsp.query_all[0].seq)
-        self.assertEqual("tgggattacaggcgtgagccaccacgcccagcccct", hsp.hit_all[0].seq)
-        # second qresult, fifth hit, first hsp
-        hsp = qresult[4].hsps[0]
-        self.assertEqual("caaaggggctgggcgtggtggctca", hsp.query_all[0].seq)
-        self.assertEqual("caaaggggctgggcgtagtggctga", hsp.hit_all[0].seq)
-        self.assertEqual("cacctgtaatc", hsp.query_all[1].seq)
-        self.assertEqual("cacctgtaatc", hsp.hit_all[1].seq)
-        # second qresult, fifth hit, second hsp
-        hsp = qresult[4].hsps[1]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.hit_all[0].seq)
-        # second qresult, fifth hit, third hsp
-        hsp = qresult[4].hsps[2]
-        self.assertEqual(
-            "tgggattacaggtgtgagccaccacgcccagcccctttg", hsp.query_all[0].seq
-        )
-        self.assertEqual("tgggatgacaggggtgaggcaccacgcccagcccctttg", hsp.hit_all[0].seq)
-
-    def test_pslx_35_002(self, testf="pslx_35_002.pslx"):
-        """Test parsing blat output (pslx_35_002.pslx)."""
-        BlatPslCases.test_psl_35_002(self, "pslx_35_002.pslx", pslx=True)
-
-        # first qresult, last hit, first hsp
-        qresult = self.qresults[0]
-        hsp = qresult[-1].hsps[0]
-
         self.assertEqual(
             "MEGQRWLPLEANPEVTNQFLKQLGLHPNWQFVDVY", hsp.query_all[0].seq[:35]
         )
@@ -1326,7 +379,6 @@ class BlatPslxCases(BlatPslCases):
             "ETSAHEGQTEAPSIDEKVDLHFIALVHVDGHLYEL", hsp.query_all[0].seq[-35:]
         )
         self.assertEqual("DAIEVCKKFMERDPDELRFNAIALSAA", hsp.query_all[1].seq)
-
         self.assertEqual("MESQRWLPLEANPEVTNQFLKQLGLHPNWQCVDVY", hsp.hit_all[0].seq[:35])
         self.assertEqual(
             "ETSAHEGQTEAPNIDEKVDLHFIALVHVDGHLYEL", hsp.hit_all[0].seq[-35:]
@@ -1335,12 +387,7 @@ class BlatPslxCases(BlatPslCases):
 
 
 class BlatPslBackwardsBlocks(unittest.TestCase):
-    """A real BLAT -prot row whose query blocks run backwards.
-
-    The row comes from biopython/biopython#4196. Its 16th query block ends at
-    1073, after the last block, which ends at 1072. BLAT writes qEnd as the
-    end of the last block, 1072, but an HSP reports the largest end, 1073.
-    """
+    """A real BLAT -prot row whose query blocks run backwards (biopython#4196)."""
 
     path = TEST_DIR / "psl_backwards_blocks.psl"
 
@@ -1371,35 +418,32 @@ class BlatPslBackwardsBlocks(unittest.TestCase):
         for fragment, hit_block, query_block in zip(hsp, hit_blocks, query_blocks):
             self.assertEqual(fragment.hit_range, tuple(sorted(hit_block)))
             self.assertEqual(fragment.query_range, tuple(sorted(query_block)))
-        # Bio.Align writes the row's own start and end columns back
         self.assertEqual(format(alignment, "psl").rstrip("\n"), text)
 
     def test_plus_strand(self):
         hsp = self.read(self.row, "qEnd 1072 but HSP.query_end 1073")
         self.assertEqual(len(hsp), 18)
-        self.assertEqual(hsp.query_range, (188, 1073))
-        self.assertEqual(hsp.hit_range, (188, 1509))
-        self.assertEqual(set(hsp.query_strand_all), {1})
-        self.assertEqual(set(hsp.hit_strand_all), {1})
-        self.assertEqual(hsp[15].query_range, (994, 1073))
-        self.assertEqual(hsp[-1].query_range, (1041, 1072))
+        self.assertEqual((hsp.query_range, hsp.hit_range), ((188, 1073), (188, 1509)))
+        self.assertEqual(
+            (set(hsp.query_strand_all), set(hsp.hit_strand_all)), ({1}, {1})
+        )
+        self.assertEqual(
+            (hsp[15].query_range, hsp[-1].query_range), ((994, 1073), (1041, 1072))
+        )
         self.assertEqual(
             hsp.query_span_all,
             [33, 133, 22, 61, 41, 100, 19, 32, 68, 71, 28, 34, 76, 30, 103, 79, 90, 31],
         )
         self.assertEqual(hsp.query_span_all, hsp.hit_span_all)
         self.assertEqual(hsp.query_gap_num, -167)
-        # slicing keeps whole fragments, and their own coordinates
         sliced = hsp[15:17]
-        self.assertEqual(sliced.query_range, (951, 1073))
-        self.assertEqual(sliced.hit_range, (1244, 1439))
+        self.assertEqual(
+            (sliced.query_range, sliced.hit_range), ((951, 1073), (1244, 1439))
+        )
         self.assertEqual(self.write(), self.row)
         self.assert_same_blocks(hsp, self.row)
 
     def test_minus_strand(self):
-        # The same blocks on the minus strand of the query; not real BLAT
-        # output. BLAT's rule then gives qStart 1152 - 1072 = 80, while the
-        # smallest block start is 1152 - 1073 = 79.
         cols = self.row.split("\t")
         cols[8] = "-"
         cols[11:13] = ["80", "964"]
@@ -1407,15 +451,13 @@ class BlatPslBackwardsBlocks(unittest.TestCase):
         hsp = self.read(row, "qStart 80 but HSP.query_start 79")
         self.assertEqual(hsp.query_range, (79, 964))
         self.assertEqual(set(hsp.query_strand_all), {-1})
-        self.assertEqual(hsp[0].query_range, (931, 964))
-        self.assertEqual(hsp[15].query_range, (79, 158))
+        self.assertEqual(
+            (hsp[0].query_range, hsp[15].query_range), ((931, 964), (79, 158))
+        )
         self.assertEqual(self.write(), row)
         self.assert_same_blocks(hsp, row)
 
     def test_reversed_columns_refused(self):
-        # Listing every block in reverse order makes BLAT's rule give
-        # qStart > qEnd and tStart > tEnd. That is not valid PSL, so it
-        # must still raise rather than warn.
         with open(TEST_DIR / "psl_34_004.psl") as handle:
             row = handle.read().splitlines()[8]
         cols = row.split("\t")
@@ -1427,14 +469,10 @@ class BlatPslBackwardsBlocks(unittest.TestCase):
             read(StringIO("\t".join(cols)), FMT)
 
     def test_write_reordered_fragments(self):
-        # An HSP built by hand may list the fragments of a minus-strand
-        # query in another order. BLAT's rule would then give qStart > qEnd,
-        # so the writer uses the smallest and largest coordinates instead.
         qresult = next(parse(TEST_DIR / "psl_34_004.psl", FMT))
         hit = qresult["chr4"]
         hsp = hit[0]
-        self.assertEqual(len(hsp), 2)
-        self.assertEqual(hsp[0].query_strand, -1)
+        self.assertEqual((len(hsp), hsp[0].query_strand), (2, -1))
         reordered = HSP(list(reversed(hsp.fragments)))
         for attr in (
             "match_num",
