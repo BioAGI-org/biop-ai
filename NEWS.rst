@@ -79,6 +79,10 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+``CodonAdaptationIndex.optimize`` in ``Bio.SeqUtils`` translates DNA and RNA
+with the genetic code of the index. It always used the standard code, so for
+vertebrate mitochondrial DNA an internal TGA (tryptophan) was replaced by a
+stop codon. By semihakozann-cell (biopython/biopython#5424).
 
 The ``"Ahmad"`` reference areas in ``Bio.Data.PDBData``, used by
 ``Bio.PDB.DSSP`` for relative solvent accessibility, are corrected for

@@ -103,6 +103,19 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5424](https://github.com/biopython/biopython/pull/5424) — semihakozann-cell
+
+`CodonAdaptationIndex.optimize` chose codons from the index's genetic code but
+translated its input with the standard one, so it could change the encoded
+protein. The licence box is ticked.
+
+**Taken:** `588ffcac5` and `2d7a88730`, cherry-picked with `-x`.
+
+**Added by the fork:** the sequence is translated by table number, so that
+IUPAC ambiguity codes are accepted with every built-in table and not only the
+standard one.
+
+**Left behind:** nothing.
 
 ### [#5436](https://github.com/biopython/biopython/pull/5436) — Michael Koksharov (LuciferaseMaster)
 
