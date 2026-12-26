@@ -17,6 +17,8 @@ import sys
 import threading
 import unittest
 
+import support
+
 try:
     from numpy import argsort
     from numpy import array
@@ -39,7 +41,11 @@ except ImportError:
         "C module Bio.PDB.kdtrees not compiled"
     ) from None
 
+from Bio.PDB.MMCIFParser import MMCIFParser
 from Bio.PDB.NeighborSearch import NeighborSearch
+from Bio.PDB.PDBParser import PDBParser
+
+PDB_DIR = support.DATA / "PDB"
 
 
 class NeighborTest(unittest.TestCase):
@@ -134,6 +140,86 @@ class NeighborTest(unittest.TestCase):
             hits = ns.search_all(radius, level)
             self.assertEqual(len(hits), len(expected))
             self.assertEqual({frozenset((id(a), id(b))) for a, b in hits}, expected)
+
+    def assertPairsOrdered(self, pairs):
+        self.assertTrue(pairs)
+        for first, second in pairs:
+            self.assertLess(first, second)
+
+    def test_search_all_smaller_entity_first(self):
+        """search_all puts the smaller entity first, whatever the atom order."""
+        structure = PDBParser(QUIET=True).get_structure("X", PDB_DIR / "1A8O.pdb")
+        atoms = list(structure.get_atoms())
+        expected = NeighborSearch(atoms).search_all(4.0, "R")
+        self.assertPairsOrdered(expected)
+        reversed_pairs = NeighborSearch(atoms[::-1]).search_all(4.0, "R")
+        self.assertPairsOrdered(reversed_pairs)
+        self.assertEqual(set(reversed_pairs), set(expected))
+
+    def test_search_all_without_parents(self):
+        """search_all accepts atoms and residues that have no parent."""
+        structure = PDBParser(QUIET=True).get_structure("X", PDB_DIR / "1A8O.pdb")
+        atoms = list(structure.get_atoms())
+        expected = len(NeighborSearch(atoms).search_all(4.0, "R"))
+        for residue in list(structure.get_residues()):
+            residue.detach_parent()
+        ns = NeighborSearch(atoms)
+        self.assertEqual(len(ns.search_all(4.0, "R")), expected)
+        for level in "CMS":
+            with self.subTest(level=level):
+                self.assertEqual(ns.search_all(4.0, level), [])
+        for atom in atoms:
+            atom.detach_parent()
+        for level in "RCMS":
+            with self.subTest(level=level, parent="none"):
+                self.assertEqual(ns.search_all(4.0, level), [])
+
+    def test_search_all_point_mutation(self):
+        """search_all counts the residues of a point mutation as one."""
+        structure = MMCIFParser(QUIET=True).get_structure("X", PDB_DIR / "3JQH.cif")
+        residues = structure[0]["A"].get_unpacked_list()
+        self.assertEqual([r.resname for r in residues if r.id[1] == 1], ["PRO", "SER"])
+        atoms = [atom for r in residues for atom in r.get_unpacked_list()]
+        ids = [
+            (first.id, second.id)
+            for first, second in NeighborSearch(atoms).search_all(5.0, "R")
+        ]
+        self.assertIn(1, {residue_id[1] for pair in ids for residue_id in pair})
+        self.assertEqual([pair for pair in ids if pair[0] == pair[1]], [])
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_search_all_structures_with_same_id(self):
+        """search_all tells apart separate structures with the same id."""
+        parser = PDBParser(QUIET=True)
+        one = parser.get_structure("X", PDB_DIR / "1A8O.pdb")
+        two = parser.get_structure("X", PDB_DIR / "1A8O.pdb")
+        within = len(NeighborSearch(list(one.get_atoms())).search_all(4.0, "R"))
+        for atom in two.get_atoms():
+            atom.coord = atom.coord + 1
+        ns = NeighborSearch(list(one.get_atoms()) + list(two.get_atoms()))
+        pairs = ns.search_all(4.0, "R")
+        self.assertEqual(len(pairs), len({(id(p1), id(p2)) for p1, p2 in pairs}))
+        owner = {id(r): s for s in (one, two) for r in s.get_residues()}
+        counts = {(a, b): 0 for a in (0, 1) for b in (0, 1)}
+        for p1, p2 in pairs:
+            counts[owner[id(p1)] is two, owner[id(p2)] is two] += 1
+        self.assertEqual(counts[0, 0], within)
+        self.assertEqual(counts[1, 1], within)
+        # Every residue is within 4 A of its own shifted copy
+        copies = [(p1, p2) for p1, p2 in pairs if p1 == p2]
+        self.assertEqual(len(copies), len(list(one.get_residues())))
+        for p1, p2 in copies:
+            self.assertIs(owner[id(p1)], one)
+            self.assertIs(owner[id(p2)], two)
+        for level, expected in (
+            ("C", (one[0]["A"], two[0]["A"])),
+            ("M", (one[0], two[0])),
+            ("S", (one, two)),
+        ):
+            with self.subTest(level=level):
+                ((p1, p2),) = ns.search_all(4.0, level)
+                self.assertIs(p1, expected[0])
+                self.assertIs(p2, expected[1])
 
 
 class KDTreeTest(unittest.TestCase):
