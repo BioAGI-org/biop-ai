@@ -2595,9 +2595,6 @@ on 2026-10-13 as a segfault or an abort; the other two were read.
 - `Bio/SeqIO/PdbIO.py` (`CifSeqresIterator`): the docstring says the
   sequences come from `_entity_poly_seq`; the code reads
   `_pdbx_poly_seq_scheme`. Upstream too. (PR #169)
-- `Bio/SeqIO/PdbIO.py`: `cif-seqres` labels DNA and RNA chains `protein`
-  and turns nucleotides into `X` (1LCD). It is known upstream as #3125, and
-  is a `TODO` in the code. (PR #169)
 - `Bio/SeqIO/PdbIO.py`: `cif-atom` cannot name chains by label id
   (upstream's draft #4928 adds `cif-atom-label`). Decide whether SeqIO
   needs a format name for that before the `cif-seqres` default switches.
