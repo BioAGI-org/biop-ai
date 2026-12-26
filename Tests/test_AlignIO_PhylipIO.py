@@ -117,6 +117,16 @@ class TestPhylipIO(unittest.TestCase):
         ):
             next(PhylipIterator(handle))
 
+    def test_bad_sequential_header(self):
+        """Zero or negative counts are an error, not an empty alignment."""
+        for header in ("-1 4", "0 4", "0 0", "1 -4", "1 0"):
+            with self.subTest(header=header):
+                handle = StringIO(f" {header}\nAlpha     ACGT\n")
+                with self.assertRaisesRegex(
+                    ValueError, "First line should have two positive integers"
+                ):
+                    list(SequentialPhylipIterator(handle))
+
     def test_write_read(self):
         path = support.DATA / "Phylip" / "six.dat"
         with open(path) as handle:
