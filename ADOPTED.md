@@ -46,6 +46,21 @@ pull request.
 
 Entries are listed newest first.
 
+### [#5493](https://github.com/biopython/biopython/pull/5493) — Krish Joshi (Supposeduck30)
+
+`ShrakeRupley` added up atom areas by looking atoms up under a cached
+`full_id`. That id is stale once a chain has been copied, renamed or moved, so
+totals could silently use the wrong atoms. Each atom's own value is now summed.
+The licence box is ticked.
+
+**Taken:** `215520db3`, cherry-picked with `-x`.
+
+**Added by the fork:** nothing in the code. The import block of the test file
+was merged by hand.
+
+**Left behind:** the commit with only the `NEWS.rst` and `CONTRIB.rst` lines,
+which are written again here.
+
 ### [#5483](https://github.com/biopython/biopython/pull/5483) — xingaobio
 
 `Tm_NN` and `Tm_GC` failed with an `IndexError` or `ZeroDivisionError` on an
