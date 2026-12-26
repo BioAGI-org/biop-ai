@@ -419,8 +419,9 @@ class PdbAtomIterator(SequenceIterator):
 
         Where residues are missing from the structure, as indicated by
         residue numbering, the sequence is filled in with 'X' characters (or
-        'N' for DNA and RNA) to match the size of the missing region, and  None is included as the
-        corresponding entry in the list record.annotations["residues"].
+        'N' for DNA and RNA) to match the size of the missing region, and None
+        is included as the corresponding entry in the list
+        record.annotations["residues"].
 
         This function uses the Bio.PDB module to do most of the hard work. The
         annotation information could be improved but this extra parsing should
@@ -717,8 +718,9 @@ class CifAtomIterator(SequenceIterator):
 
         Where residues are missing from the structure, as indicated by
         residue numbering, the sequence is filled in with 'X' characters (or
-        'N' for DNA and RNA) to match the size of the missing region, and  None is included as the
-        corresponding entry in the list record.annotations["residues"].
+        'N' for DNA and RNA) to match the size of the missing region, and None
+        is included as the corresponding entry in the list
+        record.annotations["residues"].
         A chain whose residue numbering leaves more than 100,000 residues
         missing raises ValueError.
 
