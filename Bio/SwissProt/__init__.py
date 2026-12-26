@@ -289,134 +289,111 @@ def _open(source):
         return io.TextIOWrapper(handle, encoding="ASCII")
 
 
+_REF_KEYS = frozenset(("RP", "RC", "RX", "RL", "RA", "RG", "RT"))
+
+
+def _finalize_record(record, sequence_lines):
+    _read_gn(record)
+    # Join multiline data into one string
+    record.description = " ".join(record.description)
+    record.organism = " ".join(record.organism)
+    record.organelle = record.organelle.rstrip()
+    for reference in record.references:
+        reference.authors = " ".join(reference.authors).rstrip(";")
+        if reference.title:
+            title = reference.title[0]
+            for fragment in reference.title[1:]:
+                if not title.endswith("-"):
+                    title += " "
+                title += fragment
+            title = title.rstrip(";")
+            if title.startswith('"') and title.endswith('"'):
+                title = title[1:-1]  # remove quotes
+        else:
+            title = ""
+        reference.title = title
+        reference.location = " ".join(reference.location)
+    record.sequence = "".join(sequence_lines)
+    return record
+
+
+def _read_ac(record, line, value):
+    record.accessions.extend(value.rstrip(";").split("; "))
+
+
+def _read_de(record, line, value):
+    record.description.append(value.strip())
+
+
+def _read_gn_line(record, line, value):
+    if value == "and":
+        record.gene_name.append("")
+    else:
+        if not record.gene_name:
+            record.gene_name.append("")
+        record.gene_name[-1] += value + " "
+
+
+def _read_os(record, line, value):
+    record.organism.append(value)
+
+
+def _read_og(record, line, value):
+    record.organelle += line[5:]
+
+
+def _read_oc(record, line, value):
+    record.organism_classification.extend(value.rstrip(";.").split("; "))
+
+
+def _read_rn_line(record, line, value):
+    reference = Reference()
+    _read_rn(reference, value)
+    record.references.append(reference)
+
+
+def _read_sq(record, line, value):
+    cols = value.split()
+    if len(cols) != 7:
+        raise SwissProtParserError(
+            f"Expected 7 fields in SQ line, found {len(cols)}: {line.rstrip()!r}",
+            line=line,
+        )
+    record.seqinfo = int(cols[1]), int(cols[3]), cols[5]
+
+
 def _read(handle):
-    record = None
     unread = ""
     line = handle.readline()
     if not line:
-        return record
+        return None
     key, value = line[:2], line[5:].rstrip()
     if key != "ID":
         raise SwissProtParserError("Failed to find ID in first line", line=line)
     record = Record()
     _read_id(record, line)
-    _sequence_lines = []
+    sequence_lines = []
     for line in handle:
         key, value = line[:2], line[5:].rstrip()
         if unread:
             value = unread + " " + value
             unread = ""
-        if key in ("RP", "RC", "RX", "RL", "RA", "RG", "RT") and not record.references:
+        if key in _REF_KEYS and not record.references:
             raise SwissProtParserError(f"{key} line before any RN line", line=line)
-        if key == "AC":
-            accessions = value.rstrip(";").split("; ")
-            record.accessions.extend(accessions)
-        elif key == "DT":
-            _read_dt(record, line)
-        elif key == "DE":
-            record.description.append(value.strip())
-        elif key == "GN":
-            if value == "and":
-                record.gene_name.append("")
-            else:
-                if len(record.gene_name) == 0:
-                    record.gene_name.append("")
-                record.gene_name[-1] += value + " "
-        elif key == "OS":
-            record.organism.append(value)
-        elif key == "OG":
-            record.organelle += line[5:]
-        elif key == "OC":
-            cols = value.rstrip(";.").split("; ")
-            record.organism_classification.extend(cols)
-        elif key == "OX":
-            _read_ox(record, line)
-        elif key == "OH":
-            _read_oh(record, line)
-        elif key == "RN":
-            reference = Reference()
-            _read_rn(reference, value)
-            record.references.append(reference)
-        elif key == "RP":
-            record.references[-1].positions.append(value)
-        elif key == "RC":
-            reference = record.references[-1]
-            unread = _read_rc(reference, value)
-        elif key == "RX":
-            reference = record.references[-1]
-            _read_rx(reference, value)
-        elif key == "RL":
-            reference = record.references[-1]
-            reference.location.append(value)
-        # In UniProt release 1.12 of 6/21/04, there is a new RG
-        # (Reference Group) line, which references a group instead of
-        # an author.  Each block must have at least 1 RA or RG line.
-        elif key == "RA":
-            reference = record.references[-1]
-            reference.authors.append(value)
-        elif key == "RG":
-            reference = record.references[-1]
-            reference.authors.append(value)
-        elif key == "RT":
-            reference = record.references[-1]
-            reference.title.append(value)
-        elif key == "CC":
-            _read_cc(record, line)
-        elif key == "DR":
-            _read_dr(record, value)
-        elif key == "PE":
-            _read_pe(record, value)
-        elif key == "KW":
-            _read_kw(record, value)
-        elif key == "FT":
-            _read_ft(record, line)
-        elif key == "SQ":
-            cols = value.split()
-            if len(cols) != 7:
-                raise SwissProtParserError(
-                    f"Expected 7 fields in SQ line, found {len(cols)}: {line.rstrip()!r}",
-                    line=line,
-                )
-            # Do more checking here?
-            record.seqinfo = int(cols[1]), int(cols[3]), cols[5]
-        elif key == "  ":
-            _sequence_lines.append(value.replace(" ", "").rstrip())
+        if key == "  ":
+            sequence_lines.append(value.replace(" ", "").rstrip())
         elif key == "//":
-            _read_gn(record)
-            # Join multiline data into one string
-            record.description = " ".join(record.description)
-            record.organism = " ".join(record.organism)
-            record.organelle = record.organelle.rstrip()
-            for reference in record.references:
-                reference.authors = " ".join(reference.authors).rstrip(";")
-                if reference.title:
-                    title = reference.title[0]
-                    for fragment in reference.title[1:]:
-                        if not title.endswith("-"):
-                            title += " "
-                        title += fragment
-                    title = title.rstrip(";")
-                    if title.startswith('"') and title.endswith('"'):
-                        title = title[1:-1]  # remove quotes
-                else:
-                    title = ""
-                reference.title = title
-                reference.location = " ".join(reference.location)
-            record.sequence = "".join(_sequence_lines)
-            return record
+            return _finalize_record(record, sequence_lines)
+        elif key == "RC":
+            unread = _read_rc(record.references[-1], value)
         elif key == "**":
-            # Do this one last, as it will almost never occur.
-            # See Bug 2353, some files from the EBI have extra lines
-            # starting "**" (two asterisks/stars).  They appear
-            # to be unofficial automated annotations. e.g.
-            # **
-            # **   #################    INTERNAL SECTION    ##################
-            # **HA SAM; Annotated by PicoHamap 1.88; MF_01138.1; 09-NOV-2003.
+            # Bug 2353: unofficial automated annotations from EBI
             pass
+        elif key in _LINE_HANDLERS:
+            _LINE_HANDLERS[key](record, line, value)
         else:
             raise SwissProtParserError(f"Unknown keyword {key!r} found", line=line)
-    if record:
-        raise ValueError("Unexpected end of stream.")
+    raise ValueError("Unexpected end of stream.")
 
 
 def _read_gn(record):
@@ -472,107 +449,73 @@ def _read_id(record, line):
         raise SwissProtParserError(message, line=line)
 
 
+_OLD_DT_ATTRS = (
+    ("CREATED", "created"),
+    ("LAST SEQUENCE UPDATE", "sequence_update"),
+    ("LAST ANNOTATION UPDATE", "annotation_update"),
+)
+_NEW_DT_ATTRS = (
+    ("INTEGRATED INTO", "created"),
+    ("SEQUENCE VERSION", "sequence_update"),
+    ("ENTRY VERSION", "annotation_update"),
+)
+
+
+def _match_dt_attr(uprline, mapping):
+    for marker, attr in mapping:
+        if marker in uprline:
+            return attr
+    return None
+
+
+def _read_dt_old(record, line, uprline, cols, attr):
+    # Old style DT line, e.g.:
+    # DT   01-FEB-1995 (Rel. 31, Created)
+    # DT   08-JAN-2002 (IPI Human rel. 2.3, Created)
+    uprcols = uprline.split()
+    rel_index = -1
+    for index, token in enumerate(uprcols):
+        if "REL." in token:
+            rel_index = index
+    if rel_index < 0:
+        raise SwissProtParserError(
+            f"Could not find Rel. in DT line {line.rstrip()!r}", line=line
+        )
+    str_version = cols[rel_index + 1].rstrip(",")
+    if str_version == "":
+        version = 0
+    elif "." in str_version:
+        version = str_version
+    else:
+        version = int(str_version)
+    setattr(record, attr, (cols[0], version))
+
+
+def _read_dt_new(record, line, cols, attr):
+    # New style DT line (UniProtKB release 7.0+), e.g.:
+    # DT   01-JAN-1998, integrated into UniProtKB/Swiss-Prot.
+    # DT   15-OCT-2001, sequence version 3.
+    # DT   01-APR-2004, entry version 14.
+    version = 0
+    for s in cols[-1].split("."):
+        if s.isdigit():
+            version = int(s)
+    setattr(record, attr, (cols[0].rstrip(","), version))
+
+
 def _read_dt(record, line):
     value = line[5:]
     uprline = value.upper()
     cols = value.rstrip().split()
-    if (
-        "CREATED" in uprline
-        or "LAST SEQUENCE UPDATE" in uprline
-        or "LAST ANNOTATION UPDATE" in uprline
-    ):
-        # Old style DT line
-        # =================
-        # e.g.
-        # DT   01-FEB-1995 (Rel. 31, Created)
-        # DT   01-FEB-1995 (Rel. 31, Last sequence update)
-        # DT   01-OCT-2000 (Rel. 40, Last annotation update)
-        #
-        # or:
-        # DT   08-JAN-2002 (IPI Human rel. 2.3, Created)
-        # ...
-
-        # find where the version information will be located
-        # This is needed for when you have cases like IPI where
-        # the release version is in a different spot:
-        # DT   08-JAN-2002 (IPI Human rel. 2.3, Created)
-        uprcols = uprline.split()
-        rel_index = -1
-        for index in range(len(uprcols)):
-            if "REL." in uprcols[index]:
-                rel_index = index
-        if rel_index < 0:
-            raise SwissProtParserError(
-                f"Could not find Rel. in DT line {line.rstrip()!r}", line=line
-            )
-        version_index = rel_index + 1
-        # get the version information
-        str_version = cols[version_index].rstrip(",")
-        # no version number
-        if str_version == "":
-            version = 0
-        # dot versioned
-        elif "." in str_version:
-            version = str_version
-        # integer versioned
-        else:
-            version = int(str_version)
-        date = cols[0]
-
-        if "CREATED" in uprline:
-            record.created = date, version
-        elif "LAST SEQUENCE UPDATE" in uprline:
-            record.sequence_update = date, version
-        elif "LAST ANNOTATION UPDATE" in uprline:
-            record.annotation_update = date, version
-        else:
-            raise SwissProtParserError("Unrecognised DT (DaTe) line", line=line)
-    elif (
-        "INTEGRATED INTO" in uprline
-        or "SEQUENCE VERSION" in uprline
-        or "ENTRY VERSION" in uprline
-    ):
-        # New style DT line
-        # =================
-        # As of UniProt Knowledgebase release 7.0 (including
-        # Swiss-Prot release 49.0 and TrEMBL release 32.0) the
-        # format of the DT lines and the version information
-        # in them was changed - the release number was dropped.
-        #
-        # For more information see bug 1948 and
-        # http://ca.expasy.org/sprot/relnotes/sp_news.html#rel7.0
-        #
-        # e.g.
-        # DT   01-JAN-1998, integrated into UniProtKB/Swiss-Prot.
-        # DT   15-OCT-2001, sequence version 3.
-        # DT   01-APR-2004, entry version 14.
-        #
-        # This is a new style DT line...
-
-        # The date should be in string cols[1]
-        # Get the version number if there is one.
-        # For the three DT lines above: 0, 3, 14
-        try:
-            version = 0
-            for s in cols[-1].split("."):
-                if s.isdigit():
-                    version = int(s)
-        except ValueError:
-            version = 0
-        date = cols[0].rstrip(",")
-
-        # Reuse the historical property names, even though
-        # the meaning has changed slightly:
-        if "INTEGRATED" in uprline:
-            record.created = date, version
-        elif "SEQUENCE VERSION" in uprline:
-            record.sequence_update = date, version
-        elif "ENTRY VERSION" in uprline:
-            record.annotation_update = date, version
-        else:
-            raise SwissProtParserError("Unrecognised DT (DaTe) line", line=line)
-    else:
-        raise SwissProtParserError("Failed to parse DT (DaTe) line", line=line)
+    attr = _match_dt_attr(uprline, _OLD_DT_ATTRS)
+    if attr is not None:
+        _read_dt_old(record, line, uprline, cols, attr)
+        return
+    attr = _match_dt_attr(uprline, _NEW_DT_ATTRS)
+    if attr is not None:
+        _read_dt_new(record, line, cols, attr)
+        return
+    raise SwissProtParserError("Failed to parse DT (DaTe) line", line=line)
 
 
 def _read_ox(record, line):
@@ -690,7 +633,6 @@ def _read_rx(reference, value):
             if len(x) != 2 or x == ("DOI", "DOI"):
                 warn = True
                 break
-            assert len(x) == 2, f"I don't understand RX line {value}"
             reference.references.append((x[0], x[1].rstrip(";")))
     # otherwise we assume we have the type 'RX   MEDLINE; 85132727.'
     else:
@@ -762,128 +704,119 @@ def _read_kw(record, value):
         record.keywords.append(val.strip())
 
 
+def _clean_varseq_description(description):
+    """Remove unwanted line-wrap spaces in VARSPLIC/VAR_SEQ descriptions."""
+    try:
+        first_seq, second_seq = description.split(" -> ")
+    except ValueError:
+        return description
+    extra_info = ""
+    extra_info_pos = second_seq.find(" (")
+    if extra_info_pos != -1:
+        extra_info = second_seq[extra_info_pos:]
+        second_seq = second_seq[:extra_info_pos]
+    return f"{first_seq.replace(' ', '')} -> {second_seq.replace(' ', '')}{extra_info}"
+
+
+def _read_ft_start(record, line, name):
+    if line[13:21] == "        ":  # new-style FT line
+        location = line[21:80].rstrip()
+        isoform_id, _, location = location.rpartition(":")
+        isoform_id = isoform_id or None
+        from_res, _, to_res = location.partition("..")
+        qualifiers = {}
+    else:  # old-style FT line
+        from_res = line[14:20].lstrip()
+        to_res = line[21:27].lstrip()
+        isoform_id = None
+        qualifiers = {"description": line[34:75].rstrip()}
+    from_pos = Position.fromstring(from_res, -1)
+    to_pos = from_pos + 1 if to_res == "" else Position.fromstring(to_res)
+    location = SimpleLocation(from_pos, to_pos, ref=isoform_id)
+    record.features.append(
+        FeatureTable(location=location, type=name, id=None, qualifiers=qualifiers)
+    )
+
+
+def _read_ft_old_continuation(feature, line):
+    description = line[34:75].rstrip()
+    if description.startswith("/FTId="):
+        feature.id = description[6:].rstrip(".")
+        return
+    old_description = feature.qualifiers["description"]
+    sep = "" if old_description.endswith("-") else " "
+    description = f"{old_description}{sep}{description}"
+    if feature.type in ("VARSPLIC", "VAR_SEQ"):
+        description = _clean_varseq_description(description)
+    feature.qualifiers["description"] = description
+
+
+def _read_ft_new_continuation(feature, line):
+    value = line[21:].rstrip()
+    match = re.match(r"^/([a-z_]+)=", value)
+    if match:
+        qualifier_type = match.group(1)
+        value = value[len(match.group(0)) :]
+        if not value.startswith('"'):
+            raise ValueError("Missing starting quote in feature")
+        if qualifier_type == "id":
+            if not value.endswith('"'):
+                raise ValueError("Missing closing quote for id")
+            feature.id = value[1:-1]
+            return
+        value = value[1:-1] if value.endswith('"') else value[1:]
+        if qualifier_type in feature.qualifiers:
+            raise ValueError(
+                f"Feature qualifier {qualifier_type!r} already exists for feature"
+            )
+        feature.qualifiers[qualifier_type] = value
+        return
+    key = next(reversed(feature.qualifiers))
+    description = value.rstrip('"')
+    old_description = feature.qualifiers[key]
+    sep = "" if (key == "evidence" or old_description.endswith("-")) else " "
+    description = f"{old_description}{sep}{description}"
+    if feature.type == "VAR_SEQ":
+        description = _clean_varseq_description(description)
+    feature.qualifiers[key] = description
+
+
 def _read_ft(record, line):
     name = line[5:13].rstrip()
     if name:
-        if line[13:21] == "        ":  # new-style FT line
-            location = line[21:80].rstrip()
-            try:
-                isoform_id, location = location.split(":")
-            except ValueError:
-                isoform_id = None
-            try:
-                from_res, to_res = location.split("..")
-            except ValueError:
-                from_res = location
-                to_res = ""
-            qualifiers = {}
-        else:  # old-style FT line
-            from_res = line[14:20].lstrip()
-            to_res = line[21:27].lstrip()
-            isoform_id = None
-            description = line[34:75].rstrip()
-            qualifiers = {"description": description}
-        from_res = Position.fromstring(from_res, -1)
-        if to_res == "":
-            to_res = from_res + 1
-        else:
-            to_res = Position.fromstring(to_res)
-        location = SimpleLocation(from_res, to_res, ref=isoform_id)
-        feature = FeatureTable(
-            location=location, type=name, id=None, qualifiers=qualifiers
-        )
-        record.features.append(feature)
+        _read_ft_start(record, line, name)
         return
-    # this line is a continuation of the previous feature
     feature = record.features[-1]
     if line[5:34] == "                             ":  # old-style FT line
-        description = line[34:75].rstrip()
-        if description.startswith("/FTId="):
-            # store the FTId as the feature ID
-            feature.id = description[6:].rstrip(".")
-            return
-        # this line is a continuation of the description of the previous feature
-        old_description = feature.qualifiers["description"]
-        if old_description.endswith("-"):
-            description = f"{old_description}{description}"
-        else:
-            description = f"{old_description} {description}"
-
-        if feature.type in ("VARSPLIC", "VAR_SEQ"):  # special case
-            # Remove unwanted spaces in sequences.
-            # During line carryover, the sequences in VARSPLIC/VAR_SEQ can get
-            # mangled with unwanted spaces like:
-            # 'DISSTKLQALPSHGLESIQT -> PCRATGWSPFRRSSPC LPTH'
-            # We want to check for this case and correct it as it happens.
-            try:
-                first_seq, second_seq = description.split(" -> ")
-            except ValueError:
-                pass
-            else:
-                extra_info = ""
-                # we might have more information at the end of the
-                # second sequence, which should be in parenthesis
-                extra_info_pos = second_seq.find(" (")
-                if extra_info_pos != -1:
-                    extra_info = second_seq[extra_info_pos:]
-                    second_seq = second_seq[:extra_info_pos]
-                # now clean spaces out of the first and second string
-                first_seq = first_seq.replace(" ", "")
-                second_seq = second_seq.replace(" ", "")
-                # reassemble the description
-                description = first_seq + " -> " + second_seq + extra_info
-        feature.qualifiers["description"] = description
+        _read_ft_old_continuation(feature, line)
     else:  # new-style FT line
-        value = line[21:].rstrip()
-        match = re.match(r"^/([a-z_]+)=", value)
-        if match:
-            qualifier_type = match.group(1)
-            value = value[len(match.group(0)) :]
-            if not value.startswith('"'):
-                raise ValueError("Missing starting quote in feature")
-            if qualifier_type == "id":
-                if not value.endswith('"'):
-                    raise ValueError("Missing closing quote for id")
-                feature.id = value[1:-1]
-            else:
-                if value.endswith('"'):
-                    value = value[1:-1]
-                else:  # continues on the next line
-                    value = value[1:]
-                if qualifier_type in feature.qualifiers:
-                    raise ValueError(
-                        f"Feature qualifier {qualifier_type!r} already exists for feature"
-                    )
-                feature.qualifiers[qualifier_type] = value
-            return
-        # this line is a continuation of the description of the previous feature
-        keys = list(feature.qualifiers.keys())
-        key = keys[-1]
-        description = value.rstrip('"')
-        old_description = feature.qualifiers[key]
-        if key == "evidence" or old_description.endswith("-"):
-            description = f"{old_description}{description}"
-        else:
-            description = f"{old_description} {description}"
-        if feature.type == "VAR_SEQ":  # see VARSPLIC above
-            try:
-                first_seq, second_seq = description.split(" -> ")
-            except ValueError:
-                pass
-            else:
-                extra_info = ""
-                # we might have more information at the end of the
-                # second sequence, which should be in parenthesis
-                extra_info_pos = second_seq.find(" (")
-                if extra_info_pos != -1:
-                    extra_info = second_seq[extra_info_pos:]
-                    second_seq = second_seq[:extra_info_pos]
-                # now clean spaces out of the first and second string
-                first_seq = first_seq.replace(" ", "")
-                second_seq = second_seq.replace(" ", "")
-                # reassemble the description
-                description = first_seq + " -> " + second_seq + extra_info
-        feature.qualifiers[key] = description
+        _read_ft_new_continuation(feature, line)
+
+
+_LINE_HANDLERS = {
+    "AC": _read_ac,
+    "DT": lambda record, line, value: _read_dt(record, line),
+    "DE": _read_de,
+    "GN": _read_gn_line,
+    "OS": _read_os,
+    "OG": _read_og,
+    "OC": _read_oc,
+    "OX": lambda record, line, value: _read_ox(record, line),
+    "OH": lambda record, line, value: _read_oh(record, line),
+    "RN": _read_rn_line,
+    "RP": lambda record, line, value: record.references[-1].positions.append(value),
+    "RX": lambda record, line, value: _read_rx(record.references[-1], value),
+    "RL": lambda record, line, value: record.references[-1].location.append(value),
+    "RA": lambda record, line, value: record.references[-1].authors.append(value),
+    "RG": lambda record, line, value: record.references[-1].authors.append(value),
+    "RT": lambda record, line, value: record.references[-1].title.append(value),
+    "CC": lambda record, line, value: _read_cc(record, line),
+    "DR": lambda record, line, value: _read_dr(record, value),
+    "PE": lambda record, line, value: _read_pe(record, value),
+    "KW": lambda record, line, value: _read_kw(record, value),
+    "FT": lambda record, line, value: _read_ft(record, line),
+    "SQ": _read_sq,
+}
 
 
 if __name__ == "__main__":

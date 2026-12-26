@@ -93,6 +93,12 @@ class TestPhenoMicro(unittest.TestCase):
         )
         self.assertRaises(TypeError, phenotype.phen_micro.PlateRecord, "test", 1)
 
+    def test_column_labels(self):
+        """A single-column slice matches the whole label, including padding."""
+        wells = [phenotype.phen_micro.WellRecord(key) for key in ("A01", "A1")]
+        plate = phenotype.phen_micro.PlateRecord("test", wells)
+        self.assertEqual([well.id for well in plate[:, 1]], ["A1"])
+
     def test_PlateRecord(self):
         """Test basic functionalities of PlateRecord objects."""
         with open(SMALL_JSON_PLATE) as handle:

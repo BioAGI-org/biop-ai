@@ -552,6 +552,12 @@ class TmNNTests(unittest.TestCase):
         "ATGC",
     ]
 
+    def test_unused_initiation_parameter(self):
+        """A custom table may omit a terminal penalty that does not apply."""
+        table = mt.DNA_NN3.copy()
+        del table["init_5T/A"]
+        self.assertEqual(mt.Tm_NN("ACGAACGG", nn_table=table), mt.Tm_NN("ACGAACGG"))
+
     def test_perfect_match_against_reference(self):
         """A perfectly matched duplex agrees with the NN model summation."""
         for table_name in ("DNA_NN1", "DNA_NN2", "DNA_NN3", "DNA_NN4"):
