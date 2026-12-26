@@ -14053,6 +14053,15 @@ AlignmentCounts object with
 
 
 class TestAlign_writing(unittest.TestCase):
+    def test_short_quality(self):
+        """A missing quality character raises the original indexing error."""
+        path = support.DATA / "MAF" / "ucsc_test.maf"
+        with Align.parse(path, "maf") as alignments:
+            alignment = next(alignments)
+        alignment.sequences[0].annotations["quality"] = "9"
+        with self.assertRaises(IndexError):
+            format(alignment, "maf")
+
     def test_writing_ucsc_test(self):
         """Test reading and writing ucsc_test.maf."""
         path = support.DATA / "MAF" / "ucsc_test.maf"

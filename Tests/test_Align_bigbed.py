@@ -8062,6 +8062,21 @@ class TestAlign_undeclared_fields(unittest.TestCase):
             list(Align.parse(BytesIO(data), "bigbed"))
 
 
+class TestDuplicateTargets(unittest.TestCase):
+    def test_first_target_size(self):
+        """The first matching target determines the chromosome size."""
+        targets = [SeqRecord(Seq(None, length=n), id="chr1") for n in (40, 30)]
+        query = SeqRecord(Seq("ACGTA"), id="query")
+        hit = Align.Alignment([targets[0], query], np.array([[30, 35], [0, 5]]))
+        hits = Alignments([hit])
+        hits.targets = targets
+        with tempfile.TemporaryFile() as stream:
+            Align.write(hits, stream, "bigbed", bedN=4)
+            stream.seek(0)
+            with Align.parse(stream, "bigbed") as records:
+                self.assertEqual(len(next(records).target), 40)
+
+
 class TestAlign_no_alignments(unittest.TestCase):
     """Writing and reading a bigBed file without alignments."""
 
