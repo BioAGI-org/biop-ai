@@ -25,24 +25,18 @@ def _get_structure(entity):
     return entity if isinstance(entity, Structure) else None
 
 
-def _find_namesakes(entities):
-    """Find separate Structure objects that share an id (PRIVATE).
+def _number_structures(entities):
+    """Number the separate Structure objects holding the entities (PRIVATE).
 
-    Returns a dictionary from id(structure) to (structure id, number), where
-    the numbers follow the order of the entities. Structures whose id is
-    unique are left out, so the dictionary is usually empty.
+    Returns a dictionary from id(structure) to its number, in order of first
+    appearance, or an empty dictionary if there are fewer than two structures.
     """
-    structures = {}
+    numbers = {}
     for entity in entities:
         structure = _get_structure(entity)
         if structure is not None:
-            structures[id(structure)] = structure
-    names = [structure.id for structure in structures.values()]
-    return {
-        key: (structure.id, number)
-        for number, (key, structure) in enumerate(structures.items())
-        if names.count(structure.id) > 1
-    }
+            numbers.setdefault(id(structure), len(numbers))
+    return numbers if len(numbers) > 1 else {}
 
 
 class NeighborSearch:
@@ -115,23 +109,24 @@ class NeighborSearch:
         first.sort()
         return [(parents[i], parents[j]) for i, j in p[first].tolist()], parents
 
-    def _get_unique_pairs(self, pair_list, namesakes):
+    def _get_unique_pairs(self, pair_list, numbers):
         """Order the entities in each pair and remove duplicates (PRIVATE).
 
         Entities are compared by their ids, not by identity, so the residues
-        of a point mutation count as one. The exception is entities from
-        separate structures with the same id, as given by _find_namesakes.
+        of a point mutation count as one. That comparison ignores which
+        structure an entity is in, so entities from separate structures are
+        told apart by the numbers given by _number_structures.
         """
-        if not namesakes:
+        if not numbers:
             return uniqueify(
                 (p1, p2) if p1 < p2 else (p2, p1) for p1, p2 in pair_list if p1 != p2
             )
         unique_pairs = {}
         for p1, p2 in pair_list:
-            s1 = namesakes.get(id(_get_structure(p1)))
-            s2 = namesakes.get(id(_get_structure(p2)))
+            s1 = numbers.get(id(_get_structure(p1)))
+            s2 = numbers.get(id(_get_structure(p2)))
             if p1 == p2:
-                if s1 is None or s2 is None or s1[0] != s2[0] or s1 == s2:
+                if s1 is None or s2 is None or s1 == s2:
                     continue
                 # Equal ids, so order by which structure came first
                 swap = s1 > s2
@@ -185,7 +180,9 @@ class NeighborSearch:
         first. Entities are compared by their ids, so pairs of entities with
         the same id are left out. This includes the residues of a point
         mutation, which are alternatives to each other. Entities from
-        separate Structure objects sharing one structure id are told apart.
+        separate Structure objects are always told apart, whatever their
+        ids; if these are equal, the structure first in the atom list comes
+        first.
 
         """
         if level not in entity_levels:
@@ -198,10 +195,10 @@ class NeighborSearch:
             return [(atom_list[n.index1], atom_list[n.index2]) for n in neighbors]
 
         pair_list, residues = self._get_unique_residue_pairs(neighbors)
-        namesakes = _find_namesakes(residues)
-        pair_list = self._get_unique_pairs(pair_list, namesakes)
+        numbers = _number_structures(residues)
+        pair_list = self._get_unique_pairs(pair_list, numbers)
         for _ in range(entity_levels.index("R"), entity_levels.index(level)):
             pair_list = self._get_unique_pairs(
-                [(p1.get_parent(), p2.get_parent()) for p1, p2 in pair_list], namesakes
+                [(p1.get_parent(), p2.get_parent()) for p1, p2 in pair_list], numbers
             )
         return pair_list
