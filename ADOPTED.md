@@ -103,6 +103,24 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5434](https://github.com/biopython/biopython/pull/5434) — Kaustav Paul (Kaustav5505g)
+
+Many NumPy functions raised a confusing `ValueError` on a substitution matrix.
+The licence box is ticked.
+
+**Taken:** `c08254cc5`, `49930b003`, `fe4920608`, `41dd3ca9c` and `db31ed963`,
+cherry-picked with `-x`.
+
+**Added by the fork:** as written, the pull request left some results as an
+`Array` without an alphabet, which could not be printed, and a one-row slice
+kept the full alphabet, so a letter lookup on it gave the wrong score. A result
+now stays an `Array` only if every axis has one entry per letter; a vector
+turned into one row or column keeps its alphabet.
+
+**Left behind:** the change to `_arraycore.c`, which had no effect because
+`Array` overrides that method. Reordering a matrix by position (`m[::-1]`,
+`np.sort`) still does not reorder its letters, as before; the Tutorial says to
+use `select()`.
 
 ### [#5425](https://github.com/biopython/biopython/pull/5425) — Aljaž Krašna (AljazKras)
 
