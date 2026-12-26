@@ -103,6 +103,20 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5478](https://github.com/biopython/biopython/pull/5478) — Metin Kaan Temizer (kaans13)
+
+`Bio.UniProt.search` results applied slices to a partly filled cache, so slices
+with negative bounds returned the wrong entries. Indices are now resolved
+against the full length before the needed pages are fetched. The licence box is
+ticked.
+
+**Taken:** `c3041a0ff`, cherry-picked with `-x`.
+
+**Added by the fork:** the pull request's tests are merged into the fork's
+existing file of the same name.
+
+**Left behind:** nothing. The fork keeps its own `ValueError` when UniProt
+sends fewer results than it reported.
 
 ### [#5424](https://github.com/biopython/biopython/pull/5424) — semihakozann-cell
 
