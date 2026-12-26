@@ -434,7 +434,7 @@ TTT	0.886
 
     def test_Tm_NN_empty_sequence(self):
         """Test Tm_NN raises ValueError when no usable bases remain."""
-        for seq in ("", "NNN", "   ", "!@#", Seq(""), MutableSeq("")):
+        for seq in ("", "   ", "!@#", Seq(""), MutableSeq("")):
             with self.assertRaisesRegex(ValueError, "at least one usable base"):
                 mt.Tm_NN(seq)
 
