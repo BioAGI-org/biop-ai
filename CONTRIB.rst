@@ -41,6 +41,7 @@ https://biopython.org
 - Alex Crocker <alex.w.crocker at gmail>
 - Alex Morehead <https://github.com/amorehead>
 - Alexander Decurnou <https://github.com/adcrn>
+- Aljaž Krašna <https://github.com/AljazKras>
 - Allis Tauri <https://github.com/allista>
 - Alona Levy-Jurgenson <https://github.com/alonalj>
 - Amir Livneh <https://github.com/amirlivneh>

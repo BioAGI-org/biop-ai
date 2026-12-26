@@ -79,6 +79,12 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+``NeighborSearch.search_all`` in ``Bio.PDB`` is about three times faster at
+residue and chain level on large structures. It also no longer drops pairs
+between two different structures: searching atoms from several structures used
+to lose pairs of residues with the same model, chain and residue number, so
+such a search can now return more pairs. By Aljaž Krašna
+(biopython/biopython#5425), with fixes here.
 
 ``Bio.SeqIO`` reads DNA and RNA chains in the ``pdb-seqres``, ``pdb-atom``,
 ``cif-seqres`` and ``cif-atom`` formats, with the right ``molecule_type``. They
