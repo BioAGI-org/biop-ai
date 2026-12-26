@@ -228,6 +228,7 @@ https://biopython.org
 - Jose Blanca <https://github.com/JoseBlanca>
 - Josha Inglis <https://github.com/joshainglis>
 - Joshua Meyers <https://github.com/JoshuaMeyers>
+- Joshua Pinckard <https://github.com/JoshuaPinckard>
 - João D Ferreira <https://github.com/jdferreira>
 - João Rodrigues <https://github.com/joaorodrigues>
 - João Vitor F Cavalcante <https://github.com/jvfe>
