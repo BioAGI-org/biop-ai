@@ -103,6 +103,19 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5455](https://github.com/biopython/biopython/pull/5455) — Joshua Pinckard (JoshuaPinckard)
+
+Tests that a feature crossing the origin of a circular genome is drawn by
+GenomeDiagram as two pieces, in linear and circular diagrams. Tests only, for
+upstream issue [#1096](https://github.com/biopython/biopython/issues/1096). The
+licence box is ticked.
+
+**Taken:** `0b5aef0d3`, cherry-picked with `-x`.
+
+**Added by the fork:** the test writes its two PDF files through
+`support.DATA`.
+
+**Left behind:** nothing.
 
 ### [#5394](https://github.com/biopython/biopython/pull/5394) — Lim Jooyoung (mmporong)
 
