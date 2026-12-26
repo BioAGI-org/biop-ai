@@ -103,6 +103,20 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5425](https://github.com/biopython/biopython/pull/5425) — Aljaž Krašna (AljazKras)
+
+`search_all` finds the unique pairs of parents with NumPy rather than a Python
+loop. The licence box is ticked.
+
+**Taken:** `452b23db2`, cherry-picked with `-x`.
+
+**Added by the fork:** as written, the order inside each pair changed, atoms
+without a parent raised an error, and alternative residues at one position were
+reported as neighbours of each other. Results within one structure are now the
+same as before, checked on 4245 cases from 30 files. Pairs between separate
+structures are kept, whatever the structures are called.
+
+**Left behind:** the commit with only a `NEWS.rst` entry.
 
 ### [#5473](https://github.com/biopython/biopython/pull/5473) — Kaustav Paul (Kaustav5505g)
 
