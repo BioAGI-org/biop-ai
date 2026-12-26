@@ -374,6 +374,10 @@ class AlignmentWriter(bigbed.AlignmentWriter):
                                     misMatches += 1
                     tStart = tEnd
                     qStart = qEnd
+            if bigbed._is_point(coordinates):
+                # Keep one query start for the zero-width BED block.
+                qStarts.append(coordinates[1, 0])
+                qCount = 0
             tStarts = np.array(tStarts)
             qStarts = np.array(qStarts)
             blockSizes = np.array(blockSizes)
