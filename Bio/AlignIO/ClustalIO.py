@@ -90,6 +90,175 @@ class ClustalWriter(SequentialAlignmentWriter):
         self.handle.write(output + "\n")
 
 
+# Whitelisted headers we know about
+_KNOWN_HEADERS = (
+    "CLUSTAL",
+    "CLUSTALW",
+    "PROBCONS",
+    "MUSCLE",
+    "MSAPROBS",
+    "Kalign",
+    "Biopython",
+)
+
+
+def _parse_header(line):
+    """Validate a CLUSTAL header line and return the version string or None."""
+    words = line.split()
+    if not words:
+        raise ValueError(
+            "blank first line is not a known CLUSTAL header: %s"
+            % ", ".join(_KNOWN_HEADERS)
+        )
+    if words[0] not in _KNOWN_HEADERS:
+        raise ValueError(
+            "%s is not a known CLUSTAL header: %s"
+            % (words[0], ", ".join(_KNOWN_HEADERS))
+        )
+    for word in words:
+        if word[0] == "(" and word[-1] == ")":
+            word = word[1:-1]
+        if word[0] in "0123456789":
+            return word
+    return None
+
+
+def _check_sequence_count(fields, seq, line):
+    """Validate optional old-style trailing letter count field."""
+    if len(fields) != 3:
+        return
+    try:
+        letters = int(fields[2])
+    except ValueError:
+        raise ValueError(
+            f"Could not parse line, bad sequence number:\n{line}"
+        ) from None
+    if len(seq.replace("-", "")) != letters:
+        raise ValueError(f"Could not parse line, invalid sequence number:\n{line}")
+
+
+def _validate_consensus_columns(line, seq_cols):
+    if line[: seq_cols.start].strip() or line[seq_cols.stop :].strip():
+        raise ValueError(
+            f"Expected consensus only in columns {seq_cols.start + 1}"
+            f" to {seq_cols.stop}, not:\n{line!r}"
+        )
+
+
+def _read_first_block(handle, line):
+    """Parse the first alignment block to collect IDs, sequences, and consensus."""
+    ids = []
+    seqs = []
+    consensus = ""
+    seq_cols = None  # Used to extract the consensus
+
+    while True:
+        if line[0] != " " and line.strip() != "":
+            fields = line.rstrip().split()
+            # We expect there to be two fields, there can be an optional
+            # "sequence number" field containing the letter count.
+            if len(fields) < 2 or len(fields) > 3:
+                raise ValueError(f"Could not parse line:\n{line}")
+
+            ids.append(fields[0])
+            seqs.append(fields[1])
+
+            # Record the sequence position to get the consensus
+            if seq_cols is None:
+                start = len(fields[0]) + line[len(fields[0]) :].find(fields[1])
+                seq_cols = slice(start, start + len(fields[1]))
+            if fields[1] != line[seq_cols]:
+                raise ValueError(
+                    f"Expected sequence in columns {seq_cols.start + 1} to"
+                    f" {seq_cols.stop}, as in the first line, not:\n{line!r}"
+                )
+            _check_sequence_count(fields, fields[1], line)
+        elif line[0] == " ":
+            # Sequence consensus line...
+            if not ids:
+                raise ValueError(
+                    f"Expected sequence lines before consensus line:\n{line!r}"
+                )
+            consensus = line[seq_cols]
+            _validate_consensus_columns(line, seq_cols)
+            # Check for blank line (or end of file)
+            line = handle.readline()
+            if line.strip():
+                raise ValueError(
+                    f"Expected blank line after consensus line, not:\n{line!r}"
+                )
+            break
+        else:
+            # No consensus
+            break
+        line = handle.readline()
+        if not line:
+            break  # end of file
+
+    # Confirm all same length
+    first_len = len(seqs[0])
+    for seq_id, s in zip(ids, seqs):
+        if len(s) != first_len:
+            raise ValueError(
+                f"Expected {first_len} columns for {seq_id} in the first"
+                f" block, found {len(s)}"
+            )
+    if consensus and len(consensus) != first_len:
+        raise ValueError(
+            f"Expected {first_len} columns for the consensus in the first"
+            f" block, found {len(consensus)}"
+        )
+    return ids, seqs, consensus, seq_cols, line
+
+
+def _read_next_block(handle, line, ids, seqs, consensus, seq_cols):
+    """Parse one subsequent alignment block, updating seqs in place."""
+    for i, seq_id in enumerate(ids):
+        if line[0] == " ":
+            raise ValueError(f"Unexpected line:\n{line!r}")
+        fields = line.rstrip().split()
+
+        # We expect there to be two fields, there can be an optional
+        # "sequence number" field containing the letter count.
+        if len(fields) < 2 or len(fields) > 3:
+            raise ValueError(f"Could not parse line:\n{line!r}")
+
+        if fields[0] != seq_id:
+            raise ValueError(
+                "Identifiers out of order? Got '%s' but expected '%s'"
+                % (fields[0], seq_id)
+            )
+
+        if fields[1] != line[seq_cols]:
+            start = len(fields[0]) + line[len(fields[0]) :].find(fields[1])
+            if start != seq_cols.start:
+                raise ValueError("Old location %s -> %i:XX" % (seq_cols, start))
+            seq_cols = slice(start, start + len(fields[1]))
+
+        seqs[i] += fields[1]
+        if len(seqs[i]) != len(seqs[0]):
+            raise ValueError(
+                f"Expected {len(seqs[0])} columns so far for {seq_id},"
+                f" found {len(seqs[i])}:\n{line!r}"
+            )
+        _check_sequence_count(fields, seqs[i], line)
+        line = handle.readline()
+
+    if consensus:
+        if not line.startswith(" "):
+            raise ValueError(f"Expected consensus line, not:\n{line!r}")
+        consensus += line[seq_cols]
+        if len(consensus) != len(seqs[0]):
+            raise ValueError(
+                f"Expected {len(seqs[0])} columns so far for the consensus,"
+                f" found {len(consensus)}:\n{line!r}"
+            )
+        _validate_consensus_columns(line, seq_cols)
+        line = handle.readline()
+
+    return consensus, seq_cols, line
+
+
 class ClustalIterator(AlignmentIterator):
     """Clustalw alignment iterator."""
 
@@ -110,36 +279,7 @@ class ClustalIterator(AlignmentIterator):
         if not line:
             raise StopIteration
 
-        # Whitelisted headers we know about
-        known_headers = [
-            "CLUSTAL",
-            "CLUSTALW",
-            "PROBCONS",
-            "MUSCLE",
-            "MSAPROBS",
-            "Kalign",
-            "Biopython",
-        ]
-        words = line.split()
-        if not words:
-            raise ValueError(
-                "blank first line is not a known CLUSTAL header: %s"
-                % ", ".join(known_headers)
-            )
-        if words[0] not in known_headers:
-            raise ValueError(
-                "%s is not a known CLUSTAL header: %s"
-                % (words[0], ", ".join(known_headers))
-            )
-
-        # find the clustal version in the header line
-        version = None
-        for word in line.split():
-            if word[0] == "(" and word[-1] == ")":
-                word = word[1:-1]
-            if word[0] in "0123456789":
-                version = word
-                break
+        version = _parse_header(line)
 
         # There should be two blank lines after the header line
         line = handle.readline()
@@ -151,180 +291,27 @@ class ClustalIterator(AlignmentIterator):
 
         # If the alignment contains entries with the same sequence
         # identifier (not a good idea - but seems possible), then this
-        # dictionary based parser will merge their sequences.  Fix this?
-        ids = []
-        seqs = []
-        consensus = ""
-        seq_cols = None  # Used to extract the consensus
-
-        # Use the first block to get the sequence identifiers
-        while True:
-            if line[0] != " " and line.strip() != "":
-                # Sequences identifier...
-                fields = line.rstrip().split()
-
-                # We expect there to be two fields, there can be an optional
-                # "sequence number" field containing the letter count.
-                if len(fields) < 2 or len(fields) > 3:
-                    raise ValueError(f"Could not parse line:\n{line}")
-
-                ids.append(fields[0])
-                seqs.append(fields[1])
-
-                # Record the sequence position to get the consensus
-                if seq_cols is None:
-                    start = len(fields[0]) + line[len(fields[0]) :].find(fields[1])
-                    end = start + len(fields[1])
-                    seq_cols = slice(start, end)
-                    del start, end
-                if fields[1] != line[seq_cols]:
-                    raise ValueError(
-                        f"Expected sequence in columns {seq_cols.start + 1} to"
-                        f" {seq_cols.stop}, as in the first line, not:\n{line!r}"
-                    )
-
-                if len(fields) == 3:
-                    # This MAY be an old style file with a letter count...
-                    try:
-                        letters = int(fields[2])
-                    except ValueError:
-                        raise ValueError(
-                            f"Could not parse line, bad sequence number:\n{line}"
-                        ) from None
-                    if len(fields[1].replace("-", "")) != letters:
-                        raise ValueError(
-                            f"Could not parse line, invalid sequence number:\n{line}"
-                        )
-            elif line[0] == " ":
-                # Sequence consensus line...
-                assert len(ids) == len(seqs)  # noqa: S101
-                if not ids:
-                    raise ValueError(
-                        f"Expected sequence lines before consensus line:\n{line!r}"
-                    )
-                # Set by the first sequence line:
-                assert seq_cols is not None  # noqa: S101
-                consensus = line[seq_cols]
-                if line[: seq_cols.start].strip() or line[seq_cols.stop :].strip():
-                    raise ValueError(
-                        f"Expected consensus only in columns {seq_cols.start + 1}"
-                        f" to {seq_cols.stop}, not:\n{line!r}"
-                    )
-                # Check for blank line (or end of file)
-                line = handle.readline()
-                if line.strip():
-                    raise ValueError(
-                        f"Expected blank line after consensus line, not:\n{line!r}"
-                    )
-                break
-            else:
-                # No consensus
-                break
-            line = handle.readline()
-            if not line:
-                break  # end of file
-
-        assert line.strip() == ""  # noqa: S101
-        assert seq_cols is not None  # noqa: S101
-
-        # Confirm all same length
-        for seq_id, s in zip(ids, seqs):
-            if len(s) != len(seqs[0]):
-                raise ValueError(
-                    f"Expected {len(seqs[0])} columns for {seq_id} in the first"
-                    f" block, found {len(s)}"
-                )
-        if consensus and len(consensus) != len(seqs[0]):
-            raise ValueError(
-                f"Expected {len(seqs[0])} columns for the consensus in the first"
-                f" block, found {len(consensus)}"
-            )
+        # parser will keep them separate by position.
+        ids, seqs, consensus, seq_cols, line = _read_first_block(handle, line)
 
         # Loop over any remaining blocks...
-        done = False
-        while not done:
-            # There should be a blank line between each block.
-            # Also want to ignore any consensus line from the
-            # previous block.
-            while (not line) or line.strip() == "":
+        while True:
+            while not line or line.strip() == "":
                 line = handle.readline()
                 if not line:
                     break  # end of file
             if not line:
                 break  # end of file
 
-            if line.split(None, 1)[0] in known_headers:
+            if line.split(None, 1)[0] in _KNOWN_HEADERS:
                 # Found concatenated alignment.
                 self._header = line
                 break
 
-            for i in range(len(ids)):
-                if line[0] == " ":
-                    raise ValueError(f"Unexpected line:\n{line!r}")
-                fields = line.rstrip().split()
+            consensus, seq_cols, line = _read_next_block(
+                handle, line, ids, seqs, consensus, seq_cols
+            )
 
-                # We expect there to be two fields, there can be an optional
-                # "sequence number" field containing the letter count.
-                if len(fields) < 2 or len(fields) > 3:
-                    raise ValueError(f"Could not parse line:\n{line!r}")
-
-                if fields[0] != ids[i]:
-                    raise ValueError(
-                        "Identifiers out of order? Got '%s' but expected '%s'"
-                        % (fields[0], ids[i])
-                    )
-
-                if fields[1] != line[seq_cols]:
-                    start = len(fields[0]) + line[len(fields[0]) :].find(fields[1])
-                    if start != seq_cols.start:
-                        raise ValueError("Old location %s -> %i:XX" % (seq_cols, start))
-                    end = start + len(fields[1])
-                    seq_cols = slice(start, end)
-                    del start, end
-
-                # Append the sequence
-                seqs[i] += fields[1]
-                if len(seqs[i]) != len(seqs[0]):
-                    raise ValueError(
-                        f"Expected {len(seqs[0])} columns so far for {ids[i]},"
-                        f" found {len(seqs[i])}:\n{line!r}"
-                    )
-
-                if len(fields) == 3:
-                    # This MAY be an old style file with a letter count...
-                    try:
-                        letters = int(fields[2])
-                    except ValueError:
-                        raise ValueError(
-                            f"Could not parse line, bad sequence number:\n{line}"
-                        ) from None
-                    if len(seqs[i].replace("-", "")) != letters:
-                        raise ValueError(
-                            f"Could not parse line, invalid sequence number:\n{line}"
-                        )
-
-                # Read in the next line
-                line = handle.readline()
-            # There should now be a consensus line
-            if consensus:
-                if not line.startswith(" "):
-                    raise ValueError(f"Expected consensus line, not:\n{line!r}")
-                assert seq_cols is not None  # noqa: S101
-                consensus += line[seq_cols]
-                if len(consensus) != len(seqs[0]):
-                    raise ValueError(
-                        f"Expected {len(seqs[0])} columns so far for the consensus,"
-                        f" found {len(consensus)}:\n{line!r}"
-                    )
-                if line[: seq_cols.start].strip() or line[seq_cols.stop :].strip():
-                    raise ValueError(
-                        f"Expected consensus only in columns {seq_cols.start + 1}"
-                        f" to {seq_cols.stop}, not:\n{line!r}"
-                    )
-                # Read in the next line
-                line = handle.readline()
-
-        assert len(ids) == len(seqs)  # noqa: S101
         if len(seqs) == 0 or len(seqs[0]) == 0:
             raise StopIteration
 
