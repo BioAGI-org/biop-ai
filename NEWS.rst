@@ -79,6 +79,12 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+``Bio.SeqIO`` reads DNA and RNA chains in the ``pdb-seqres``, ``pdb-atom``,
+``cif-seqres`` and ``cif-atom`` formats, with the right ``molecule_type``. They
+used to come out as protein ``XXXX`` or not at all. Gaps in a nucleic acid
+chain are ``N``; protein chains are unchanged, with ``X`` for gaps. A chain
+mixing kinds of residue takes the type of the majority. By Kaustav Paul
+(biopython/biopython#5473, for biopython/biopython#3125), reworked here.
 
 Threads can now share one ``PDBParser``, ``MMCIFParser`` or
 ``FastMMCIFParser``. Calls to ``get_structure`` on the same parser wait for

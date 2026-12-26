@@ -103,6 +103,23 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5473](https://github.com/biopython/biopython/pull/5473) — Kaustav Paul (Kaustav5505g)
+
+The four PDB and mmCIF formats of `SeqIO` labelled every chain protein, and
+returned DNA and RNA as `X` or not at all. The licence box is ticked.
+
+**Taken:** `57b5a762f`, `426f37bad`, `e81d3032e`, `ed50434f5` and `ea0a56c72`,
+cherry-picked with `-x`.
+
+**Added by the fork:** as written, the pull request changed gaps in protein
+chains from `X` to `-`, and raised an error on real files with a mixed chain
+(3DIL, 3NPQ, 100D). Gaps in proteins stay `X`, ligands are ignored, and the
+majority decides the type of a mixed chain or a DNA/RNA hybrid. Protein output
+is the same as before for every file in `Tests/PDB`.
+
+**Left behind:** the `-` for gaps, by decision of the fork's owner. If a
+protein and a longer nucleic acid share one chain identifier, the protein
+residues are left out of the atom formats.
 
 ### [#5480](https://github.com/biopython/biopython/pull/5480) — Zizhong Zhang (zizhong)
 
