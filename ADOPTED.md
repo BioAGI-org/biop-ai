@@ -103,6 +103,20 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5480](https://github.com/biopython/biopython/pull/5480) — Zizhong Zhang (zizhong)
+
+Calls to `get_structure` on a `PDBParser` shared between threads mixed up their
+structures, sometimes without an error. A lock now makes such calls wait for
+each other. The licence box is ticked.
+
+**Taken:** `9a7311d3f`, cherry-picked with `-x`.
+
+**Added by the fork:** the same lock in `MMCIFParser` and `FastMMCIFParser`, a
+class-level lock for subclasses that skip the base `__init__`, and test paths
+through `support.DATA`.
+
+**Left behind:** nothing. Two parsers given the same `structure_builder` still
+interfere, which the docstring says.
 
 ### [#5477](https://github.com/biopython/biopython/pull/5477) — Amir Livneh (amirlivneh)
 

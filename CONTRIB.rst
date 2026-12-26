@@ -436,3 +436,4 @@ https://biopython.org
 - Zehao Wang <https://github.com/JingHao-Leon>
 - Zheng Ruan <https://github.com/zruan>
 - Ziyan Rao <https://github.com/starrzy>
+- Zizhong Zhang <https://github.com/zizhong>

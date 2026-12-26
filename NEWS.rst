@@ -79,6 +79,12 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+Threads can now share one ``PDBParser``, ``MMCIFParser`` or
+``FastMMCIFParser``. Calls to ``get_structure`` on the same parser wait for
+each other; before, they could raise odd errors or return a wrong structure
+without one. To parse files in parallel, still use a parser per thread. By
+Zizhong Zhang (biopython/biopython#5480, for biopython/biopython#5131),
+extended to the mmCIF parsers here.
 
 Digesting a circular sequence with ``Bio.Restriction`` gives the right
 fragments when a recognition site spans the origin. The cut moved from the end
