@@ -55,6 +55,11 @@ and the default branch is now ``main`` rather than ``master``.
 (In progress, not yet released): biop-ai 1.90
 =============================================
 
+The sequential PHYLIP parser (``phylip-sequential``) in ``Bio.AlignIO`` raises
+a ``ValueError`` when the header gives a zero or negative number of sequences
+or columns. It used to return an empty alignment and drop the data that
+followed. The other PHYLIP parsers already did this.
+
 ``Bio.SCOP`` can now read SCOP and ASTRAL data back from a MySQL database with
 the MySQLdb (mysqlclient) and mysql.connector drivers, not only pymysql. Every
 lookup passed its value to the driver bare rather than in a tuple, which only
