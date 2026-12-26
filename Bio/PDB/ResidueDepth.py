@@ -356,7 +356,10 @@ def get_surface(model, MSMS="msms"):
 
     Arguments:
      - model - BioPython PDB model object (used to get atoms for input model)
-     - MSMS - msms executable (used as argument to subprocess.call)
+     - MSMS - name or path of the msms executable. It is run without a shell,
+       so it cannot include options, and "~" is not expanded.
+
+    Raises RuntimeError if msms cannot be run or gives no surface.
 
     """
     # Replace pdb_to_xyzr
@@ -373,7 +376,14 @@ def get_surface(model, MSMS="msms"):
     # Make surface
     surface_tmp = tempfile.NamedTemporaryFile(delete=False).name
     cmd = [MSMS, "-probe_radius", "1.5", "-if", xyz_tmp, "-of", surface_tmp]
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, check=False)
+    try:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, check=False)
+    except OSError as err:
+        for fn in [xyz_tmp, surface_tmp]:
+            os.remove(fn)
+        raise RuntimeError(
+            f"Failed to generate surface file using command:\n{' '.join(cmd)}"
+        ) from err
     face_file = surface_tmp + ".face"
     surface_file = surface_tmp + ".vert"
     if not os.path.isfile(surface_file):
