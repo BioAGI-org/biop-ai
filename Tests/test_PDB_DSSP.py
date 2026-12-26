@@ -182,8 +182,13 @@ class DSSP_test(unittest.TestCase):
 
     def test_DSSP_RSA_Ahmad(self):
         """Normalize Ile and Leu ASA using the published Ahmad values."""
-        model = PDBParser().get_structure("2BEG", "PDB/2BEG.pdb")[0]
-        dssp = DSSP(model, "PDB/2BEG.dssp", acc_array="Ahmad", file_type="DSSP")
+        model = PDBParser().get_structure("2BEG", support.DATA / "PDB" / "2BEG.pdb")[0]
+        dssp = DSSP(
+            model,
+            support.DATA / "PDB" / "2BEG.dssp",
+            acc_array="Ahmad",
+            file_type="DSSP",
+        )
         # Ahmad et al. (2004), Implementation, step 2:
         # https://doi.org/10.1186/1471-2105-5-51
         for position, aa, absolute_asa, reference_asa in (
