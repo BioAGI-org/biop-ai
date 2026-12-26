@@ -361,6 +361,7 @@ https://biopython.org
 - Sean Workman <https://github.com/sean-workman>
 - Sebastian Bassi <https://about.me/bassi>
 - Sebastian Pipping <https://blog.hartwork.org/>
+- semihakozann-cell <https://github.com/semihakozann-cell>
 - Sergei Lebedev <https://github.com/superbobry>
 - Sergio Valqui <https://github.com/svalqui>
 - Seth Sims <https://github.com/xzy3>
