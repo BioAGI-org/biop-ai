@@ -261,6 +261,7 @@ https://biopython.org
 - Leonhard Heizinger <https://github.com/he-leon>
 - Leszek Pryszcz <https://github.com/lpryszcz>
 - Lewis A. Marshall <https://github.com/lewisamarshall>
+- Lim Jooyoung <https://github.com/mmporong>
 - Luca Monari <https://github.com/Lucandia>
 - Lucas Sinclair <https://github.com/xapple>
 - Lucio Montero <https://github.com/Lucioric2000>
