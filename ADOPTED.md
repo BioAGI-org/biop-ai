@@ -103,6 +103,18 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+### [#5436](https://github.com/biopython/biopython/pull/5436) — Michael Koksharov (LuciferaseMaster)
+
+The Ahmad scale held 164.0 for leucine and 183.1 for isoleucine. The paper
+(Ahmad et al. 2004, https://doi.org/10.1186/1471-2105-5-51) gives 183.1 and
+185.0. The other 18 values were compared with the paper and match. The licence
+box is ticked.
+
+**Taken:** `f9879ec34`, cherry-picked with `-x`.
+
+**Added by the fork:** the new test reads its files through `support.DATA`.
+
+**Left behind:** the commit with only contributor lines, and a merge commit.
 
 ### [#5455](https://github.com/biopython/biopython/pull/5455) — Joshua Pinckard (JoshuaPinckard)
 
