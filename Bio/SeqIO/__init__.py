@@ -263,11 +263,12 @@ names are also used in Bio.AlignIO and include the following:
     - abi     - Applied Biosystem's sequencing trace format
     - abi-trim - Same as "abi" but with quality trimming with Mott's algorithm
     - ace     - Reads the contig sequences from an ACE assembly file.
-    - cif-atom - Uses Bio.PDB.MMCIFParser to determine the (partial) protein
-      sequence as it appears in the structure based on the atomic coordinates.
+    - cif-atom - Uses Bio.PDB.MMCIFParser to determine the (partial) protein,
+      DNA or RNA sequence as it appears in the structure based on the atomic
+      coordinates.
     - cif-seqres - Reads a macromolecular Crystallographic Information File
-      (mmCIF) file to determine the complete protein sequence as defined by the
-      _pdbx_poly_seq_scheme records.
+      (mmCIF) file to determine the complete protein, DNA or RNA sequence as
+      defined by the _pdbx_poly_seq_scheme records.
     - embl    - The EMBL flat file format. Uses Bio.GenBank internally.
     - embl-cds - Reads an EMBL file and returns one record per CDS feature,
       taking its protein sequence from the /translation qualifier (seq is
@@ -308,10 +309,11 @@ names are also used in Bio.AlignIO and include the following:
       nibble (4 bits) to represent each nucleotide, and stores two nucleotides in
       one byte.
     - pdb-seqres -  Reads a Protein Data Bank (PDB) file to determine the
-      complete protein sequence as it appears in the header (no dependencies).
-    - pdb-atom - Uses Bio.PDB to determine the (partial) protein sequence as
-      it appears in the structure based on the atom coordinate section of the
-      file (requires NumPy for Bio.PDB).
+      complete protein, DNA or RNA sequence as it appears in the header (no
+      dependencies).
+    - pdb-atom - Uses Bio.PDB to determine the (partial) protein, DNA or RNA
+      sequence as it appears in the structure based on the atom coordinate
+      section of the file (requires NumPy for Bio.PDB).
     - phd     - Output from PHRED, used by PHRAP and CONSED for input.
     - pir     - A "FASTA like" format introduced by the National Biomedical
       Research Foundation (NBRF) for the Protein Information Resource
