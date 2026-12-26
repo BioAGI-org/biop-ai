@@ -6,6 +6,7 @@
 """mmCIF parsers."""
 
 import warnings
+from threading import RLock
 
 import numpy as np
 
@@ -39,8 +40,35 @@ def _int_resseq(resseq, field, chainid, serial):
         raise PDBConstructionException(msg) from None
 
 
-class MMCIFParser:
-    """Parse a mmCIF file and return a Structure object."""
+class _SharedParser:
+    """Base class for parsers with a lock, so that threads can share one."""
+
+    # Used by subclasses which do not call _SharedParser.__init__
+    _lock = RLock()
+
+    def __init__(self):
+        """Create the lock."""
+        self._lock = RLock()
+
+    def __getstate__(self):
+        """Exclude the unpicklable lock from the parser state."""
+        state = self.__dict__.copy()
+        state.pop("_lock", None)
+        return state
+
+    def __setstate__(self, state):
+        """Restore the parser with a new lock."""
+        self.__dict__.update(state)
+        self._lock = RLock()
+
+
+class MMCIFParser(_SharedParser):
+    """Parse a mmCIF file and return a Structure object.
+
+    Threads can share one parser: calls to get_structure wait for each other,
+    because they use the same structure builder. Use a separate parser and
+    builder per thread to parse files in parallel.
+    """
 
     def __init__(
         self,
@@ -76,6 +104,7 @@ class MMCIFParser:
            These warnings might be indicative of problems in the mmCIF file!
 
         """
+        super().__init__()
         if structure_builder is not None:
             self._structure_builder = structure_builder
         else:
@@ -99,14 +128,14 @@ class MMCIFParser:
          - filename - name of mmCIF file, OR an open text mode file handle
 
         """
-        with warnings.catch_warnings():
+        with self._lock, warnings.catch_warnings():
             if self.QUIET:
                 warnings.filterwarnings("ignore", category=PDBConstructionWarning)
             self._mmcif_dict = MMCIF2Dict(filename)
             self._build_structure(structure_id)
             self._structure_builder.set_header(self._get_header())
-
-        return self._structure_builder.get_structure()
+            # Return the structure before another thread can replace it
+            return self._structure_builder.get_structure()
 
     # Private methods
 
@@ -390,8 +419,13 @@ class MMCIFParser:
             raise PDBConstructionException(message) from None
 
 
-class FastMMCIFParser:
-    """Parse an MMCIF file and return a Structure object."""
+class FastMMCIFParser(_SharedParser):
+    """Parse an MMCIF file and return a Structure object.
+
+    Threads can share one parser: calls to get_structure wait for each other,
+    because they use the same structure builder. Use a separate parser and
+    builder per thread to parse files in parallel.
+    """
 
     def __init__(
         self, structure_builder=None, auth_chains=True, auth_residues=True, QUIET=False
@@ -422,6 +456,7 @@ class FastMMCIFParser:
            These warnings might be indicative of problems in the mmCIF file!
 
         """
+        super().__init__()
         if structure_builder is not None:
             self._structure_builder = structure_builder
         else:
@@ -443,13 +478,13 @@ class FastMMCIFParser:
          - filename - name of the mmCIF file OR an open filehandle
 
         """
-        with warnings.catch_warnings():
+        with self._lock, warnings.catch_warnings():
             if self.QUIET:
                 warnings.filterwarnings("ignore", category=PDBConstructionWarning)
             with as_handle(filename) as handle:
                 self._build_structure(structure_id, handle)
-
-        return self._structure_builder.get_structure()
+            # Return the structure before another thread can replace it
+            return self._structure_builder.get_structure()
 
     # Private methods
 

@@ -29,6 +29,9 @@ class PDBParser:
     metadata for a specific file.
     """
 
+    # Used by subclasses which do not call PDBParser.__init__
+    _lock = RLock()
+
     def __init__(
         self,
         PERMISSIVE=True,
@@ -75,7 +78,7 @@ class PDBParser:
     def __getstate__(self):
         """Exclude the unpicklable lock from the parser state."""
         state = self.__dict__.copy()
-        del state["_lock"]
+        state.pop("_lock", None)
         return state
 
     def __setstate__(self, state):
