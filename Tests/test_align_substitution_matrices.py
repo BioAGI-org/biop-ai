@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unittest
 from collections import Counter
+from functools import partial
 
 try:
     import numpy as np
@@ -351,6 +352,231 @@ class TestBasics(unittest.TestCase):
                     substitution_matrices.Array(alphabet=alphabet, data=data)
         with self.assertRaisesRegex(ValueError, "dims must be None if data is a dict"):
             substitution_matrices.Array(alphabet="AB", dims=2, data={("A", "B"): 1.0})
+
+
+class TestNumpyFunctions(unittest.TestCase):
+    """Test numpy operations that change the shape or the order of an Array.
+
+    A result is labelled by letters only if these are the right letters. Any
+    other result must be a plain numpy array, not an Array without alphabet.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.matrix = substitution_matrices.load("BLOSUM62")
+        cls.vector = cls.matrix["A"]
+        cls.dna = substitution_matrices.Array(
+            "ACGT",
+            dims=2,
+            data=np.array([[9, 1, 2, 3], [1, 8, 4, 5], [2, 4, 7, 5], [3, 5, 6, 0]]),
+        )
+
+    def check_plain(self, function, array):
+        """Check that the result is the plain array found for plain input."""
+        result = function(array)
+        self.assertIs(type(result), np.ndarray)
+        np.testing.assert_allclose(result, function(np.array(array)))
+        str(result)
+        np.testing.assert_array_equal(result, result)
+
+    def check_labelled(self, function, array):
+        """Check that the result has the values for plain input, and letters."""
+        result = function(array)
+        self.assertIs(type(result), substitution_matrices.Array)
+        self.assertEqual(result.alphabet, array.alphabet)
+        np.testing.assert_allclose(result, function(np.array(array)))
+        return result
+
+    def test_truncated_slices(self):
+        """A part of a matrix must not be labelled by the full alphabet."""
+        matrix = self.matrix
+        row = matrix[1:2, :]
+        self.assertIs(type(row), np.ndarray)
+        # This returned -1, the score of R and A.
+        with self.assertRaises(IndexError):
+            row["A", "A"]
+        functions = (
+            lambda m: m[1:2],
+            lambda m: m[:, 1:2],
+            lambda m: m[[1]],
+            lambda m: m[:, [1]],
+            lambda m: m[1:2, 1:2],
+            lambda m: m[:2, :2],
+            lambda m: m[None],
+            lambda m: np.take(m, [1], axis=0),
+            lambda m: np.take(m, [1], axis=1),
+            lambda m: m.compress([False, True], axis=0),
+            lambda m: m.sum(axis=0, keepdims=True),
+            lambda m: m.argmax(axis=1, keepdims=True),
+            lambda m: np.median(m, axis=0, keepdims=True),
+        )
+        for array in (matrix, self.dna):
+            for i, function in enumerate(functions):
+                with self.subTest(size=len(array), i=i):
+                    self.check_plain(function, array)
+        self.check_plain(lambda v: v[:3], self.vector)
+
+    def test_outer_product(self):
+        """A vector turned into a row or a column keeps its alphabet."""
+        for function in (
+            lambda v: v[:, None],
+            lambda v: v[None, :],
+            lambda v: 2 * v[:, None],
+            lambda v: v[:, None][:, 0],
+            lambda v: v[:, None] * v[None, :],
+            lambda v: v[:, None].dot(v[None, :]),
+            lambda v: np.multiply.outer(v, v),
+        ):
+            self.check_labelled(function, self.vector)
+
+    def test_changed_shape(self):
+        """Results of another shape are plain arrays that can be printed."""
+        for i, function in enumerate(
+            (
+                lambda m: m.reshape(-1),
+                lambda m: np.reshape(m, -1),
+                lambda m: m.flatten(),
+                lambda m: m.ravel(),
+                lambda m: np.ravel(m),
+                lambda m: m.flat[:2],
+                lambda m: m.view("u1"),
+                lambda m: np.expand_dims(m, 0),
+                lambda m: np.take(m, [0, 1, 2]),
+                lambda m: np.take(m, [0, 1, 2], axis=0),
+                lambda m: np.cumsum(m),
+                lambda m: m.cumsum(),
+                lambda m: np.repeat(m, 2, axis=0),
+                lambda m: m.repeat(2),
+                lambda m: np.argsort(m, axis=None),
+                lambda m: np.sort(m, axis=None),
+                lambda m: m.diagonal(1),
+                lambda m: m.dot(np.ones((len(m), 3))),
+                lambda m: m @ np.ones((len(m), 3)),
+                lambda m: m + np.ones((2, 1, 1)),
+                lambda m: np.concatenate([m, m]),
+                lambda m: np.stack([m, m]),
+                lambda m: np.unique(m),
+                lambda m: np.add.reduceat(m, [0, 2]),
+                lambda m: np.percentile(m, [25, 75]),
+                lambda m: np.percentile(m, [25, 75], axis=0),
+            )
+        ):
+            with self.subTest(i=i):
+                self.check_plain(function, self.matrix)
+        for part in np.split(self.matrix, 2):
+            self.assertIs(type(part), np.ndarray)
+        values, counts = np.unique(self.matrix, return_counts=True)
+        self.assertIs(type(values), np.ndarray)
+        self.assertEqual(counts.sum(), self.matrix.size)
+
+    def test_coincidental_size(self):
+        """A result with as many elements as letters may not be about letters."""
+        for i, function in enumerate(
+            (
+                lambda m: m[m > 5],
+                lambda m: m.take([1, 6, 3, 2]),
+                lambda m: m.flat[1:5],
+                lambda m: m.compress([False, True, True, True, True]),
+                lambda m: np.percentile(m, [0, 25, 50, 75]),
+                lambda m: np.percentile(m, [0, 25, 50, 75], axis=0),
+                lambda m: np.quantile(m[0], [0, 0.25, 0.5, 0.75]),
+                lambda m: np.unique(m[0]),
+                lambda m: np.roll(m[0], 1),
+                lambda m: np.gradient(m[0]),
+            )
+        ):
+            with self.subTest(i=i):
+                self.assertEqual(function(self.dna).shape[0], 4)
+                self.check_plain(function, self.dna)
+
+    def test_full_reductions(self):
+        """Reducing all axes returns a number, or a plain array with keepdims."""
+        for function in (
+            np.median,
+            np.mean,
+            np.std,
+            np.var,
+            np.sum,
+            np.max,
+            np.ptp,
+            np.argmax,
+            np.nanmedian,
+            np.nanstd,
+            lambda a, **kwargs: np.percentile(a, 30, **kwargs),
+        ):
+            for array in (self.matrix, self.vector):
+                with self.subTest(function=function, ndim=array.ndim):
+                    result = function(array)
+                    self.assertTrue(np.isscalar(result))
+                    self.assertAlmostEqual(result, function(np.array(array)))
+                    if function is not np.nanmedian:
+                        self.check_plain(partial(function, keepdims=True), array)
+        self.assertAlmostEqual(self.matrix.std(), np.array(self.matrix).std())
+        self.assertAlmostEqual(self.matrix.var(), np.array(self.matrix).var())
+
+    def test_labelled_results(self):
+        """Results with one entry for each letter keep the alphabet."""
+        for i, function in enumerate(
+            (
+                lambda m: np.median(m, axis=0),
+                lambda m: np.median(a=m, axis=1),
+                lambda m: np.percentile(m, 30, axis=0),
+                lambda m: np.nanquantile(m, 0.3, axis=1),
+                lambda m: m.std(axis=0),
+                lambda m: np.sum(m, axis=1),
+                lambda m: m.max(axis=0),
+                lambda m: m / m.sum(axis=1, keepdims=True),
+                lambda m: np.exp(m),
+                lambda m: m + m.T,
+                lambda m: m @ m,
+                lambda m: np.diag(m),
+                lambda m: m[0],
+                lambda m: m[:],
+                lambda m: m.copy(),
+                lambda m: m.view(),
+                lambda m: m.astype(int),
+                lambda m: np.zeros_like(m),
+                lambda m: m[0].flatten(),
+                lambda m: m[0].ravel(),
+                lambda m: m[0].reshape(-1),
+            )
+        ):
+            with self.subTest(i=i):
+                self.check_labelled(function, self.matrix)
+        median = np.median(self.matrix, axis=0)
+        self.assertEqual(median["W"], np.median([self.matrix[:, "W"]]))
+
+    def test_out(self):
+        """An array given as out is filled and returned."""
+        expected = np.median(np.array(self.matrix), axis=0)
+        for out in (
+            np.zeros(len(expected)),
+            substitution_matrices.Array(self.matrix.alphabet),
+        ):
+            self.assertIs(np.median(self.matrix, axis=0, out=out), out)
+            np.testing.assert_array_equal(np.asarray(out), expected)
+
+    def test_flat(self):
+        """The elements can be read and assigned in order."""
+        matrix = self.dna.copy()
+        self.assertEqual(list(matrix.flat), list(np.array(matrix).flat))
+        matrix.flat = range(16)
+        self.assertEqual(matrix["C", "A"], 4)
+
+    def test_unlabelled(self):
+        """An Array for which the alphabet is not set yet remains an Array."""
+        array = np.arange(3.0).view(substitution_matrices.Array).copy().view()
+        array = array.reshape(3)
+        self.assertIs(type(array), substitution_matrices.Array)
+        array.alphabet = "XYZ"
+        self.assertEqual(array["Z"], 2)
+
+    def test_single_letter(self):
+        """Numpy operations work for an alphabet of one letter."""
+        matrix = substitution_matrices.Array("A", dims=2, data=np.array([[3.0]]))
+        self.assertEqual(matrix.squeeze(), 3)
+        self.assertEqual(np.nanstd(matrix), 0)
+        self.assertEqual(matrix[0:1, :]["A", "A"], 3)
 
 
 class TestScoringMatrices(unittest.TestCase):

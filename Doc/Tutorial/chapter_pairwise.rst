@@ -1400,11 +1400,16 @@ can be converted to plain numpy arrays or plain dictionary objects:
    >>> d
    {'A': 0.0, 'C': 5.0, 'G': 0.0, 'T': 0.0}
 
-An ``Array`` retains its alphabet when an operation returns a one- or
-two-dimensional result whose shape still matches that alphabet. Scalar
-reductions return scalars, while operations such as ``flatten()``, ``ravel()``,
-and ``np.unique`` return plain numpy arrays. ``np.asarray()`` also
-converts an ``Array`` to a plain numpy array.
+An ``Array`` retains its alphabet when an operation returns a result with one
+entry for each letter along every axis, such as ``np.exp(m)`` or
+``np.median(m, axis=0)`` for a matrix ``m``. Results of any other shape, such
+as ``m[:2, :]``, ``m[m > 0]``, or ``m.flatten()``, are plain numpy arrays, and
+full reductions such as ``np.median(m)`` return a single number. The one
+exception is a vector turned into a single row or column, as in
+``background[:, None]`` below, which keeps its alphabet. Letters are not
+tracked if you change their order, as in ``m[::-1]`` or ``np.sort(m)``; use the
+``select`` method to reorder an ``Array``. ``np.asarray()`` always converts an
+``Array`` to a plain numpy array.
 
 While the alphabet of an ``Array`` is usually a string, you may also use
 a tuple of (immutable) objects. This is used for example for a codon
