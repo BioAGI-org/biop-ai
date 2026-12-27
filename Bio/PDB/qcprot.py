@@ -49,8 +49,9 @@ def _trace_of_square(coords):
     """Return np.trace(np.dot(coords, coords.T)), without the N by N matrix.
 
     Only the blocks along its diagonal are built. Each is the same kind of
-    matrix product, so that it rounds in the same way. Other ways to sum the
-    squares can differ in the last digit, and so change that of the fit.
+    matrix product, so that it rounds in the same way (for Fortran-ordered
+    coordinates, nearly always). Other ways to sum the squares differ in the
+    last digit more often, and so can change that of the fit.
     """
     size = 64
     blocks = [coords[i : i + size] for i in range(0, max(len(coords), 1), size)]

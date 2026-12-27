@@ -26,26 +26,6 @@ def _angle_or_none(v1, v2):
         return None
 
 
-def _ca_atoms(ppl):
-    """Return the CA atoms of the peptides, and how to find them (PRIVATE).
-
-    The second list has one list for each peptide. Its entry i is the number of
-    CA atoms before position i of that peptide, so the CA atoms at positions i
-    to j - 1 are ``atoms[before[i]:before[j]]``. A residue that is not an amino
-    acid or has no CA atom has a position, but no atom.
-    """
-    atoms: list = []
-    counts = []
-    for pp in ppl:
-        before = [len(atoms)]
-        for residue in pp:
-            if is_aa(residue) and residue.has_id("CA"):
-                atoms.append(residue["CA"])
-            before.append(len(atoms))
-        counts.append(before)
-    return atoms, counts
-
-
 def _skipped_positions(ppl, offset):
     """Return how many of the distances 0, 1, 2... are within offset (PRIVATE)."""
     longest = max((len(pp) for pp in ppl), default=0)
@@ -109,10 +89,12 @@ class _AbstractHSExposure(AbstractPropertyMap):
         hse_map = {}
         hse_list = []
         hse_keys = []
-        atoms, counts = _ca_atoms(ppl)
+        # CaPPBuilder only puts amino acids with a CA atom in a peptide
+        atoms = [residue["CA"] for pp in ppl for residue in pp]
+        first = 0  # index in atoms of the first residue of pp1
         skipped = _skipped_positions(ppl, offset)
         ca_coords = None
-        for pp1, before in zip(ppl, counts):
+        for pp1 in ppl:
             for i in range(len(pp1)):
                 if i == 0:
                     r1 = None
@@ -137,10 +119,10 @@ class _AbstractHSExposure(AbstractPropertyMap):
                 if ca_coords is None:
                     ca_coords = np.array(
                         [atom.get_vector().get_array() for atom in atoms]
-                    ).reshape(-1, 3)
+                    )
                 # neighboring residues in the chain are ignored
-                start = before[max(i - skipped + 1, 0)]
-                end = before[min(i + skipped, len(pp1))]
+                start = first + max(i - skipped + 1, 0)
+                end = first + min(i + skipped, len(pp1))
                 d = np.concatenate((ca_coords[:start], ca_coords[end:]))
                 d -= ca2.get_array()
                 # The steps below are those of Vector.norm and Vector.angle, in
@@ -168,6 +150,7 @@ class _AbstractHSExposure(AbstractPropertyMap):
                 r2.xtra[hse_down_key] = hse_d
                 if angle_key:
                     r2.xtra[angle_key] = angle
+            first += len(pp1)
         AbstractPropertyMap.__init__(self, hse_map, hse_keys, hse_list)
 
     def _get_cb(self, r1, r2, r3):
@@ -372,7 +355,9 @@ class ExposureCN(AbstractPropertyMap):
         fs_map = {}
         fs_list = []
         fs_keys = []
-        atoms, counts = _ca_atoms(ppl)
+        # CaPPBuilder only puts amino acids with a CA atom in a peptide
+        atoms = [residue["CA"] for pp in ppl for residue in pp]
+        first = 0  # index in atoms of the first residue of pp1
         skipped = _skipped_positions(ppl, offset)
         coords: Any = [atom.coord for atom in atoms]
         # Leave integers, lists, mixed precisions and so on to Atom subtraction
@@ -383,15 +368,15 @@ class ExposureCN(AbstractPropertyMap):
         )
         if usual:
             coords = np.array(coords)
-        for pp1, before in zip(ppl, counts):
+        for pp1 in ppl:
             for i in range(len(pp1)):
                 r1 = pp1[i]
                 if not is_aa(r1) or not r1.has_id("CA"):
                     continue
                 ca1 = r1["CA"]
                 # neighboring residues in the chain are ignored
-                start = before[max(i - skipped + 1, 0)]
-                end = before[min(i + skipped, len(pp1))]
+                start = first + max(i - skipped + 1, 0)
+                end = first + min(i + skipped, len(pp1))
                 if usual:
                     d = np.concatenate((coords[:start], coords[end:])) - ca1.coord
                     # For each row this is the np.dot of Atom subtraction,
@@ -410,4 +395,5 @@ class ExposureCN(AbstractPropertyMap):
                 fs_keys.append((chain_id, res_id))
                 # Add to xtra
                 r1.xtra["EXP_CN"] = fs
+            first += len(pp1)
         AbstractPropertyMap.__init__(self, fs_map, fs_keys, fs_list)

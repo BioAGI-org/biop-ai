@@ -40,7 +40,6 @@ from Bio.PDB.Atom import Atom
 from Bio.PDB.Chain import Chain
 from Bio.PDB.Model import Model
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
-from Bio.PDB.Polypeptide import Polypeptide
 from Bio.PDB.Residue import Residue
 
 
@@ -372,24 +371,6 @@ class ExposureCounts(unittest.TestCase):
             residues[20]["CA"] - residues[20]["CA"]
         self.check_by_pairs(model, 13.0, 1)
 
-    def test_nan_coordinates(self):
-        """A CA atom with a NaN coordinate is not near anything."""
-        model = self.make_model(
-            [(0, 0, 0), (3, 0, 1), (6, 0, 0)], [(0, 3, 1), (3, 3, 1), (6, 3, -1)]
-        )
-        residue = model["B"][1]
-        before = {r.id: n for r, n in ExposureCN(model, 12) if r.parent.id == "A"}
-        peptides = CaPPBuilder().build_peptides(model)
-        residue["CA"].coord = np.array([np.nan, 3, 1])
-        # CaPPBuilder would now break the chain at this residue
-        with mock.patch.object(CaPPBuilder, "build_peptides", return_value=peptides):
-            cn = ExposureCN(model, 12)
-            hse = HSExposureCB(model, 12)
-        self.assertEqual(before, {(" ", i, " "): 5 for i in range(3)})
-        self.assertEqual([n for _, n in cn], [4, 4, 4, 4, 0, 4])
-        self.assertEqual(hse["B", (" ", 1, " ")], (0, 0, 0.0))
-        self.assertEqual(hse["A", (" ", 0, " ")], (2, 2, 0.0))
-
     def test_right_angle(self):
         """A CA atom at a right angle to the CB, or rounded to one, is down."""
         # The third CA of chain B is above the plane of the first of chain A,
@@ -414,27 +395,17 @@ class ExposureCounts(unittest.TestCase):
         self.assertEqual(ExposureCN(model)["A", (" ", 0, " ")], 4)
         self.assertEqual(HSExposureCB(model)["A", (" ", 0, " ")], (1, 2, 0.0))
 
-    def test_positions_without_atoms(self):
-        """The offset counts positions, also those of residues not counted."""
-        model = self.make_model([(3 * i, 0, i) for i in range(5)])
-        chain = model["A"]
-        chain[1].detach_child("CA")
-        chain[3].resname = "HOH"
-        # CaPPBuilder never puts such residues in a peptide
-        with mock.patch.object(
-            CaPPBuilder, "build_peptides", return_value=[Polypeptide(chain)]
-        ):
-            for offset, expected in ((0, [2, 2, 2]), (1, [2, 2, 2]), (2, [1, 0, 1])):
-                with self.subTest(offset=offset):
-                    cn = ExposureCN(model, 100, offset)
-                    self.assertEqual([r.id[1] for r, _ in cn], [0, 2, 4])
-                    self.assertEqual([n for _, n in cn], expected)
-            hse = HSExposureCB(model, 100, 1)
-        # The residue called HOH has a CB, so it has an HSE, but is not counted.
-        self.assertEqual(
-            [(r.id[1], value) for r, value in hse],
-            [(0, (2, 0, 0.0)), (2, (1, 1, 0.0)), (3, (0, 1, 0.0)), (4, (0, 2, 0.0))],
-        )
+    def test_chain_break(self):
+        """The offset skips residues of the same peptide, not of the chain."""
+        model = self.make_model([(0, 0, 0), (3, 0, 1), (20, 0, 0), (23, 0, 1)])
+        # A residue with no CA is in no peptide, nor is the water
+        model["A"].add(Residue((" ", 4, " "), "ALA", ""))
+        model["A"].add(Residue(("W", 5, " "), "HOH", ""))
+        for offset, expected in ((0, 3), (1, 2), (5, 2)):
+            with self.subTest(offset=offset):
+                cn = ExposureCN(model, 100, offset)
+                self.assertEqual([n for _, n in cn], [expected] * 4)
+                self.check_by_pairs(model, 100, offset)
 
     def test_result_structures(self):
         """The counts are ints, and keys, list and xtra have the old order."""
