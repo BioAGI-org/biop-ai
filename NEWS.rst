@@ -95,6 +95,10 @@ of 1000 columns it is about 80 times as fast without a scoring matrix, and
 more than 200 times with one, so ``NNITreeSearcher`` is faster too. The scores
 are the same.
 
+``HSExposureCA``, ``HSExposureCB`` and ``ExposureCN`` in ``Bio.PDB`` are much
+faster, with the same results. For a structure of 786 residues they took 1.5
+to 5 seconds and now take less than 0.2 seconds.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
