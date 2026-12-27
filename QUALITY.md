@@ -166,3 +166,11 @@ versions or platforms.
   table is first used, so if the table was edited in place before then and is
   later restored, translation stays correct but slow. Fix: compare with the
   table as it was registered. Found in the review of the numpy translation.
+
+## `Bio/Align/__init__.py`
+
+- `Alignment.__array__` slices whole `SeqRecord` objects in its loop for small
+  alignments, so features are sliced too, which may warn or fail. Fix: slice
+  `record.seq`, as for larger alignments. Then `_informative_columns` in
+  `Bio/Phylo/TreeConstruction.py` need not refuse records with features. Found
+  in the review of the numpy parsimony score.

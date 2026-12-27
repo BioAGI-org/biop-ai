@@ -89,6 +89,12 @@ as runs of ``N``, or gaps. The results are the same. This applies from about
 bases (but not with ``to_stop``). ``CodonTable`` objects of your own are
 translated as before.
 
+``ParsimonyScorer.get_score`` in ``Bio.Phylo.TreeConstruction`` is faster: it
+scores all columns of the alignment at once with NumPy. For 50 DNA sequences
+of 1000 columns it is about 80 times as fast without a scoring matrix, and
+more than 200 times with one, so ``NNITreeSearcher`` is faster too. The scores
+are the same.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
