@@ -49,7 +49,7 @@ def _sum_rows(coords):
         and coords.dtype in (float32, float64)
         and len(coords) > 0
     ):
-        return np_sum(ascontiguousarray(coords), axis=0, initial=0)
+        return np_sum(ascontiguousarray(coords), axis=0)
     return sum(coords)
 
 

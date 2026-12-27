@@ -9,6 +9,7 @@
 
 import warnings
 from math import pi
+from typing import Any
 
 from Bio.PDB.AbstractPropertyMap import AbstractPropertyMap
 from Bio.PDB.Polypeptide import CaPPBuilder
@@ -373,25 +374,15 @@ class ExposureCN(AbstractPropertyMap):
         fs_keys = []
         atoms, counts = _ca_atoms(ppl)
         skipped = _skipped_positions(ppl, offset)
-        # Atom subtraction works in the precision of the two atoms, so keep the
-        # coordinates of each precision apart.
-        by_dtype: dict = {}
-        for index, atom in enumerate(atoms):
-            coord = atom.coord
-            if not (
-                type(coord) is np.ndarray
-                and coord.shape == (3,)
-                and coord.dtype.kind == "f"
-            ):
-                usual = False
-                break
-            by_dtype.setdefault(coord.dtype, []).append(index)
-        else:
-            usual = True
-            groups = [
-                (np.array(indices), np.array([atoms[k].coord for k in indices]))
-                for indices in by_dtype.values()
-            ]
+        coords: Any = [atom.coord for atom in atoms]
+        # Leave integers, lists, mixed precisions and so on to Atom subtraction
+        usual = (
+            all(type(c) is np.ndarray and c.shape == (3,) for c in coords)
+            and len({c.dtype for c in coords}) == 1
+            and coords[0].dtype.kind == "f"
+        )
+        if usual:
+            coords = np.array(coords)
         for pp1, before in zip(ppl, counts):
             for i in range(len(pp1)):
                 r1 = pp1[i]
@@ -401,19 +392,16 @@ class ExposureCN(AbstractPropertyMap):
                 # neighboring residues in the chain are ignored
                 start = before[max(i - skipped + 1, 0)]
                 end = before[min(i + skipped, len(pp1))]
-                fs = 0
-                if not usual:
-                    # Leave integers, lists and so on to Atom subtraction
+                if usual:
+                    d = np.concatenate((coords[:start], coords[end:])) - ca1.coord
+                    # For each row this is the np.dot of Atom subtraction,
+                    # which may round differently from a sum of products.
+                    dd = np.matmul(d[:, np.newaxis, :], d[:, :, np.newaxis])
+                    distances = np.sqrt(dd[:, 0, 0])
+                    fs = int(np.count_nonzero(_less_than(distances, radius)))
+                else:
                     others = atoms[:start] + atoms[end:]
                     fs = sum(1 for ca2 in others if ca2 - ca1 < radius)
-                else:
-                    for indices, coords in groups:
-                        d = coords[(indices < start) | (indices >= end)] - ca1.coord
-                        # For each row this is the np.dot of Atom subtraction,
-                        # which may round differently from a sum of products.
-                        dd = np.matmul(d[:, np.newaxis, :], d[:, :, np.newaxis])
-                        distances = np.sqrt(dd[:, 0, 0])
-                        fs += int(np.count_nonzero(_less_than(distances, radius)))
                 res_id = r1.get_id()
                 chain_id = r1.get_parent().get_id()
                 # Fill the 3 data structures
