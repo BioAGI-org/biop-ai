@@ -400,6 +400,11 @@ def min_dist(coord, surface):
     """Return minimum distance between coord and surface."""
     d = surface - coord
     d2 = np.sum(d * d, 1)
+    if type(d2) is np.ndarray and d2.ndim == 1 and len(d2) > 0 and d2.dtype.kind == "f":
+        smallest = d2.min()
+        if smallest == smallest:
+            return np.sqrt(smallest)
+        # The built-in min only returns a NaN if it comes first
     return np.sqrt(min(d2))
 
 

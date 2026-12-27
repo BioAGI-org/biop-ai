@@ -15,6 +15,7 @@ import subprocess
 import unittest
 import warnings
 
+import numpy as np
 import support
 
 from Bio import BiopythonWarning
@@ -25,6 +26,7 @@ from Bio.PDB.Atom import Atom
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
 from Bio.PDB.Residue import Residue
 from Bio.PDB.ResidueDepth import _get_atom_radius
+from Bio.PDB.ResidueDepth import min_dist
 
 
 class MSMS_tests(unittest.TestCase):
@@ -97,6 +99,27 @@ class MSMS_tests(unittest.TestCase):
 
 class ResidueDepth_tests(unittest.TestCase):
     """Tests for Bio.PDB.ResidueDepth, except for running MSMS itself."""
+
+    def test_min_dist(self):
+        """Test the distance to the nearest surface point."""
+        surface = np.array([[3.0, 4.0, 0.0], [0.0, 2.0, 0.0], [9.0, 9.0, 9.0]])
+        for dtype in (np.float64, np.float32, int):
+            distance = min_dist((0.0, 0.0, 0.0), surface.astype(dtype))
+            self.assertEqual(distance, 2.0)
+            self.assertIsInstance(distance, np.float64)
+        distance = min_dist(np.zeros(3, np.float32), surface.astype(np.float32))
+        self.assertIsInstance(distance, np.float32)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            min_dist((0.0, 0.0, 0.0), np.zeros((0, 3)))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            min_dist((0.0, 0.0, 0.0), np.stack([surface, surface]))
+
+    def test_min_dist_nan(self):
+        """A NaN surface point is passed over, unless it is the first."""
+        surface = np.array([[3.0, 4.0, 0.0], [0.0, 2.0, 0.0], [9.0, 9.0, 9.0]])
+        surface[2, 0] = np.nan
+        self.assertEqual(min_dist((0.0, 0.0, 0.0), surface), 2.0)
+        self.assertTrue(np.isnan(min_dist((0.0, 0.0, 0.0), surface[::-1])))
 
     def test_pdb_to_xyzr(self):
         """Test generation of xyzr (atomic radii) file."""

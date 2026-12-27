@@ -104,6 +104,8 @@ atoms, so its memory use no longer grows with the square of the number of
 atoms. It and ``Bio.SVDSuperimposer`` are also faster for large structures,
 with the same results.
 
+``Bio.PDB.ResidueDepth.min_dist`` is faster, with the same results.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
