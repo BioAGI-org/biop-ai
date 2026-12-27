@@ -33,6 +33,7 @@ from Bio import Align
 from Bio import SeqIO
 from Bio.Align import _aligncore
 from Bio.Align import _alignmentcounts
+from Bio.Seq import MutableSeq
 from Bio.Seq import reverse_complement
 from Bio.Seq import Seq
 from Bio.Seq import SequenceDataAbstractBaseClass
@@ -4784,6 +4785,7 @@ weighted = Align.MultipleSeqAlignment(
             "_fast_substitutions",
             "_copy_row",
             "_find_strands",
+            "_find_blocks",
         )
         originals = {name: getattr(Align.Alignment, name) for name in names}
 
@@ -4800,10 +4802,195 @@ weighted = Align.MultipleSeqAlignment(
             alignment.inverse_indices
             alignment.length
             alignment[:, 1:-1]
+            alignment[:, 1]
         finally:
             for name, value in originals.items():
                 setattr(Align.Alignment, name, staticmethod(value))
             self.setUp()
+
+    def columns(self, alignment):
+        """Return methods reading columns, some of them out of range."""
+        rows = (slice(None), slice(1, 3), slice(None, None, -1), slice(0, 0))
+        cols = (0, 1, 2, 3, 4, -1, -5, -6, 5, 99, np.int8(-2), np.uint8(1), True)
+        return {
+            (str(row), repr(col)): (lambda a, row=row, col=col: a[row, col])
+            for row in rows
+            for col in cols
+        }
+
+    def test_column(self):
+        # Row 1 is on the reverse strand; all rows but the last start after
+        # the first letter of their sequence. The columns are
+        # AACTG
+        # AA-TG
+        # -ACTG
+        # AACT-
+        coordinates = np.array(
+            [[1, 2, 3, 4, 5, 6], [5, 4, 3, 3, 2, 1], [1, 1, 2, 3, 4, 5]]
+            + [[0, 1, 2, 3, 4, 4]]
+        )
+        strings = ["GAACTGG", "TCATTA", "GACTGC", "AACT"]
+        columns = ["AA-A", "AAAA", "C-CC", "TTTT", "GGG-"]
+        wrappers = (str, Seq, MutableSeq, lambda s: SeqRecord(Seq(s), id="x"))
+        for dtype in (np.int32, np.int64, np.uint64, np.int16, float):
+            for wrapper in wrappers:
+                sequences = [wrapper(string) for string in strings]
+                alignment = Align.Alignment(sequences, coordinates.astype(dtype))
+                with self.subTest(dtype=dtype, sequence=type(sequences[0])):
+                    if dtype is not np.uint64 and dtype is not float:
+                        for i, column in enumerate(columns):
+                            self.assertEqual(alignment[:, i], column)
+                            self.assertEqual(alignment[:, i - 5], column)
+                            self.assertEqual(alignment[::-2, i], column[::-2])
+                            self.assertIs(type(alignment[:, i]), str)
+                    self.assertSameResults(alignment, self.columns(alignment))
+        alignment = Align.Alignment(strings, coordinates)
+        for col, message in (
+            (5, r"^column index 5 is out of bounds \(5 columns\)$"),
+            (-6, r"^column index -1 is out of bounds \(5 columns\)$"),
+        ):
+            with self.assertRaisesRegex(IndexError, message):
+                alignment[:, col]
+        # Changes to the public attributes show at once.
+        alignment.sequences[0] = "GAACTTG"
+        self.assertEqual(alignment[:, 4], "TGG-")
+        alignment.coordinates[3] = [0, 0, 1, 2, 3, 4]
+        self.assertEqual(alignment[:, 0], "AA--")
+
+    def test_column_sequence_types(self):
+        # Row 2 is on the reverse strand; each kind of sequence is put on
+        # both strands, giving the results and errors of the original loops.
+        class LowerSeq(Seq):
+            def __getitem__(self, index):
+                return super().__getitem__(index).lower()
+
+        def record(seq, molecule_type=None, features=None, letters=None):
+            result = SeqRecord(seq, id="x")
+            if molecule_type is not None:
+                result.annotations["molecule_type"] = molecule_type
+            if features is not None:
+                result.features = features
+            if letters is not None:
+                result.letter_annotations["q"] = letters
+            return result
+
+        coordinates = np.array(
+            [[0, 1, 2, 3, 5], [1, 2, 3, 3, 5], [5, 4, 3, 3, 1], [0, 1, 2, 3, 5]]
+        )
+        text = "ACGUn"
+        sequences = (
+            text.encode(),
+            bytearray(text.encode()),
+            "AC\xe9GT",
+            "AC\u03b1GT",
+            Seq(b"AC\xffGT"),
+            Seq(None, 5),
+            Seq({0: b"AC"}, 5),
+            Seq({3: b"GT"}, 5),
+            LowerSeq(text),
+            list(text),
+            [ord(letter) for letter in text],
+            np.array(list(text)),
+            np.array([1, 2, 3, 4, 5]),
+            None,
+            "AC",  # shorter than its coordinates
+            Seq("AC"),
+            record(None),
+            record(Seq(None, 5)),
+            record(MutableSeq(text)),
+            record(Seq(text), "RNA"),
+            record(Seq(text), "protein"),
+            record(Seq(text), 5),
+            record(Seq(text), features=["not a feature"]),
+            record(Seq(text), letters="12345"),
+        )
+        for number, sequence in enumerate(sequences):
+            for row in (1, 2):
+                rows = [Seq("ACGTA"), Seq("GACGT"), Seq("TACGT"), Seq("ACCTA")]
+                rows[row] = sequence
+                alignment = Align.Alignment(rows, coordinates)
+                with self.subTest(sequence=number, row=row):
+                    self.assertSameResults(alignment, self.columns(alignment))
+        rows[2] = record(Seq("AACGU"), "RNA")
+        self.assertEqual(Align.Alignment(rows, coordinates)[:, 0], "AAAA")
+        rows[2] = record(Seq("AACGA"), "RNA")
+        self.assertEqual(Align.Alignment(rows, coordinates)[:, 0], "AAUA")
+        rows[2] = record(Seq("AACGA"), "protein")
+        with self.assertRaisesRegex(ValueError, "Proteins do not have complements!"):
+            Align.Alignment(rows, coordinates)[:, 0]
+
+    def test_column_odd_coordinates(self):
+        sequences = ["ACGTACGTAC"] * 4
+        steady = [0, 2, 3, 5]
+        for name, rows in (
+            ("no columns", [[3]] * 4),
+            ("no letters", [[3, 3]] * 4),
+            ("codon steps", [steady, steady, steady, [0, 6, 9, 10]]),
+            ("inconsistent strand", [steady, steady, [2, 4, 3, 5], steady]),
+            ("both errors", [steady, [2, 4, 3, 5], steady, [0, 1, 2, 3]]),
+            ("past the end", [steady, steady, [8, 10, 11, 13], steady]),
+            ("before the start", [steady, [-2, 0, 1, 3], [3, 1, 0, -2], steady]),
+            (
+                "one row jumps back",
+                [[0, 2, 1, 1, 3], [0, 2, 2, 2, 4], [4, 2, 2, 2, 0], [6, 4, 4, 9, 7]],
+            ),
+            ("large", [[2**62, 0, 2**62, 0]] * 4),
+        ):
+            alignment = Align.Alignment(sequences, np.array(rows))
+            with self.subTest(name):
+                self.assertSameResults(alignment, self.columns(alignment))
+        for sequences in ([], ["ACGTACGTAC"], ["ACGTACGTAC"] * 5):
+            for rows in (np.empty((0, 4), int), np.array([steady] * 4)):
+                alignment = Align.Alignment(sequences, rows)
+                with self.subTest(sequences=len(sequences), rows=len(rows)):
+                    self.assertSameResults(alignment, self.columns(alignment))
+
+    def test_column_many_rows(self):
+        # The rows are read a few at a time; a problem may be in any of them.
+        n = 20
+        width = 1 << 13  # so that 3 rows are read at a time
+        coordinates = np.tile(np.arange(width + 1), (n, 1))
+        coordinates[:, 5:] -= np.arange(n)[:, None] % 2  # a gap in odd rows
+        sequence = "ACGTTGCAAT" * 1000
+        sequences = [sequence] * n
+        coordinates[13] = len(sequence) - coordinates[13]
+        sequences[13] = reverse_complement(sequence)
+        alignment = Align.Alignment(sequences, coordinates)
+        self.assertEqual(Align.Alignment._find_blocks(coordinates)[1], [13])
+        self.assertEqual(alignment[:, 4], "T-" * 10)
+        self.assertEqual(alignment[:, 5], "GT" * 10)
+        self.assertSameResults(alignment, self.columns(alignment))
+        for row in (0, 7, n - 1):
+            changed = coordinates.copy()
+            changed[row, 100:] += 1
+            alignment = Align.Alignment(sequences, changed)
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(ValueError, "^Unequal step sizes"):
+                    alignment[:, 0]
+            changed[row, 100:] -= 5
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(
+                    ValueError, f"^Inconsistent steps in row {row}$"
+                ):
+                    alignment[:, 0]
+
+    def test_column_reads_only_its_letters(self):
+        # Reading a column used to reverse-complement the whole sequence of
+        # each reverse-strand row.
+        coordinates = np.array([[0, 4], [4, 0], [4, 0], [14, 10]])
+        sequences = ["ACGG", "CCGT", SeqRecord(Seq("CCGT")), Seq({10: "CCGT"}, 99)]
+        alignment = Align.Alignment(sequences, coordinates)
+        original = Align.reverse_complement
+
+        def fail(*args, **kwargs):
+            raise AssertionError("whole sequence reverse-complemented")
+
+        try:
+            Align.reverse_complement = fail
+            columns = [alignment[:, i] for i in range(4)]
+        finally:
+            Align.reverse_complement = original
+        self.assertEqual(columns, ["AAAA", "CCCC", "GGGG", "GGGG"])
 
     def test_frequencies_own_their_data(self):
         aln = Align.Alignment(

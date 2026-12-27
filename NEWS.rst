@@ -82,6 +82,12 @@ number of records written for all three formats. The bigMaf writer raises
 there are no blocks. The bigMaf reader now gives every target the reference
 prefix (for example ``hg19.chr2``), not only the first.
 
+Reading a column of an ``Alignment``, as in ``alignment[:, i]``, is about 4
+times faster for alignments of thousands of rows and about 2 times for tens of
+rows, and more when long sequences are on the reverse strand: it no longer
+copies the coordinates, or reverse-complements each such sequence to read one
+letter. The results are unchanged.
+
 17 December 2026: biop-ai 1.89
 ==============================
 

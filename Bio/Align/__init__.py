@@ -54,6 +54,10 @@ from Bio.Align import _codonaligner
 from Bio.Align import _pairwisealigner
 from Bio.Align import substitution_matrices
 from Bio.Data import CodonTable
+from Bio.Seq import _dna_complement_table
+from Bio.Seq import _PartiallyDefinedSequenceData
+from Bio.Seq import _rna_complement_table
+from Bio.Seq import _UndefinedSequenceData
 from Bio.Seq import MutableSeq
 from Bio.Seq import reverse_complement
 from Bio.Seq import Seq
@@ -140,6 +144,38 @@ def _equal_steps(steps, gaps):
     return True
 
 
+def _complement_data(sequence):
+    """Return the letters of a sequence and the table to complement them.
+
+    The letters are a str, or the contents of a Seq or MutableSeq, and the
+    table is the one that reverse_complement(sequence) uses. Returns None to
+    trigger fallback if reverse_complement(sequence) may fail, or may depend
+    on anything but the letters, as for lazily loaded sequences and subclasses.
+    """
+    if type(sequence) is str:
+        return (sequence, _dna_complement_table) if sequence.isascii() else None
+    table = _dna_complement_table
+    if type(sequence) is SeqRecord:
+        if sequence.features != [] or sequence._per_letter_annotations:
+            return None  # these are reversed too, which may fail
+        molecule_type = sequence.annotations.get("molecule_type", "")
+        if type(molecule_type) is not str or "protein" in molecule_type:
+            return None
+        if "RNA" in molecule_type:
+            table = _rna_complement_table
+        sequence = sequence.seq
+    if type(sequence) is Seq or type(sequence) is MutableSeq:
+        data = sequence._data
+        if type(data) in (
+            bytes,
+            bytearray,
+            _PartiallyDefinedSequenceData,
+            _UndefinedSequenceData,
+        ):
+            return data, table
+    return None
+
+
 def _vectorizable(coordinates):
     """Return True if the vectorised paths can handle these coordinates.
 
@@ -178,7 +214,8 @@ def _plain_weights(weights):
 
 # Below these sizes the original loops are faster than the vectorised paths,
 # so they are used instead (the values come from timing both):
-# - the strand check, for alignments of at most this many rows;
+# - the strand check and reading a column, for alignments of at most this
+#   many rows;
 _SMALL_ROWS = 3
 # - Alignment.__array__, for coordinates of at most this many cells;
 _SMALL_COORDINATES = 64
@@ -1750,6 +1787,53 @@ class Alignment:
             rcs[bad:] = False
         return steps, rcs, bad
 
+    @staticmethod
+    def _find_blocks(coordinates):
+        """Return the width of each block and the indices of reverse-strand rows.
+
+        For signed coordinates accepted by _vectorizable, of at least two rows
+        and one block. This finds what __getitem__ finds from the steps of
+        _normalize_strands, but a few rows at a time, so that the temporaries
+        stay small and in the processor cache. Returns None to trigger
+        fallback if a row has inconsistent steps or a block has unequal steps.
+        """
+        count = max(1, (1 << 15) // coordinates.shape[1])
+        chunks = range(0, len(coordinates), count)
+        gaps = np.zeros(coordinates.shape[1] - 1, coordinates.dtype)
+        aligned = None
+        reverse = []
+        for i in chunks:
+            block = coordinates[i : i + count]
+            steps = block[:, 1:] - block[:, :-1]
+            if steps.min() < 0:
+                if aligned is None:  # most alignments never need this
+                    aligned = np.zeros(len(gaps), np.intp)
+                    for k in chunks:
+                        block = coordinates[k : k + count]
+                        aligned += (block[:, 1:] != block[:, :-1]).sum(0)
+                        if aligned.min() > 1:
+                            break
+                    aligned = (aligned > 1).astype(steps.dtype)
+                    # 1 for steps in which at least two sequences align, else 0
+                rows = np.flatnonzero(steps.min(1) < 0)
+                aligned_steps = steps[rows] * aligned
+                rcs = aligned_steps.min(1) < 0
+                if (aligned_steps.max(1)[rcs] > 0).any():
+                    return None
+                rows = rows[rcs]
+                steps[rows] *= -1
+                reverse.extend((i + rows).tolist())
+            largest = steps.max(0)
+            equal = steps == largest
+            equal |= steps <= 0
+            if not equal.all():
+                return None
+            # each block must also have the same width as in the rows before
+            if ((largest != gaps) & (largest > 0) & (gaps > 0)).any():
+                return None
+            np.maximum(gaps, largest, out=gaps)
+        return gaps, reverse
+
     def _normalize_strands(self, getitem=False):
         """Return sequences, coordinates and steps mapped to the forward strand.
 
@@ -2722,6 +2806,84 @@ class Alignment:
                 line += sequence[index]
         return line
 
+    def _get_column(self, rows, col):
+        """Return self[rows, col], or None to trigger fallback (PRIVATE).
+
+        This method is called by __getitem__ for invocations of the form
+
+        self[rows, col]
+
+        where rows is a slice object, and col is an integer. It reads one
+        letter of each sequence, instead of reverse-complementing the whole
+        sequence of each reverse-strand row. Anything unusual, such as an
+        invalid alignment or a column index out of range, is left to the code
+        in __getitem__, which raises the errors.
+        """
+        coordinates = self.coordinates
+        sequences = self.sequences
+        if (
+            type(coordinates) is not np.ndarray
+            or coordinates.dtype.kind != "i"
+            or not _vectorizable(coordinates)
+            or len(coordinates) <= max(1, _SMALL_ROWS)
+            or coordinates.shape[1] < 2
+            or not isinstance(sequences, (list, tuple))
+            or len(sequences) != len(coordinates)
+        ):
+            return None
+        blocks = self._find_blocks(coordinates)
+        if blocks is None:
+            return None
+        gaps, reverse = blocks
+        if gaps.sum(dtype=float) >= np.iinfo(gaps.dtype).max // 2:
+            return None  # the length may overflow
+        ends = gaps.cumsum()
+        length = int(ends[-1])
+        col = int(col)
+        if col < 0:
+            col += length
+        if col < 0 or col >= length:
+            return None
+        complements = [None] * len(sequences)
+        for i in reverse:
+            complements[i] = _complement_data(sequences[i])
+            if complements[i] is None:
+                return None
+        j = int(ends.searchsorted(col, side="right"))
+        starts = coordinates[:, j]
+        letters = (starts != coordinates[:, j + 1])[rows].tolist()
+        # the number of letters of the block before this column
+        offset = col - int(ends[j]) + int(gaps[j])
+        starts = starts[rows].tolist()
+        line = ""
+        for sequence, start, letter, complement in zip(
+            sequences[rows], starts, letters, complements[rows]
+        ):
+            if not letter:
+                line += "-"
+                continue
+            if complement is not None:
+                data, table = complement
+                index = start - offset - 1
+                if index < 0 or index >= len(data):
+                    return None
+                try:
+                    code = data[index]
+                except UndefinedSequenceError:
+                    return None
+                line += chr(table[ord(code) if type(data) is str else code])
+                continue
+            # the same steps as sequence[index], without the calls in between
+            index = start + offset
+            seq = sequence.seq if type(sequence) is SeqRecord else sequence
+            if type(seq) is Seq and type(seq._data) is bytes:
+                line += chr(seq._data[index])
+            elif type(seq) is str:
+                line += seq[index]
+            else:
+                line += sequence[np.intp(index)]
+        return line
+
     def _get_rows_cols_slice(
         self, coordinates, row, start_index, stop_index, steps, gaps
     ):
@@ -2942,6 +3104,15 @@ class Alignment:
             return self._get_row(key)
         if isinstance(key, slice):
             return self._get_rows(key)
+        if (
+            type(key) is tuple
+            and len(key) == 2
+            and isinstance(key[0], slice)
+            and isinstance(key[1], (int, np.signedinteger))
+        ):
+            column = self._get_column(*key)
+            if column is not None:
+                return column
         sequences, coordinates, steps = self._normalize_strands(getitem=True)
         gaps = steps.max(0)
         if not ((steps == gaps) | (steps <= 0)).all():
