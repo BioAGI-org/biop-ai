@@ -356,7 +356,9 @@ class ExposureCounts(unittest.TestCase):
         """Each distance is calculated in the precision of its own two atoms."""
         model = self.read_chain()
         residues = list(model["A"])
-        distance = float(residues[10]["CA"] - residues[30]["CA"])
+        # These two atoms stay in single precision. In double precision they
+        # are nearer than this, so would be counted.
+        distance = float(residues[1]["CA"] - residues[3]["CA"])
         for atom in model.get_atoms():
             if atom.get_parent().id[1] % 3 == 0:
                 atom.coord = atom.coord.astype(np.float64)
@@ -396,6 +398,13 @@ class ExposureCounts(unittest.TestCase):
             [(0, 0, 0), (4, 0, 0)], [(0, 4, 0.01), (0, 4, 0), (0, 4, 1e-17)]
         )
         self.assertEqual(HSExposureCB(model)["A", (" ", 0, " ")], (1, 3, 0.0))
+
+    def test_parallel(self):
+        """A CA atom in line with the CB is up, if the cosine rounds above 1."""
+        model = self.make_model([(0, 0, 0), (0, 0, -4)], [(2, 2, 2), (4, 4, 4)])
+        model["A"][0]["CB"].coord = np.array([1.0, 1.0, 1.0])
+        hse = HSExposureCB(model, offset=1)
+        self.assertEqual(hse["A", (" ", 0, " ")], (2, 0, 0.0))
 
     def test_coincident_atoms(self):
         """A CA atom on this one counts in the CN, but in neither half."""
