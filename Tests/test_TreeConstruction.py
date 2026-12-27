@@ -1065,6 +1065,18 @@ class ParsimonyScorerTest(unittest.TestCase):
         matrix = _Matrix(list("ACG"), [[0], [1, 0], [1, 1, 0]])
         self.assertRaises(IndexError, self.get_score, "(A,B);", msa, matrix)
 
+    def test_matrix_with_own_lookup(self):
+        class CountingMatrix(_Matrix):
+            lookups = 0
+
+            def __getitem__(self, item):
+                self.lookups += 1
+                return self.lookups
+
+        matrix = CountingMatrix(["A", "C"], [[0], [1, 0]])
+        score = self.get_score("(A,B);", self.make_msa("AA", "CC"), matrix)
+        self.check_score(score, 26)
+
     def test_small_inputs(self):
         matrix = _Matrix(["A", "C"], [[0.0], [1.0, 0.0]])
         for m in (None, matrix):
@@ -1085,7 +1097,10 @@ class ParsimonyScorerTest(unittest.TestCase):
         # code that scored one column at a time. In the first matrix, the only
         # floats are for the letter "-", which may occur in the last column.
         rng = random.Random(42)
-        rows = ["".join(rng.choices("ACGT", k=7000)) for _ in range(5)]
+        rows = [
+            "".join("ACGT"[int(4 * rng.random())] for _ in range(7000))
+            for _ in range(5)
+        ]
         ints = [[0], [2, 0], [1, 2, 0], [2, 1, 2, 0], [1.5, 1.5, 1.5, 1.5, 0]]
         floats = [[0.0], [0.2, 0.0], [0.1, 0.3, 0.0], [0.7, 0.1, 0.2, 0.0]]
         floats.append([1.5, 1.5, 1.5, 1.5, 0.0])

@@ -1736,8 +1736,9 @@ class ParsimonyScorer(Scorer):
         exception, here: a tree and an alignment that do not have the same
         number of taxa, or have only one; a tree with the same clade object
         in two places; rows that _informative_columns does not read; more
-        than 64 different letters, without a matrix; a letter that is not in
-        the matrix; or matrix entries that _step_costs does not take.
+        than 64 different letters, without a matrix; a matrix class with its
+        own lookup; a letter that is not in the matrix; or matrix entries that
+        _step_costs does not take.
         """
         num_rows = len(alignment)
         if num_rows != len(terms) or num_rows < 2:
@@ -1759,6 +1760,8 @@ class ParsimonyScorer(Scorer):
             if len(letters) > 64:
                 return None
             return _fitch_score(clades, rows, arr, letters)
+        if type(self.matrix).__getitem__ is not _Matrix.__getitem__:
+            return None
         alphabet = self.matrix.names
         codes = np.zeros(256, dtype=np.intp)
         for letter in letters:
