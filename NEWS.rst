@@ -86,7 +86,7 @@ Translating long sequences with ``Bio.Seq`` is about 8 times faster for 10
 million bases, and 25 or more times faster if there are ambiguous codons, such
 as runs of ``N``, or gaps. The results are the same. This applies from about
 20,000 bases when numpy is already imported, and from about 2 million bases
-otherwise. The dual-coding tables (27, 28 and 31) and ``CodonTable`` objects of
+otherwise (but not with ``to_stop``). The dual-coding tables (27, 28 and 31) and ``CodonTable`` objects of
 your own are translated as before.
 
 17 December 2026: biop-ai 1.89

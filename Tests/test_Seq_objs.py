@@ -999,10 +999,15 @@ class StringMethodTests(unittest.TestCase):
         self.assertLess(lookup.call_count, 5000)
 
     def test_translate_short_does_not_import_numpy(self):
-        """Check numpy is not loaded by Bio.Seq or a short translation."""
+        """Check numpy is not loaded by Bio.Seq or a short translation.
+
+        Nor for a long sequence with to_stop, as there may be an early stop.
+        """
         code = (
             "import sys; from Bio.Seq import translate; "
             "assert translate('ATGNNN' * 5000) == 'MX' * 5000; "
+            "long = 'ATG' * 1100 + 'TAA' + 'ATG' * 700_000; "
+            "assert translate(long, to_stop=True) == 'M' * 1100; "
             "assert 'numpy' not in sys.modules"
         )
         result = subprocess.run(

@@ -3096,13 +3096,13 @@ def _translate_long_str(
     end: int,
     fast_table: dict[tuple[str, str, str], str],
     stop_symbol: str,
-    halt: bool,
+    to_stop: bool,
     translate_codon: Callable[[str], str],
 ) -> tuple[str, int]:
     """Translate the codons in sequence[start:end] using numpy (PRIVATE).
 
     The sequence must be upper case ASCII. Each distinct codon missing from
-    fast_table is passed to translate_codon once, in sequence order. If halt
+    fast_table is passed to translate_codon once, in sequence order. If to_stop
     is true, translation ends before the first stop codon.
 
     Returns the protein string, and the position where translation ended.
@@ -3130,7 +3130,7 @@ def _translate_long_str(
             index |= letters[frame::3]
         protein = lookup[index]
         n = len(protein)
-        if halt:
+        if to_stop:
             stops = np.flatnonzero(protein == 1)
             if len(stops):
                 n = int(stops[0])
@@ -3308,10 +3308,14 @@ def _translate_str(
     fast_table = _get_fast_codon_table(codon_table) if n3 >= 60 else None
     if fast_table is not None:
         # From about 20 kb numpy is quicker, or from about 2 Mb if it has yet
-        # to be imported. Even then the first codons are translated without
-        # it, as with to_stop there is often an early stop codon.
+        # to be imported. With to_stop there is often an early stop codon, so
+        # the first codons are translated without it, and it is not imported.
         if (
-            n3 >= (20_000 if "numpy" in sys.modules else 2_000_000)
+            (
+                n3 >= 20_000
+                if "numpy" in sys.modules
+                else n3 >= 2_000_000 and not to_stop
+            )
             and type(sequence) is str
             and sequence.isascii()
             and not dual_coding
@@ -3354,39 +3358,47 @@ def _translate_str(
             resume = start
 
     valid_letters: set[str] | None = None
+
+    def translate_other(codon: str) -> str:
+        """Translate a codon that is not in forward_table, nor a stop codon."""
+        nonlocal valid_letters
+        if valid_letters is None:
+            if codon_table.nucleotide_alphabet is not None:
+                valid_letters = set(codon_table.nucleotide_alphabet.upper())
+            else:
+                # Assume the worst case, ambiguous DNA or RNA:
+                valid_letters = set(
+                    IUPACData.ambiguous_dna_letters.upper()
+                    + IUPACData.ambiguous_rna_letters.upper()
+                )
+        if valid_letters.issuperset(set(codon)):
+            # Possible stop codon (e.g. NNN or TAN)
+            return pos_stop
+        if gap is not None and codon == gap * 3:
+            # Gapped translation
+            return gap
+        raise CodonTable.TranslationError(f"Codon '{codon}' is invalid") from None
+
+    def translate_unseen(codon: str) -> str:
+        """Translate a codon that is not in fast_table, so not a stop codon."""
+        try:
+            return forward_table[codon]
+        except (KeyError, CodonTable.TranslationError):
+            return translate_other(codon)
+
+    end = n3  # where translation ends, before n3 if at a stop codon
     for i in range(resume, head, 3):
         codon = sequence[i : i + 3]
         try:
             amino_acids.append(forward_table[codon])
         except (KeyError, CodonTable.TranslationError):
             if codon in codon_table.stop_codons:
-                if cds:
-                    raise CodonTable.TranslationError(
-                        f"Extra in frame stop codon '{codon}' found."
-                    ) from None
-                if to_stop:
+                if cds or to_stop:
+                    end = i
                     break
                 amino_acids.append(stop_symbol)
             else:
-                if valid_letters is None:
-                    if codon_table.nucleotide_alphabet is not None:
-                        valid_letters = set(codon_table.nucleotide_alphabet.upper())
-                    else:
-                        # Assume the worst case, ambiguous DNA or RNA:
-                        valid_letters = set(
-                            IUPACData.ambiguous_dna_letters.upper()
-                            + IUPACData.ambiguous_rna_letters.upper()
-                        )
-                if valid_letters.issuperset(set(codon)):
-                    # Possible stop codon (e.g. NNN or TAN)
-                    amino_acids.append(pos_stop)
-                elif gap is not None and codon == gap * 3:
-                    # Gapped translation
-                    amino_acids.append(gap)
-                else:
-                    raise CodonTable.TranslationError(
-                        f"Codon '{codon}' is invalid"
-                    ) from None
+                amino_acids.append(translate_other(codon))
     else:
         if fast_table is not None and head < n3:
             translated, end = _translate_long_str(
@@ -3395,16 +3407,14 @@ def _translate_str(
                 n3,
                 fast_table,
                 stop_symbol,
-                to_stop or cds,
-                lambda codon: _translate_str(
-                    codon, codon_table, stop_symbol, pos_stop=pos_stop, gap=gap
-                ),
+                cds or to_stop,
+                translate_unseen,
             )
-            if cds and end < n3:
-                raise CodonTable.TranslationError(
-                    f"Extra in frame stop codon '{sequence[end : end + 3]}' found."
-                ) from None
             amino_acids.append(translated)
+    if cds and end < n3:
+        raise CodonTable.TranslationError(
+            f"Extra in frame stop codon '{sequence[end : end + 3]}' found."
+        ) from None
     return "".join(amino_acids)
 
 
