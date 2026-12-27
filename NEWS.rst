@@ -82,6 +82,13 @@ number of records written for all three formats. The bigMaf writer raises
 there are no blocks. The bigMaf reader now gives every target the reference
 prefix (for example ``hg19.chr2``), not only the first.
 
+Translating long sequences with ``Bio.Seq`` is about 10 times faster for 10
+million bases, and 25 or more times faster if there are ambiguous codons, such
+as runs of ``N``, or gaps. The results are the same. This applies from about
+20,000 bases when numpy is already imported, and otherwise from about 2 million
+bases (but not with ``to_stop``). ``CodonTable`` objects of your own are
+translated as before.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
