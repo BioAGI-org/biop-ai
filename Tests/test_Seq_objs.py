@@ -919,8 +919,10 @@ class StringMethodTests(unittest.TestCase):
         # A gap which is also the default stop symbol does not end translation
         sequence = "ATG***TTT" * 3000
         self.assertEqual(translate(sequence, gap="*", to_stop=True), "M*F" * 3000)
-        with self.assertRaises(TypeError):
-            translate("ATGTAA" * 5000, stop_symbol=[])
+        for stop_symbol in (None, 1, []):
+            with self.subTest(stop_symbol=stop_symbol):
+                with self.assertRaises(TypeError):
+                    translate("ATG" * 5000 + "TAA" * 5000, stop_symbol=stop_symbol)
         with self.assertWarnsRegex(BiopythonWarning, "Partial codon"):
             self.assertEqual(translate("ATG" * 9000 + "TA"), "M" * 9000)
 
@@ -959,6 +961,14 @@ class StringMethodTests(unittest.TestCase):
         self.assertEqual(
             translate("TTGNNN" + "GCT" * 9000 + "TAR", cds=True), "MX" + "A" * 9000
         )
+
+    def test_translate_long_dual_coding(self):
+        """Check a dual-coding table warns once for a long sequence."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.assertEqual(translate("ATGTGANNNTAN" * 3000, table=27), "MWXX" * 3000)
+        self.assertEqual(len(caught), 1)
+        self.assertIn("both STOP and an amino acid", str(caught[0].message))
 
     def test_translate_long_after_builtin_table_edit(self):
         """Check a long translation follows in-place edits to a built-in table."""
