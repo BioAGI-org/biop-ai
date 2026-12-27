@@ -949,6 +949,14 @@ class ParsimonyScorerTest(unittest.TestCase):
         self.check_score(self.get_score("(A,B);", msa, matrix), 1)
         matrix = _Matrix(list("CA"), [[0.0], [1, 0]])
         self.check_score(self.get_score("(A,B);", msa, matrix), 1.0)
+        # Equal minima below an internal clade
+        msa = self.make_msa("A", "C", "A")
+        matrix = _Matrix(list("AC"), [[1], [1, 1.0]])
+        self.check_score(self.get_score("((A,B),C);", msa, matrix), 4)
+        # Adding the score 0 of a letter turns -0.0 into 0.0
+        msa = self.make_msa("A", "C")
+        matrix = _Matrix(list("AC"), [[-0.0], [-0.0, -0.0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), 0.0)
         # No columns with different letters
         self.check_score(self.get_score("(A,B);", self.make_msa("A", "A"), matrix), 0)
 
@@ -984,6 +992,20 @@ class ParsimonyScorerTest(unittest.TestCase):
         matrix = _Matrix(["A", "C"], [[5], [1, 5]])
         msa = self.make_msa("AAN", "ACN", "AAN")
         self.check_score(self.get_score("((A,B),C);", msa, matrix), 8)
+        msa = self.make_msa("AA", "AC", "AA")  # all letters are in the matrix
+        self.check_score(self.get_score("((A,B),C);", msa, matrix), 8)
+
+    def test_unusual_trees(self):
+        # Of three clades below the root, only the first two are used
+        msa = self.make_msa("A", "A", "C")
+        matrix = _Matrix(["A", "C"], [[1], [3, 1]])
+        self.check_score(self.get_score("(A,B,C);", msa), 0)
+        self.check_score(self.get_score("(A,B,C);", msa, matrix), 2)
+        # The same clade twice
+        tree = Phylo.read(StringIO("((A,B),(C,D));"), "newick", rooted=True)
+        tree.root.clades[1] = tree.root.clades[0]
+        msa = self.make_msa("A", "C", "G", "T", names="AABB")
+        self.check_score(ParsimonyScorer().get_score(tree, msa), 2)
 
     def test_letter_not_in_matrix(self):
         matrix = _Matrix(["A", "C"], [[0], [1, 0]])
@@ -1081,6 +1103,11 @@ class ParsimonyScorerTest(unittest.TestCase):
                     matrix = _Matrix(list("ACGT-"), matrix)
                 score = self.get_score("(((A,B),(C,D)),E);", msa, matrix)
                 self.check_score(score, expected)
+        # A float only in the first column
+        msa = self.make_msa("-" + rows[0], *("A" + row for row in rows[1:]))
+        matrix = _Matrix(list("ACGT-"), ints)
+        score = self.get_score("(((A,B),(C,D)),E);", msa, matrix)
+        self.check_score(score, 26688.5)
 
     def test_columns_not_read_one_by_one(self):
         msa = self.make_msa("ACGT" * 50, "CAGT" * 50, "CCGA" * 50)
