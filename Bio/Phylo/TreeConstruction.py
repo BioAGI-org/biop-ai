@@ -1482,6 +1482,7 @@ def _informative_columns(alignment):
     one row of the alignment. Returns None unless the alignment is a plain
     Alignment or MultipleSeqAlignment of SeqRecord objects with a Seq or
     MutableSeq, and its rows can be read and are as long as the first one.
+    Records with features are also not read from an Alignment.
     """
     if type(alignment) is MultipleSeqAlignment:
         records = list(alignment)
@@ -1497,6 +1498,8 @@ def _informative_columns(alignment):
     length = len(alignment[0])
     try:
         if type(alignment) is Alignment:
+            if any(record.features for record in records):
+                return None  # np.array may slice these, and so warn or fail
             arr = np.array(alignment).view(np.uint8)
         else:
             data = b"".join([bytes(record.seq) for record in records])

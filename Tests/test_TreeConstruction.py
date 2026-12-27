@@ -30,6 +30,8 @@ from Bio.Phylo.TreeConstruction import NNITreeSearcher
 from Bio.Phylo.TreeConstruction import ParsimonyScorer
 from Bio.Phylo.TreeConstruction import ParsimonyTreeConstructor
 from Bio.Seq import Seq
+from Bio.Seq import UndefinedSequenceError
+from Bio.SeqFeature import SeqFeature
 from Bio.SeqRecord import SeqRecord
 
 temp_dir = tempfile.mkdtemp()
@@ -977,6 +979,8 @@ class ParsimonyScorerTest(unittest.TestCase):
         self.check_score(self.get_score("(A,B);", msa, matrix), 2)
         matrix = _Matrix(list("AC"), [[0], [inf, 0]])
         self.check_score(self.get_score("(A,B);", msa, matrix), inf)
+        msa = self.make_msa("A", "C", "A")
+        self.check_score(self.get_score("((A,B),C);", msa, matrix), inf)
 
     def test_score_other_numbers(self):
         # Integers too large for a float, and Fraction
@@ -1091,6 +1095,30 @@ class ParsimonyScorerTest(unittest.TestCase):
         letters = bytes(range(33, 127)).decode()
         msa = self.make_msa(letters, letters[1:] + letters[0], letters[::-1])
         self.check_score(self.get_score("((A,B),C);", msa), 186)
+        for size, expected in ((9, 16), (17, 32), (33, 64), (64, 126), (65, 128)):
+            with self.subTest(size=size):
+                part = letters[:size]
+                msa = self.make_msa(part, part[1:] + part[0], part[::-1])
+                self.check_score(self.get_score("((A,B),C);", msa), expected)
+
+    def test_records_not_read_at_once(self):
+        # These are left to the code that scores one column at a time
+        msa = self.make_msa("ACG", "CCG", "CTG")
+        for record in msa:
+            record.features.append(SeqFeature())  # cannot be sliced
+        self.check_score(self.get_score("((A,B),C);", msa), 2)
+        self.check_score(self.get_score("((A,B),C);", msa.alignment), 2)
+
+        class LowerSeq(Seq):
+            def __getitem__(self, index):
+                return super().__getitem__(index).lower()
+
+        msa = self.make_msa("AC", "aC")
+        msa[0].seq = LowerSeq("AC")
+        self.check_score(self.get_score("(A,B);", msa), 1)
+        msa[0].seq = Seq(None, length=2)
+        with self.assertRaises(UndefinedSequenceError):
+            self.get_score("(A,B);", msa)
 
     def test_many_columns(self):
         # Longer than one block of columns. The expected values are from the
