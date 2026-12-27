@@ -15,6 +15,7 @@ import sys
 import sysconfig
 import unittest
 import warnings
+from collections import deque
 from io import StringIO
 
 try:
@@ -4902,7 +4903,9 @@ weighted = Align.MultipleSeqAlignment(
             record(Seq(text), "protein"),
             record(Seq(text), 5),
             record(Seq(text), features=["not a feature"]),
+            record(Seq(text), features=np.array([])),
             record(Seq(text), letters="12345"),
+            record(Seq(text), letters=deque("12345")),  # cannot be reversed
         )
         for number, sequence in enumerate(sequences):
             for row in (1, 2):
@@ -4922,6 +4925,7 @@ weighted = Align.MultipleSeqAlignment(
     def test_column_odd_coordinates(self):
         sequences = ["ACGTACGTAC"] * 4
         steady = [0, 2, 3, 5]
+        big = 2**62
         for name, rows in (
             ("no columns", [[3]] * 4),
             ("no letters", [[3, 3]] * 4),
@@ -4935,6 +4939,12 @@ weighted = Align.MultipleSeqAlignment(
                 [[0, 2, 1, 1, 3], [0, 2, 2, 2, 4], [4, 2, 2, 2, 0], [6, 4, 4, 9, 7]],
             ),
             ("large", [[2**62, 0, 2**62, 0]] * 4),
+            # 5 * 2**62 columns, which wraps around to 2**62
+            (
+                "too long",
+                [[-big, 0] + [big] * 4, [-big] * 3 + [0, big, big]]
+                + [[0] * 5 + [big], [0] * 6],
+            ),
         ):
             alignment = Align.Alignment(sequences, np.array(rows))
             with self.subTest(name):
@@ -4944,6 +4954,30 @@ weighted = Align.MultipleSeqAlignment(
                 alignment = Align.Alignment(sequences, rows)
                 with self.subTest(sequences=len(sequences), rows=len(rows)):
                     self.assertSameResults(alignment, self.columns(alignment))
+
+    def test_column_overflow_and_timedelta(self):
+        # The length of a reverse-strand sequence must fit in the dtype.
+        coordinates = np.array([[0, 4], [4, 0], [0, 4], [0, 4]], np.int32)
+        for sequence in (Seq({0: "ACGT"}, 2**31 - 1), Seq({0: "ACGT"}, 2**31)):
+            alignment = Align.Alignment(["ACGT", sequence, "ACGT", "ACGT"], coordinates)
+            with self.subTest(length=len(sequence)):
+                self.assertSameResults(alignment, self.columns(alignment))
+        # np.timedelta64 is a subclass of np.signedinteger, but not an index.
+        alignment = Align.Alignment(["ACGT"] * 4, coordinates)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # from numpy
+            with self.assertRaises(TypeError):
+                alignment[:, np.timedelta64(1, "ns")]
+
+    def test_column_list_subclass(self):
+        # A subclass of list may give other items if iterated than if sliced.
+        class Lazy(list):
+            def __iter__(self):
+                return map(str.lower, super().__iter__())
+
+        coordinates = np.array([[0, 4], [4, 0], [0, 4], [0, 4]])
+        alignment = Align.Alignment(Lazy(["ACGT"] * 4), coordinates)
+        self.assertEqual(alignment[:, 1], "cccc")
 
     def test_column_many_rows(self):
         # The rows are read a few at a time; a problem may be in any of them.
@@ -4973,6 +5007,29 @@ weighted = Align.MultipleSeqAlignment(
                     ValueError, f"^Inconsistent steps in row {row}$"
                 ):
                     alignment[:, 0]
+        # The rows read together agree with each other, but not with the rest.
+        changed = coordinates.copy()
+        changed[6:9, 100:] += 1
+        alignment = Align.Alignment(sequences, changed)
+        with self.assertRaisesRegex(ValueError, "^Unequal step sizes"):
+            alignment[:, 0]
+        # The rows read last have a gap.
+        changed = coordinates.copy()
+        changed[18:, 100:] -= 1
+        alignment = Align.Alignment(sequences, changed)
+        self.assertEqual(alignment[:, 99], "TATATATATATATATATA--")
+        self.assertSameResults(alignment, self.columns(alignment))
+        # Row 5 steps back where the rows read first have a gap, so it is on
+        # the reverse strand; row 7 steps back alone, so it is not.
+        steps = np.zeros((n, width), int)
+        steps[:3, 0] = 1
+        steps[3:, 1] = 1
+        steps[5, 1] = -1
+        steps[7, 1:3] = 0, -1
+        changed = np.cumsum(np.insert(steps, 0, 5, axis=1), axis=1)
+        alignment = Align.Alignment(sequences, changed)
+        self.assertEqual(alignment[:, 1], "---GGAG-GGGGGAGGGGGG")
+        self.assertSameResults(alignment, self.columns(alignment))
 
     def test_column_reads_only_its_letters(self):
         # Reading a column used to reverse-complement the whole sequence of

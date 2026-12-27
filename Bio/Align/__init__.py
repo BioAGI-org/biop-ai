@@ -156,7 +156,8 @@ def _complement_data(sequence):
         return (sequence, _dna_complement_table) if sequence.isascii() else None
     table = _dna_complement_table
     if type(sequence) is SeqRecord:
-        if sequence.features != [] or sequence._per_letter_annotations:
+        features = sequence.features
+        if type(features) is not list or features or sequence._per_letter_annotations:
             return None  # these are reversed too, which may fail
         molecule_type = sequence.annotations.get("molecule_type", "")
         if type(molecule_type) is not str or "protein" in molecule_type:
@@ -2827,7 +2828,7 @@ class Alignment:
             or not _vectorizable(coordinates)
             or len(coordinates) <= max(1, _SMALL_ROWS)
             or coordinates.shape[1] < 2
-            or not isinstance(sequences, (list, tuple))
+            or type(sequences) not in (list, tuple)
             or len(sequences) != len(coordinates)
         ):
             return None
@@ -2845,9 +2846,10 @@ class Alignment:
         if col < 0 or col >= length:
             return None
         complements = [None] * len(sequences)
+        largest = np.iinfo(coordinates.dtype).max
         for i in reverse:
             complements[i] = _complement_data(sequences[i])
-            if complements[i] is None:
+            if complements[i] is None or len(complements[i][0]) > largest:
                 return None
         j = int(ends.searchsorted(col, side="right"))
         starts = coordinates[:, j]
@@ -3109,6 +3111,7 @@ class Alignment:
             and len(key) == 2
             and isinstance(key[0], slice)
             and isinstance(key[1], (int, np.signedinteger))
+            and not isinstance(key[1], np.timedelta64)  # a signedinteger too
         ):
             column = self._get_column(*key)
             if column is not None:
