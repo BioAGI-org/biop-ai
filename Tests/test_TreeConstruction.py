@@ -6,10 +6,13 @@
 """Unit tests for the Bio.Phylo.TreeConstruction module."""
 
 import os
+import random
 import tempfile
 import unittest
+from fractions import Fraction
 from io import StringIO
 from itertools import combinations
+from unittest.mock import patch
 
 import support
 
@@ -26,6 +29,8 @@ from Bio.Phylo.TreeConstruction import DistanceTreeConstructor
 from Bio.Phylo.TreeConstruction import NNITreeSearcher
 from Bio.Phylo.TreeConstruction import ParsimonyScorer
 from Bio.Phylo.TreeConstruction import ParsimonyTreeConstructor
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
 
 temp_dir = tempfile.mkdtemp()
 
@@ -911,6 +916,185 @@ class ParsimonyScorerTest(unittest.TestCase):
         scorer = ParsimonyScorer(matrix)
         score = scorer.get_score(tree, aln)
         self.assertEqual(score, 3 + 1 + 3 + 3 + 2 + 1 + 2 + 5)
+
+    def make_msa(self, *rows, names="ABCDEFGH"):
+        """Return a MultipleSeqAlignment of the rows."""
+        return Align.MultipleSeqAlignment(
+            SeqRecord(Seq(row), id=name) for row, name in zip(rows, names)
+        )
+
+    def check_score(self, score, expected):
+        """Check the value and the type of a score."""
+        self.assertEqual(repr(score), repr(expected))
+
+    def get_score(self, newick, alignment, matrix=None):
+        """Return the score on a rooted tree."""
+        tree = Phylo.read(StringIO(newick), "newick", rooted=True)
+        return ParsimonyScorer(matrix).get_score(tree, alignment)
+
+    def test_score_types(self):
+        # An int if only ints of the matrix were added up, whatever its other
+        # entries are; the first of equal minima decides
+        newick = "((A,B),(C,D));"
+        msa = self.make_msa("ACGA", "ACGC", "ATGC", "ATGA")
+        self.check_score(self.get_score(newick, msa), 3)
+        matrix = _Matrix(list("ACGT"), [[0], [2, 0], [1, 2, 0], [2, 1, 2, 0]])
+        self.check_score(self.get_score(newick, msa, matrix), 5)
+        matrix = _Matrix(list("ACGT"), [[0], [2, 0], [1, 2, 0], [2.5, 1, 2.5, 0]])
+        self.check_score(self.get_score(newick, msa, matrix), 5)
+        matrix = _Matrix(list("ACGT"), [[0], [2.0, 0], [1, 2, 0], [2.5, 1, 2.5, 0]])
+        self.check_score(self.get_score(newick, msa, matrix), 5.0)
+        msa = self.make_msa("A", "C")
+        matrix = _Matrix(list("AC"), [[0], [1, 0.0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), 1)
+        matrix = _Matrix(list("CA"), [[0.0], [1, 0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), 1.0)
+        # No columns with different letters
+        self.check_score(self.get_score("(A,B);", self.make_msa("A", "A"), matrix), 0)
+
+    def test_score_float_order(self):
+        # 0.1 + 0.2 + 0.3 depends on the order of the additions
+        matrix = _Matrix(
+            list("ACGT"), [[0.0], [0.1, 0.0], [0.2, 0.7, 0.0], [0.3, 0.7, 0.7, 0.0]]
+        )
+        msa = self.make_msa("AAA", "CGT")
+        self.check_score(self.get_score("(A,B);", msa, matrix), 0.6000000000000001)
+        msa = self.make_msa("AAA", "TGC")
+        self.check_score(self.get_score("(A,B);", msa, matrix), 0.6)
+
+    def test_score_infinite_cost(self):
+        inf = float("inf")
+        matrix = _Matrix(list("ACG"), [[0], [inf, 0], [1, 1, 0]])
+        msa = self.make_msa("A", "C")
+        self.check_score(self.get_score("(A,B);", msa, matrix), 2)
+        matrix = _Matrix(list("AC"), [[0], [inf, 0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), inf)
+
+    def test_score_other_numbers(self):
+        # Integers too large for a float, and Fraction
+        msa = self.make_msa("A", "C")
+        matrix = _Matrix(list("AC"), [[0], [2**60 + 1, 0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), 2**60 + 1)
+        matrix = _Matrix(list("AC"), [[0], [Fraction(1, 3), 0]])
+        self.check_score(self.get_score("(A,B);", msa, matrix), Fraction(1, 3))
+
+    def test_skipped_columns(self):
+        # A column of one letter scores 0, even if the matrix has a non-zero
+        # diagonal or does not have the letter
+        matrix = _Matrix(["A", "C"], [[5], [1, 5]])
+        msa = self.make_msa("AAN", "ACN", "AAN")
+        self.check_score(self.get_score("((A,B),C);", msa, matrix), 8)
+
+    def test_letter_not_in_matrix(self):
+        matrix = _Matrix(["A", "C"], [[0], [1, 0]])
+        msa = self.make_msa("XAACa", "XACNA", "XARCA")
+        with self.assertRaises(ValueError) as context:
+            self.get_score("((A,B),C);", msa, matrix)
+        with self.assertRaises(ValueError) as expected:
+            matrix.names.index("R")  # the message depends on the Python version
+        self.assertEqual(str(context.exception), str(expected.exception))
+        self.check_score(self.get_score("((A,B),C);", msa), 4)
+
+    def test_reverse_strand_alignment(self):
+        rows = ["AC-GTTa", "ACTG--A", "GCTGTTA"]
+        sequences, coordinates = Align.Alignment.parse_printed_alignment(
+            [row.encode() for row in rows]
+        )
+        records = [
+            SeqRecord(Seq(sequence), id=name)
+            for sequence, name in zip(sequences, "ABC")
+        ]
+        records[1].seq = records[1].seq.reverse_complement()
+        coordinates[1] = len(records[1]) - coordinates[1]
+        alignment = Align.Alignment(records, coordinates)
+        matrix = _Matrix(
+            list("ACGT-a"),
+            [
+                [0],
+                [2, 0],
+                [1, 2, 0],
+                [2, 1, 2, 0],
+                [3, 3, 3, 3, 0],
+                [0.5, 4, 4, 4, 4, 0],
+            ],
+        )
+        for aln in (self.make_msa(*rows), alignment):
+            self.check_score(self.get_score("((C,A),B);", aln), 5)
+            self.check_score(self.get_score("((C,A),B);", aln, matrix), 10.5)
+
+    def test_score_side_effects(self):
+        # The alignment is sorted and the tree rooted, both in place
+        rows = {"C": "AC", "A": "AG", "B": "CG"}
+        msa = self.make_msa(*rows.values(), names=list(rows))
+        for aln in (msa, self.make_msa(*rows.values(), names=list(rows)).alignment):
+            tree = Phylo.read(StringIO("(A:1,B:2,C:4);"), "newick")
+            self.check_score(ParsimonyScorer().get_score(tree, aln), 2)
+            self.assertTrue(tree.rooted)
+            self.assertEqual(len(tree.root), 2)
+            records = aln if aln is msa else aln.sequences
+            self.assertEqual([record.id for record in records], ["A", "B", "C"])
+
+    def test_taxa_not_matching(self):
+        msa = self.make_msa("AA", "CA", "CG")
+        self.assertRaises(ValueError, self.get_score, "((A,B),D);", msa)
+        # Only the names present in both the tree and the alignment are compared
+        self.check_score(self.get_score("(A,B);", msa), 1)
+        self.assertRaises(KeyError, self.get_score, "((A,B),(C,D));", msa)
+        matrix = _Matrix(list("ACG"), [[0], [1, 0], [1, 1, 0]])
+        self.assertRaises(IndexError, self.get_score, "(A,B);", msa, matrix)
+
+    def test_small_inputs(self):
+        matrix = _Matrix(["A", "C"], [[0.0], [1.0, 0.0]])
+        for m in (None, matrix):
+            self.check_score(self.get_score("A;", self.make_msa("ACN"), m), 0)
+            self.check_score(self.get_score("(A,B);", self.make_msa("", ""), m), 0)
+            self.assertRaises(IndexError, self.get_score, "(A,B);", self.make_msa(), m)
+        # Duplicate names
+        msa = self.make_msa("AC", "CC", "AG", names="AAB")
+        self.check_score(self.get_score("((A,A),B);", msa), 2)
+
+    def test_many_letters(self):
+        letters = bytes(range(33, 127)).decode()
+        msa = self.make_msa(letters, letters[1:] + letters[0], letters[::-1])
+        self.check_score(self.get_score("((A,B),C);", msa), 186)
+
+    def test_many_columns(self):
+        # Longer than one block of columns. The expected values are from the
+        # code that scored one column at a time. In the first matrix, the only
+        # floats are for the letter "-", which may occur in the last column.
+        rng = random.Random(42)
+        rows = ["".join(rng.choices("ACGT", k=7000)) for _ in range(5)]
+        ints = [[0], [2, 0], [1, 2, 0], [2, 1, 2, 0], [1.5, 1.5, 1.5, 1.5, 0]]
+        floats = [[0.0], [0.2, 0.0], [0.1, 0.3, 0.0], [0.7, 0.1, 0.2, 0.0]]
+        floats.append([1.5, 1.5, 1.5, 1.5, 0.0])
+        for matrix, last, expected in (
+            (None, "A", 16647),
+            (None, "-", 16648),
+            (ints, "A", 26687),
+            (ints, "-", 26688.5),
+            (floats, "A", 3052.100000000025),
+            (floats, "-", 3053.600000000025),
+        ):
+            with self.subTest(matrix=matrix, last=last):
+                msa = self.make_msa(rows[0] + last, *(row + "A" for row in rows[1:]))
+                if matrix:
+                    matrix = _Matrix(list("ACGT-"), matrix)
+                score = self.get_score("(((A,B),(C,D)),E);", msa, matrix)
+                self.check_score(score, expected)
+
+    def test_columns_not_read_one_by_one(self):
+        msa = self.make_msa("ACGT" * 50, "CAGT" * 50, "CCGA" * 50)
+        matrix = _Matrix(list("ACGT"), [[0], [2, 0], [1, 2, 0], [2, 1, 2, 0]])
+        for aln in (msa, msa.alignment):
+            for m, expected in ((None, 150), (matrix, 300)):
+                with patch.object(
+                    type(aln),
+                    "__getitem__",
+                    autospec=True,
+                    side_effect=type(aln).__getitem__,
+                ) as getitem:
+                    self.check_score(self.get_score("((A,B),C);", aln, m), expected)
+                self.assertLess(getitem.call_count, 5)
 
 
 class NNITreeSearcherTest(unittest.TestCase):
