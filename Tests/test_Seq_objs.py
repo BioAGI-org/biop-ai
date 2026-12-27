@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unittest
 import warnings
+from unittest import mock
 
 import support
 
@@ -881,6 +882,123 @@ class StringMethodTests(unittest.TestCase):
             Seq("ATG" + "GCT" * 300 + "TGA").translate(to_stop=True),
             "M" + "A" * 300,
         )
+
+    def check_long_translation(self, sequence, **kwargs):
+        """Check a long translation against its codons translated in tens."""
+        self.assertGreater(len(sequence), 20000)  # long enough to use numpy
+        expected = "".join(
+            translate(sequence[i : i + 30], **kwargs)
+            for i in range(0, len(sequence), 30)
+        )
+        self.assertEqual(translate(sequence, **kwargs), expected)
+        self.assertEqual(Seq(sequence).translate(**{"gap": None, **kwargs}), expected)
+
+    def test_translate_long_all_codons(self):
+        """Check every codon of ambiguous DNA and RNA in a long sequence."""
+        for letters in ("ACGTRYSWKMBDHVN", "ACGURYSWKMBDHVN", "ACGTUacgtun"):
+            sequence = "".join(
+                a + b + c for a in letters for b in letters for c in letters
+            )
+            sequence *= 20000 // len(sequence) + 1
+            for table in ambiguous_generic_by_id:
+                with self.subTest(letters=letters, table=table):
+                    with warnings.catch_warnings():
+                        # Dual-coding tables
+                        warnings.simplefilter("ignore", BiopythonWarning)
+                        self.check_long_translation(sequence, table=table)
+
+    def test_translate_long_symbols(self):
+        """Check any stop_symbol and gap in a long sequence."""
+        sequence = "ATGTAAAAANNN---TTT" * 3000
+        for stop_symbol in ("*", "@", "K", "X", "-", "", "STOP", "**", "\x01", "\xdf"):
+            with self.subTest(stop_symbol=stop_symbol):
+                self.assertEqual(
+                    translate(sequence, stop_symbol=stop_symbol, gap="-"),
+                    f"M{stop_symbol}KX-F" * 3000,
+                )
+        # A gap which is also the default stop symbol does not end translation
+        sequence = "ATG***TTT" * 3000
+        self.assertEqual(translate(sequence, gap="*", to_stop=True), "M*F" * 3000)
+        with self.assertRaises(TypeError):
+            translate("ATGTAA" * 5000, stop_symbol=[])
+        with self.assertWarnsRegex(BiopythonWarning, "Partial codon"):
+            self.assertEqual(translate("ATG" * 9000 + "TA"), "M" * 9000)
+
+    def test_translate_long_to_stop(self):
+        """Check to_stop in a long sequence, with bad codons after the stop."""
+        for k in (0, 999, 1000, 1001, 17383, 17384, 17385, 40000):
+            for stop in ("TAA", "uag", "TAR"):
+                sequence = "GCT" * k + stop + "NNN---TA?" * 9000
+                with self.subTest(k=k, stop=stop):
+                    self.assertEqual(translate(sequence, to_stop=True), "A" * k)
+        sequence = "GCT" * 9000 + "NNN" + "GCT" * 9000
+        self.assertEqual(
+            translate(sequence, to_stop=True), "A" * 9000 + "X" + "A" * 9000
+        )
+
+    def test_translate_long_errors(self):
+        """Check a long sequence gives the error of its first bad codon."""
+        for k in (10, 9000, 30000):
+            head = "ATG" + "GCT" * k
+            tail = "GCT" * 9000
+            for first, second, cds, message in (
+                ("TC?", "AA?", False, "Codon 'TC?' is invalid"),
+                ("aa?", "TC?", False, "Codon 'AA?' is invalid"),
+                ("T-A", "TAA", True, "Codon 'T-A' is invalid"),
+                ("---", "TAA", True, "Codon '---' is invalid"),
+                ("TAG", "TC?", True, "Extra in frame stop codon 'TAG' found."),
+                ("TAR", "TAA", True, "Extra in frame stop codon 'TAR' found."),
+                ("\xdfA", "TC?", False, "Codon 'TC?' is invalid"),
+                ("G\xe9T", "TC?", False, "Codon 'G\xc9T' is invalid"),
+            ):
+                sequence = head + first + second + tail + "TGA"
+                with self.subTest(k=k, first=first, second=second):
+                    with self.assertRaises(TranslationError) as cm:
+                        translate(sequence, cds=cds)
+                    self.assertEqual(str(cm.exception), message)
+        self.assertEqual(
+            translate("TTGNNN" + "GCT" * 9000 + "TAR", cds=True), "MX" + "A" * 9000
+        )
+
+    def test_translate_long_after_builtin_table_edit(self):
+        """Check a long translation follows in-place edits to a built-in table."""
+        table = ambiguous_generic_by_id[1]
+        sequence = "ATGAAANNN" * 3000
+        self.assertEqual(translate(sequence), "MKX" * 3000)
+        table.forward_table._cache.pop("AAA", None)
+        table.forward_table.forward_table["AAA"] = "Q"
+        try:
+            self.assertEqual(translate(sequence), "MQX" * 3000)
+        finally:
+            table.forward_table.forward_table["AAA"] = "K"
+            table.forward_table._cache.pop("AAA", None)
+        self.assertEqual(translate(sequence), "MKX" * 3000)
+
+    def test_translate_long_looks_up_each_codon_once(self):
+        """Check a long run of N does not go through the codon table each time."""
+        table = ambiguous_generic_by_id[1].forward_table
+        with mock.patch.object(
+            type(table),
+            "__getitem__",
+            autospec=True,
+            side_effect=type(table).__getitem__,
+        ) as lookup:
+            self.assertEqual(
+                translate("ACG" * 5000 + "NNN" * 50000), "T" * 5000 + "X" * 50000
+            )
+        self.assertLess(lookup.call_count, 5000)
+
+    def test_translate_short_does_not_import_numpy(self):
+        """Check numpy is not loaded by Bio.Seq or a short translation."""
+        code = (
+            "import sys; from Bio.Seq import translate; "
+            "assert translate('ATGNNN' * 5000) == 'MX' * 5000; "
+            "assert 'numpy' not in sys.modules"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_MutableSeq_setitem(self):
         """Check setting sequence contents of a MutableSeq object."""
