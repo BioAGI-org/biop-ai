@@ -17,8 +17,13 @@ __all__ = [
 ]
 
 try:
+    from numpy import ascontiguousarray
     from numpy import dot
+    from numpy import float32
+    from numpy import float64
+    from numpy import ndarray
     from numpy import sqrt
+    from numpy import sum as np_sum
     from numpy import transpose
     from numpy.linalg import det
     from numpy.linalg import svd
@@ -28,6 +33,24 @@ except ImportError:
     raise MissingPythonDependencyError(
         "Install NumPy if you want to use Bio.SVDSuperimposer."
     )
+
+
+def _sum_rows(coords):
+    """Return sum(coords), faster for a plain array of floats (PRIVATE).
+
+    In a C-contiguous array NumPy adds the rows one after another, as the
+    built-in sum does. Along the last axis in memory it would add in pairs,
+    and round differently. Integer, masked and other arrays, and an array with
+    no rows, are left to the built-in sum, as np.sum treats them differently.
+    """
+    if (
+        type(coords) is ndarray
+        and coords.ndim == 2
+        and coords.dtype in (float32, float64)
+        and len(coords) > 0
+    ):
+        return np_sum(ascontiguousarray(coords), axis=0)
+    return sum(coords)
 
 
 class SVDSuperimposer:
@@ -122,7 +145,7 @@ class SVDSuperimposer:
     def _rms(self, coords1, coords2):
         """Return rms deviations between coords1 and coords2 (PRIVATE)."""
         diff = coords1 - coords2
-        return sqrt(sum(sum(diff * diff)) / coords1.shape[0])
+        return sqrt(sum(_sum_rows(diff * diff)) / coords1.shape[0])
 
     # Public methods
 
@@ -155,8 +178,8 @@ class SVDSuperimposer:
         coords = self.coords
         reference_coords = self.reference_coords
         # center on centroid
-        av1 = sum(coords) / self.n
-        av2 = sum(reference_coords) / self.n
+        av1 = _sum_rows(coords) / self.n
+        av2 = _sum_rows(reference_coords) / self.n
         coords = coords - av1
         reference_coords = reference_coords - av2
         # correlation matrix

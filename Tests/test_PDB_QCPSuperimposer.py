@@ -8,6 +8,12 @@
 import unittest
 
 try:
+    import tracemalloc
+except ImportError:
+    # PyPy does not have it
+    tracemalloc = None
+
+try:
     import numpy as np
 except ImportError:
     from Bio import MissingPythonDependencyError
@@ -22,6 +28,7 @@ import support
 from Bio.PDB import PDBParser
 from Bio.PDB import Selection
 from Bio.PDB.qcprot import QCPSuperimposer
+from Bio.PDB.qcprot import _trace_of_square
 from Bio.SVDSuperimposer import SVDSuperimposer
 
 
@@ -411,6 +418,36 @@ class QCPSuperimposerTest(unittest.TestCase):
                 svd_sup.set(ref * scale, mob * scale)
                 svd_sup.run()
                 self.assertAlmostEqual(sup.get_rms() / svd_sup.get_rms(), 1.0, places=6)
+
+    def test_trace_of_square(self):
+        """The sum of squares is that of the whole matrix product."""
+        rng = np.random.default_rng(1)
+        for natoms in (0, 1, 2, 63, 64, 65, 128, 200):
+            with self.subTest(natoms=natoms):
+                coords = rng.normal(size=(natoms, 3)) * 20
+                expected = np.trace(np.dot(coords, coords.T))
+                # Equal on every OpenBLAS kernel tried, but that is up to BLAS
+                np.testing.assert_allclose(
+                    _trace_of_square(coords), expected, rtol=1e-14
+                )
+        self.assertEqual(_trace_of_square(np.ones((65, 3))), 195.0)
+
+    @unittest.skipIf(tracemalloc is None, "no tracemalloc")
+    def test_memory(self):
+        """The memory needed grows with the number of atoms, not its square."""
+        natoms = 2000
+        coords = np.random.default_rng(1).normal(size=(natoms, 3)) * 20
+        sup = QCPSuperimposer()
+        sup.set(coords, coords[:, [1, 2, 0]])
+        tracemalloc.start()
+        try:
+            sup.run()
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertAlmostEqual(sup.get_rms(), 0)
+        # A square matrix would take 8 * natoms ** 2 bytes, or 32 MB
+        self.assertLess(peak, natoms**2)
 
 
 if __name__ == "__main__":

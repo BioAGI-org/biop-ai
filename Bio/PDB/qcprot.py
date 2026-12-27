@@ -45,6 +45,20 @@ def _fitted_rmsd(coords1, coords2, rot, natoms):
     return np.sqrt(np.sum((coords1 - np.dot(coords2, rot)) ** 2) / natoms)
 
 
+def _trace_of_square(coords):
+    """Return np.trace(np.dot(coords, coords.T)), without the N by N matrix.
+
+    Only the blocks along its diagonal are built. Each is the same kind of
+    matrix product, so that it rounds in the same way (for Fortran-ordered
+    coordinates, nearly always). Other ways to sum the squares differ in the
+    last digit more often, and so can change that of the fit.
+    """
+    size = 64
+    blocks = [coords[i : i + size] for i in range(0, max(len(coords), 1), size)]
+    # A copy of each diagonal, as a view would keep its whole block in memory
+    return np.sum(np.concatenate([np.diagonal(np.dot(b, b.T)).copy() for b in blocks]))
+
+
 def qcp(coords1, coords2, natoms):
     """Implement the QCP code in Python.
 
@@ -67,8 +81,8 @@ def qcp(coords1, coords2, natoms):
 
     # Original code has coords1 be the mobile. I think it makes more sense
     # for it to be the reference, so I swapped here.
-    G1 = np.trace(np.dot(coords2, coords2.T))
-    G2 = np.trace(np.dot(coords1, coords1.T))
+    G1 = _trace_of_square(coords2)
+    G2 = _trace_of_square(coords1)
     A = np.dot(coords2.T, coords1)  # referred to as M in the original paper.
     E0 = (G1 + G2) * 0.5
 

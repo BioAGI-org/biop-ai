@@ -14,8 +14,11 @@
 
 """Unit tests for the Bio.PDB exposure classes."""
 
+import math
 import unittest
 import warnings
+from fractions import Fraction
+from unittest import mock
 
 try:
     import numpy as np
@@ -33,7 +36,11 @@ from Bio.PDB import ExposureCN
 from Bio.PDB import HSExposureCA
 from Bio.PDB import HSExposureCB
 from Bio.PDB import PDBParser
+from Bio.PDB.Atom import Atom
+from Bio.PDB.Chain import Chain
+from Bio.PDB.Model import Model
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
+from Bio.PDB.Residue import Residue
 
 
 class Exposure(unittest.TestCase):
@@ -238,6 +245,213 @@ class Exposure(unittest.TestCase):
                         ValueError, "offset must not be negative"
                     ):
                         cls(self.model, self.radius, offset=offset)
+
+
+def _counts_by_pairs(peptides, radius, offset):
+    """Count neighbours one pair of residues at a time, by the definitions.
+
+    Return the CN and the (up, down) HSE for the CA-CB vector of each residue
+    with those atoms, keyed by residue number. The peptides need whole residues.
+    """
+    cn = {}
+    hse = {}
+    for pp1 in peptides:
+        for i, residue in enumerate(pp1):
+            ca1 = residue["CA"]
+            others = [
+                other["CA"]
+                for pp2 in peptides
+                for j, other in enumerate(pp2)
+                if pp1 is not pp2 or abs(i - j) > offset
+            ]
+            number = residue.id[1]
+            cn[number] = sum(1 for ca2 in others if ca2 - ca1 < radius)
+            if not residue.has_id("CB"):
+                continue
+            pcb = residue["CB"].get_vector() - ca1.get_vector()
+            up = down = 0
+            for ca2 in others:
+                d = ca2.get_vector() - ca1.get_vector()
+                if d.norm() != 0 and d.norm() < radius:
+                    if d.angle(pcb) < math.pi / 2:
+                        up += 1
+                    else:
+                        down += 1
+            hse[number] = (up, down)
+    return cn, hse
+
+
+class ExposureCounts(unittest.TestCase):
+    """Check which CA atoms are counted, and on which side."""
+
+    def read_chain(self):
+        """Return a model of one chain."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", PDBConstructionWarning)
+            structure = PDBParser().get_structure(
+                "X", support.DATA / "PDB" / "a_structure.pdb"
+            )
+        structure[1].detach_child("B")
+        return structure[1]
+
+    def make_model(self, *chains):
+        """Return a model with a chain of ALA for each list of CA positions.
+
+        The CB atom of each residue is 1.5 angstrom above its CA, along z.
+        """
+        model = Model(0)
+        for name, positions in zip("ABC", chains):
+            chain = Chain(name)
+            model.add(chain)
+            for number, position in enumerate(positions):
+                residue = Residue((" ", number, " "), "ALA", "")
+                chain.add(residue)
+                ca = np.array(position, dtype=float)
+                for atom, coord in (("CA", ca), ("CB", ca + [0, 0, 1.5])):
+                    residue.add(Atom(atom, coord, 0, 1, " ", atom, 1, "C"))
+        return model
+
+    def check_by_pairs(self, model, radius, offset):
+        """Compare the classes with counting the pairs one by one."""
+        peptides = CaPPBuilder().build_peptides(model)
+        cn, hse = _counts_by_pairs(peptides, radius, offset)
+        found = ExposureCN(model, radius, offset)
+        self.assertEqual({r.id[1]: n for r, n in found}, cn)
+        found = HSExposureCB(model, radius, offset)
+        self.assertEqual(
+            {r.id[1]: value[:2] for r, value in found if r.has_id("CB")}, hse
+        )
+
+    def test_radius_types(self):
+        """The radius compares as with one distance, whatever its type."""
+        model = self.read_chain()
+        residues = list(model["A"])
+        # This single precision distance is in the data, and the second radius
+        # differs from it in double precision only.
+        distance = float(residues[10]["CA"] - residues[30]["CA"])
+        for radius in (
+            distance,
+            distance * (1 + 1e-9),
+            np.float32(12.4),
+            np.float64(12.4),
+            np.int8(13),
+            13,
+            Fraction(25, 2),
+            0,
+            float("nan"),
+            float("inf"),
+        ):
+            with self.subTest(radius=radius, type=type(radius)):
+                self.check_by_pairs(model, radius, 0)
+
+    def test_offset_types(self):
+        """The offset is a number of positions, and need not be an int."""
+        model = self.read_chain()
+        for offset in (0, 1, 2.5, np.int8(3), np.uint8(1), 1000, float("inf")):
+            with self.subTest(offset=offset, type=type(offset)):
+                self.check_by_pairs(model, 13.0, offset)
+
+    def test_coordinate_types(self):
+        """Each distance is calculated in the precision of its own two atoms."""
+        model = self.read_chain()
+        residues = list(model["A"])
+        # These two atoms stay in single precision. In double precision they
+        # are nearer than this, so would be counted.
+        distance = float(residues[1]["CA"] - residues[3]["CA"])
+        for atom in model.get_atoms():
+            if atom.get_parent().id[1] % 3 == 0:
+                atom.coord = atom.coord.astype(np.float64)
+        self.check_by_pairs(model, distance, 0)
+        # Integers, and a list among arrays, are left to Atom subtraction
+        for atom in model.get_atoms():
+            if atom.get_parent().id[1] % 3 == 0:
+                atom.coord = atom.coord.round().astype(int)
+        residues[20]["CA"].coord = residues[20]["CA"].coord.tolist()
+        with self.assertRaises(TypeError):
+            residues[20]["CA"] - residues[20]["CA"]
+        self.check_by_pairs(model, 13.0, 1)
+
+    def test_right_angle(self):
+        """A CA atom at a right angle to the CB, or rounded to one, is down."""
+        # The third CA of chain B is above the plane of the first of chain A,
+        # but the angle rounds to pi / 2.
+        model = self.make_model(
+            [(0, 0, 0), (4, 0, 0)], [(0, 4, 0.01), (0, 4, 0), (0, 4, 1e-17)]
+        )
+        self.assertEqual(HSExposureCB(model)["A", (" ", 0, " ")], (1, 3, 0.0))
+
+    def test_parallel(self):
+        """A CA atom in line with the CB is up, if the cosine rounds above 1."""
+        model = self.make_model([(0, 0, 0), (0, 0, -4)], [(2, 2, 2), (4, 4, 4)])
+        model["A"][0]["CB"].coord = np.array([1.0, 1.0, 1.0])
+        hse = HSExposureCB(model, offset=1)
+        self.assertEqual(hse["A", (" ", 0, " ")], (2, 0, 0.0))
+
+    def test_coincident_atoms(self):
+        """A CA atom on this one counts in the CN, but in neither half."""
+        model = self.make_model(
+            [(0, 0, 0), (4, 0, 1)], [(4, 0, -1), (0, 0, 0), (0, 4, -1)]
+        )
+        self.assertEqual(ExposureCN(model)["A", (" ", 0, " ")], 4)
+        self.assertEqual(HSExposureCB(model)["A", (" ", 0, " ")], (1, 2, 0.0))
+
+    def test_chain_break(self):
+        """The offset skips residues of the same peptide, not of the chain."""
+        model = self.make_model([(0, 0, 0), (3, 0, 1), (20, 0, 0), (23, 0, 1)])
+        # A residue with no CA is in no peptide, nor is the water
+        model["A"].add(Residue((" ", 4, " "), "ALA", ""))
+        model["A"].add(Residue(("W", 5, " "), "HOH", ""))
+        for offset, expected in ((0, 3), (1, 2), (5, 2)):
+            with self.subTest(offset=offset):
+                cn = ExposureCN(model, 100, offset)
+                self.assertEqual([n for _, n in cn], [expected] * 4)
+                self.check_by_pairs(model, 100, offset)
+
+    def test_result_structures(self):
+        """The counts are ints, and keys, list and xtra have the old order."""
+        model = self.make_model([(0, 0, 0), (3, 0, 1), (6, 0, 0)], [(0, 3, 1)] * 2)
+        ids = [("A", (" ", i, " ")) for i in range(3)]
+        ids += [("B", (" ", i, " ")) for i in range(2)]
+        for cls, keys in (
+            (HSExposureCA, ["EXP_HSE_A_U", "EXP_HSE_A_D", "EXP_CB_PCB_ANGLE"]),
+            (HSExposureCB, ["EXP_HSE_B_U", "EXP_HSE_B_D"]),
+            (ExposureCN, ["EXP_CN"]),
+        ):
+            with self.subTest(cls=cls.__name__):
+                for residue in model.get_residues():
+                    residue.xtra.clear()
+                exposure = cls(model)
+                # Only the middle residue of a peptide has a pseudo-CB
+                expected = ids[1:2] if cls is HSExposureCA else ids
+                self.assertEqual(exposure.keys(), expected)
+                self.assertEqual(list(exposure.property_dict), expected)
+                for key, (residue, value) in zip(expected, exposure):
+                    self.assertIs(residue, model[key[0]][key[1]])
+                    self.assertEqual(list(residue.xtra), keys)
+                    counts = value[:2] if isinstance(value, tuple) else (value,)
+                    for count, name in zip(counts, keys):
+                        self.assertIs(type(count), int)
+                        self.assertIs(type(residue.xtra[name]), int)
+
+    def test_atoms_read_once(self):
+        """The number of vectors made grows with the residues, not the pairs."""
+        model = self.read_chain()
+        residues = len(model["A"])
+        for cls in (HSExposureCA, HSExposureCB):
+            with (
+                self.subTest(cls=cls.__name__),
+                mock.patch.object(
+                    Atom, "get_vector", autospec=True, side_effect=Atom.get_vector
+                ) as get_vector,
+            ):
+                cls(model)
+            self.assertLess(get_vector.call_count, 10 * residues)
+        with mock.patch.object(
+            Atom, "__sub__", autospec=True, side_effect=Atom.__sub__
+        ) as subtract:
+            ExposureCN(model)
+        # CaPPBuilder compares each residue with the next
+        self.assertLess(subtract.call_count, 2 * residues)
 
 
 if __name__ == "__main__":

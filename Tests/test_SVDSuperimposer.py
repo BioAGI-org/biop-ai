@@ -11,9 +11,17 @@ try:
     from numpy import around
     from numpy import array
     from numpy import array_equal
+    from numpy import asfortranarray
     from numpy import dot  # missing in old PyPy's micronumpy
+    from numpy import float32
+    from numpy import float64
+    from numpy import int8
+    from numpy import ma
+    from numpy import nan
+    from numpy import zeros
     from numpy.linalg import det  # Missing in PyPy 2.0 numpypy
     from numpy.linalg import svd  # Missing in PyPy 2.0 numpypy
+    from numpy.random import default_rng
 except ImportError:
     from Bio import MissingPythonDependencyError
 
@@ -22,6 +30,7 @@ except ImportError:
     ) from None
 
 from Bio.SVDSuperimposer import SVDSuperimposer
+from Bio.SVDSuperimposer import _sum_rows
 
 
 class SVDSuperimposerTest(unittest.TestCase):
@@ -129,6 +138,35 @@ class SVDSuperimposerTest(unittest.TestCase):
         self.assertTrue(
             array_equal(around(y_on_x2, decimals=3), around(y_x_solution, decimals=3))
         )
+
+    def test_sum_rows(self):
+        """Rows are added in order, exactly as the built-in sum adds them."""
+        coords = default_rng(1).normal(size=(1000, 3)) * 50
+        for dtype in (float32, float64):
+            x = coords.astype(dtype)
+            for name, y in (
+                ("C order", x),
+                ("Fortran order", asfortranarray(x)),
+                ("reversed", x[::-1]),
+                ("one row", x[:1]),
+                ("negative zeros", -zeros((4, 3), dtype)),
+            ):
+                with self.subTest(dtype=dtype.__name__, layout=name):
+                    result = _sum_rows(y)
+                    self.assertEqual(result.dtype, sum(y).dtype)
+                    self.assertEqual(result.tobytes(), sum(y).tobytes())
+
+    def test_sum_rows_other_types(self):
+        """Arrays that np.sum treats differently give what they always gave."""
+        x = array([[100, 1, 2], [100, 3, 4]], dtype=int8)
+        self.assertEqual(_sum_rows(x).dtype, int8)
+        self.assertEqual(_sum_rows(x).tolist(), [-56, 4, 6])
+        x = ma.masked_invalid(array([[1.0, nan, 2.0], [3.0, 4.0, 5.0]]))
+        self.assertEqual(_sum_rows(x).tolist(), [4.0, None, 7.0])
+        sup = SVDSuperimposer()
+        sup.set(zeros((0, 3)), zeros((0, 3)))
+        with self.assertRaises(ZeroDivisionError):
+            sup.run()
 
 
 if __name__ == "__main__":

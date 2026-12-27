@@ -10,9 +10,10 @@
 import warnings
 from math import pi
 
+import numpy as np
+
 from Bio.PDB.AbstractPropertyMap import AbstractPropertyMap
 from Bio.PDB.Polypeptide import CaPPBuilder
-from Bio.PDB.Polypeptide import is_aa
 from Bio.PDB.vectors import rotaxis
 
 
@@ -23,6 +24,25 @@ def _angle_or_none(v1, v2):
     except ValueError:
         # One of them has zero length
         return None
+
+
+def _skipped_positions(ppl, offset):
+    """Return how many of the distances 0, 1, 2... are within offset (PRIVATE)."""
+    longest = max((len(pp) for pp in ppl), default=0)
+    return sum(1 for distance in range(longest) if distance <= offset)
+
+
+def _less_than(values, radius):
+    """Compare an array with radius, as if one value at a time (PRIVATE).
+
+    NumPy 1 compares a float32 scalar with a Python float in double precision,
+    but a float32 array in single precision. NumPy 2 uses single precision for
+    both. Asking for the type that two scalars give is right for either.
+    """
+    if len(values) > 0 and isinstance(radius, (int, float, np.number)):
+        dtype = np.result_type(values.dtype.type(0), radius)
+        return values.astype(dtype, copy=False) < radius
+    return np.array([bool(value < radius) for value in values], dtype=bool)
 
 
 class _AbstractHSExposure(AbstractPropertyMap):
@@ -65,6 +85,11 @@ class _AbstractHSExposure(AbstractPropertyMap):
         hse_map = {}
         hse_list = []
         hse_keys = []
+        # CaPPBuilder only puts amino acids with a CA atom in a peptide
+        atoms = [residue["CA"] for pp in ppl for residue in pp]
+        first = 0  # index in atoms of the first residue of pp1
+        skipped = _skipped_positions(ppl, offset)
+        ca_coords = None
         for pp1 in ppl:
             for i in range(len(pp1)):
                 if i == 0:
@@ -86,27 +111,30 @@ class _AbstractHSExposure(AbstractPropertyMap):
                     # No direction for the half spheres (for example the CB
                     # atom sits on the CA atom), as for missing atoms
                     continue
-                hse_u = 0
-                hse_d = 0
                 ca2 = r2["CA"].get_vector()
-                for pp2 in ppl:
-                    for j in range(len(pp2)):
-                        if pp1 is pp2 and abs(i - j) <= offset:
-                            # neighboring residues in the chain are ignored
-                            continue
-                        ro = pp2[j]
-                        if not is_aa(ro) or not ro.has_id("CA"):
-                            continue
-                        cao = ro["CA"].get_vector()
-                        d = cao - ca2
-                        if d.norm() == 0:
-                            # A CA atom on this one is in neither half sphere
-                            continue
-                        if d.norm() < radius:
-                            if d.angle(pcb) < (pi / 2):
-                                hse_u += 1
-                            else:
-                                hse_d += 1
+                if ca_coords is None:
+                    ca_coords = np.array(
+                        [atom.get_vector().get_array() for atom in atoms]
+                    )
+                # neighboring residues in the chain are ignored
+                start = first + max(i - skipped + 1, 0)
+                end = first + min(i + skipped, len(pp1))
+                d = np.concatenate((ca_coords[:start], ca_coords[end:]))
+                d -= ca2.get_array()
+                # The steps below are those of Vector.norm and Vector.angle, in
+                # the same order, so that they round in the same way.
+                x, y, z = (d * d).T
+                norm = np.sqrt(x + y + z)
+                # A CA atom on this one is in neither half sphere
+                apart = norm != 0
+                d = d[apart]
+                norm = norm[apart]
+                near = _less_than(norm, radius)
+                x, y, z = (d[near] * pcb.get_array()).T
+                cosine = (x + y + z) / (norm[near] * pcb.norm())
+                angles = np.arccos(np.clip(cosine, -1, 1))
+                hse_u = int(np.count_nonzero(angles < (pi / 2)))
+                hse_d = len(angles) - hse_u
                 res_id = r2.get_id()
                 chain_id = r2.get_parent().get_id()
                 # Fill the 3 data structures
@@ -118,6 +146,7 @@ class _AbstractHSExposure(AbstractPropertyMap):
                 r2.xtra[hse_down_key] = hse_d
                 if angle_key:
                     r2.xtra[angle_key] = angle
+            first += len(pp1)
         AbstractPropertyMap.__init__(self, hse_map, hse_keys, hse_list)
 
     def _get_cb(self, r1, r2, r3):
@@ -320,24 +349,36 @@ class ExposureCN(AbstractPropertyMap):
         fs_map = {}
         fs_list = []
         fs_keys = []
+        # CaPPBuilder only puts amino acids with a CA atom in a peptide
+        atoms = [residue["CA"] for pp in ppl for residue in pp]
+        first = 0  # index in atoms of the first residue of pp1
+        skipped = _skipped_positions(ppl, offset)
+        coord_list = [atom.coord for atom in atoms]
+        # Leave integers, lists, mixed precisions and so on to Atom subtraction
+        usual = (
+            all(type(c) is np.ndarray and c.shape == (3,) for c in coord_list)
+            and len({c.dtype for c in coord_list}) == 1
+            and coord_list[0].dtype.kind == "f"
+        )
+        if usual:
+            coords = np.array(coord_list)
         for pp1 in ppl:
             for i in range(len(pp1)):
-                fs = 0
                 r1 = pp1[i]
-                if not is_aa(r1) or not r1.has_id("CA"):
-                    continue
                 ca1 = r1["CA"]
-                for pp2 in ppl:
-                    for j in range(len(pp2)):
-                        if pp1 is pp2 and abs(i - j) <= offset:
-                            continue
-                        r2 = pp2[j]
-                        if not is_aa(r2) or not r2.has_id("CA"):
-                            continue
-                        ca2 = r2["CA"]
-                        d = ca2 - ca1
-                        if d < radius:
-                            fs += 1
+                # neighboring residues in the chain are ignored
+                start = first + max(i - skipped + 1, 0)
+                end = first + min(i + skipped, len(pp1))
+                if usual:
+                    d = np.concatenate((coords[:start], coords[end:])) - ca1.coord
+                    # For each row this is the np.dot of Atom subtraction,
+                    # which may round differently from a sum of products.
+                    dd = np.matmul(d[:, np.newaxis, :], d[:, :, np.newaxis])
+                    distances = np.sqrt(dd[:, 0, 0])
+                    fs = int(np.count_nonzero(_less_than(distances, radius)))
+                else:
+                    others = atoms[:start] + atoms[end:]
+                    fs = sum(1 for ca2 in others if ca2 - ca1 < radius)
                 res_id = r1.get_id()
                 chain_id = r1.get_parent().get_id()
                 # Fill the 3 data structures
@@ -346,4 +387,5 @@ class ExposureCN(AbstractPropertyMap):
                 fs_keys.append((chain_id, res_id))
                 # Add to xtra
                 r1.xtra["EXP_CN"] = fs
+            first += len(pp1)
         AbstractPropertyMap.__init__(self, fs_map, fs_keys, fs_list)
