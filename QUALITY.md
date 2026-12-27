@@ -159,3 +159,10 @@ Several optional dependencies and external programs were unavailable, and the
 offline setting skipped network tests. The run therefore does not establish
 coverage of all optional functionality. This review did not test other Python
 versions or platforms.
+
+## `Bio/Seq.py`
+
+- `_get_fast_codon_table` takes its snapshot of a built-in table when that
+  table is first used, so if the table was edited in place before then and is
+  later restored, translation stays correct but slow. Fix: compare with the
+  table as it was registered. Found in the review of the numpy translation.

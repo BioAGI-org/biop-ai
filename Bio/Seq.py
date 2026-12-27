@@ -3318,7 +3318,6 @@ def _translate_str(
             )
             and type(sequence) is str
             and sequence.isascii()
-            and not dual_coding
             and isinstance(stop_symbol, str)
         ):
             head = 3000

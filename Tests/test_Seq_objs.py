@@ -916,6 +916,13 @@ class StringMethodTests(unittest.TestCase):
                     translate(sequence, stop_symbol=stop_symbol, gap="-"),
                     f"M{stop_symbol}KX-F" * 3000,
                 )
+                # With stop codons before the first ambiguous one
+                self.assertEqual(
+                    translate(
+                        "ATGTAA" * 20 + sequence, stop_symbol=stop_symbol, gap="-"
+                    ),
+                    f"M{stop_symbol}" * 20 + f"M{stop_symbol}KX-F" * 3000,
+                )
         # A gap which is also the default stop symbol does not end translation
         sequence = "ATG***TTT" * 3000
         self.assertEqual(translate(sequence, gap="*", to_stop=True), "M*F" * 3000)
@@ -937,6 +944,8 @@ class StringMethodTests(unittest.TestCase):
         self.assertEqual(
             translate(sequence, to_stop=True), "A" * 9000 + "X" + "A" * 9000
         )
+        sequence = "GCT" * 9000 + "NNNTAA" + "TA?" * 9000
+        self.assertEqual(translate(sequence, to_stop=True), "A" * 9000 + "X")
 
     def test_translate_long_errors(self):
         """Check a long sequence gives the error of its first bad codon."""
@@ -996,7 +1005,9 @@ class StringMethodTests(unittest.TestCase):
             self.assertEqual(
                 translate("ACG" * 5000 + "NNN" * 50000), "T" * 5000 + "X" * 50000
             )
-        self.assertLess(lookup.call_count, 5000)
+        codons = [call.args[1] for call in lookup.call_args_list]
+        self.assertEqual(codons.count("NNN"), 1)
+        self.assertLess(len(codons), 5000)
 
     def test_translate_short_does_not_import_numpy(self):
         """Check numpy is not loaded by Bio.Seq or a short translation.
