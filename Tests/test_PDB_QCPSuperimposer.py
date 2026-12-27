@@ -5,8 +5,13 @@
 
 """Tests for QCPSuperimposer module."""
 
-import tracemalloc
 import unittest
+
+try:
+    import tracemalloc
+except ImportError:
+    # PyPy does not have it
+    tracemalloc = None
 
 try:
     import numpy as np
@@ -427,6 +432,7 @@ class QCPSuperimposerTest(unittest.TestCase):
                 )
         self.assertEqual(_trace_of_square(np.ones((65, 3))), 195.0)
 
+    @unittest.skipIf(tracemalloc is None, "no tracemalloc")
     def test_memory(self):
         """The memory needed grows with the number of atoms, not its square."""
         natoms = 2000
