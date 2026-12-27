@@ -9,11 +9,11 @@
 
 import warnings
 from math import pi
-from typing import Any
+
+import numpy as np
 
 from Bio.PDB.AbstractPropertyMap import AbstractPropertyMap
 from Bio.PDB.Polypeptide import CaPPBuilder
-from Bio.PDB.Polypeptide import is_aa
 from Bio.PDB.vectors import rotaxis
 
 
@@ -39,8 +39,6 @@ def _less_than(values, radius):
     but a float32 array in single precision. NumPy 2 uses single precision for
     both. Asking for the type that two scalars give is right for either.
     """
-    import numpy as np
-
     if len(values) > 0 and isinstance(radius, (int, float, np.number)):
         dtype = np.result_type(values.dtype.type(0), radius)
         return values.astype(dtype, copy=False) < radius
@@ -80,8 +78,6 @@ class _AbstractHSExposure(AbstractPropertyMap):
         """
         if not offset >= 0:
             raise ValueError(f"offset must not be negative, not {offset}")
-        import numpy as np
-
         # For PyMOL visualization
         self.ca_cb_list = []
         ppb = CaPPBuilder()
@@ -348,8 +344,6 @@ class ExposureCN(AbstractPropertyMap):
         """
         if not offset >= 0:
             raise ValueError(f"offset must not be negative, not {offset}")
-        import numpy as np
-
         ppb = CaPPBuilder()
         ppl = ppb.build_peptides(model)
         fs_map = {}
@@ -359,20 +353,18 @@ class ExposureCN(AbstractPropertyMap):
         atoms = [residue["CA"] for pp in ppl for residue in pp]
         first = 0  # index in atoms of the first residue of pp1
         skipped = _skipped_positions(ppl, offset)
-        coords: Any = [atom.coord for atom in atoms]
+        coord_list = [atom.coord for atom in atoms]
         # Leave integers, lists, mixed precisions and so on to Atom subtraction
         usual = (
-            all(type(c) is np.ndarray and c.shape == (3,) for c in coords)
-            and len({c.dtype for c in coords}) == 1
-            and coords[0].dtype.kind == "f"
+            all(type(c) is np.ndarray and c.shape == (3,) for c in coord_list)
+            and len({c.dtype for c in coord_list}) == 1
+            and coord_list[0].dtype.kind == "f"
         )
         if usual:
-            coords = np.array(coords)
+            coords = np.array(coord_list)
         for pp1 in ppl:
             for i in range(len(pp1)):
                 r1 = pp1[i]
-                if not is_aa(r1) or not r1.has_id("CA"):
-                    continue
                 ca1 = r1["CA"]
                 # neighboring residues in the chain are ignored
                 start = first + max(i - skipped + 1, 0)

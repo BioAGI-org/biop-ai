@@ -109,6 +109,7 @@ class ResidueDepth_tests(unittest.TestCase):
             self.assertIsInstance(distance, np.float64)
         distance = min_dist(np.zeros(3, np.float32), surface.astype(np.float32))
         self.assertIsInstance(distance, np.float32)
+        self.assertEqual(min_dist((0, 0, 0), surface.astype(int)), 2.0)
         with self.assertRaisesRegex(ValueError, "empty"):
             min_dist((0.0, 0.0, 0.0), np.zeros((0, 3)))
         with self.assertRaisesRegex(ValueError, "ambiguous"):

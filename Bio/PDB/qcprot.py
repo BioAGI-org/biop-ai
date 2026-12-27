@@ -55,7 +55,8 @@ def _trace_of_square(coords):
     """
     size = 64
     blocks = [coords[i : i + size] for i in range(0, max(len(coords), 1), size)]
-    return np.sum(np.concatenate([np.diagonal(np.dot(b, b.T)) for b in blocks]))
+    # A copy of each diagonal, as a view would keep its whole block in memory
+    return np.sum(np.concatenate([np.diagonal(np.dot(b, b.T)).copy() for b in blocks]))
 
 
 def qcp(coords1, coords2, natoms):
