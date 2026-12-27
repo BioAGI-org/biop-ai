@@ -1475,6 +1475,148 @@ class NNITreeSearcher(TreeSearcher):
 # ######################## Parsimony Classes ##########################
 
 
+def _informative_columns(alignment):
+    """Return the columns with different letters as a 2D uint8 array (PRIVATE).
+
+    Each row of the array has the letters that ``alignment[:, i]`` gives for
+    one row of the alignment. Returns None unless the alignment is a plain
+    Alignment or MultipleSeqAlignment of SeqRecord objects with a Seq or
+    MutableSeq, and its rows can be read and are as long as the first one.
+    """
+    if type(alignment) is MultipleSeqAlignment:
+        records = list(alignment)
+    elif type(alignment) is Alignment:
+        records = alignment.sequences
+    else:
+        return None
+    if not all(
+        type(record) is SeqRecord and type(record.seq) in (Seq, MutableSeq)
+        for record in records
+    ):
+        return None
+    length = len(alignment[0])
+    try:
+        if type(alignment) is Alignment:
+            arr = np.array(alignment).view(np.uint8)
+        else:
+            data = b"".join([bytes(record.seq) for record in records])
+            if any(len(record.seq) != length for record in records):
+                return None
+            arr = np.frombuffer(data, dtype=np.uint8).reshape(len(records), length)
+    except (TypeError, ValueError):  # for example, an undefined sequence
+        return None
+    if arr.shape != (len(records), length):
+        return None
+    return arr[:, (arr != arr[0]).any(axis=0)]
+
+
+def _fitch_score(clades, rows, arr, letters):
+    """Return the Fitch score of all columns of arr (PRIVATE).
+
+    Arguments:
+     - clades  - the internal clades, children before parents.
+     - rows    - dictionary from each terminal clade to its row in arr.
+     - arr     - the letters, as a (taxa x columns) uint8 array.
+     - letters - the different letters in arr, at most 64.
+
+    The set of states of a clade in a column is an integer with one bit for
+    each letter.
+    """
+    bits = np.zeros(256, dtype=np.min_scalar_type(1 << (len(letters) - 1)))
+    bits[letters] = [1 << i for i in range(len(letters))]
+    states = {}
+    score = 0
+    for clade in clades:
+        # A child's states are not needed after this, so they are dropped
+        left, right = (
+            bits[arr[rows[child]]] if child in rows else states.pop(child)
+            for child in clade.clades[:2]
+        )
+        state = left & right
+        disjoint = state == 0
+        score += int(np.count_nonzero(disjoint))
+        np.bitwise_or(left, right, out=state, where=disjoint)
+        states[clade] = state
+    return score
+
+
+def _step_costs(matrix, num_additions):
+    """Return the scoring matrix as arrays for _sankoff_score (PRIVATE).
+
+    Returns the matrix as a float64 array, and a boolean array that is True
+    where the entry is a float rather than an int. Returns None if an entry
+    is of another type, nan or minus infinity, or if a sum of num_additions
+    entries might be too large for float64 arithmetic to be exact for ints.
+    """
+    names = matrix.names
+    entries = [[matrix[name1, name2] for name2 in names] for name1 in names]
+    limit = 2**53 // num_additions
+    for row in entries:
+        for value in row:
+            if type(value) is not int and type(value) is not float:
+                return None
+            if not (abs(value) <= limit or value == float("inf")):
+                return None
+    is_float = np.array([[type(value) is float for value in row] for row in entries])
+    # adding 0.0 turns -0.0 into 0.0, as adding the score 0 of a letter does
+    return np.array(entries, dtype=np.float64) + 0.0, is_float
+
+
+def _sankoff_score(clades, rows, arr, codes, costs, is_float):
+    """Return the Sankoff score of all columns of arr (PRIVATE).
+
+    Arguments:
+     - clades   - the internal clades, children before parents.
+     - rows     - dictionary from each terminal clade to its row in arr.
+     - arr      - the letters, as a (taxa x columns) uint8 array.
+     - codes    - the index in the scoring matrix of each letter.
+     - costs    - the scoring matrix, as a float64 array.
+     - is_float - True for the entries that are floats, False for ints.
+
+    Adding up Python numbers gives an int if they are all ints. If the matrix
+    has both types, this follows the types of the entries that make up each
+    minimum (the first one, if several are equal) to return the same type.
+    """
+    size = len(costs)
+    any_float = is_float.all()  # whether any column has a float score
+    mixed = is_float.any() and not any_float
+
+    def step(child, letters):
+        """Return the lowest cost below child for each state of its parent."""
+        if child in rows:
+            index = codes[letters[rows[child]]]
+            return costs[:, index], is_float[:, index] if mixed else None
+        below, below_float = scores.pop(child)
+        best = np.full(below.shape, np.inf)
+        best_float = np.ones(below.shape, dtype=bool) if mixed else None
+        for state in range(size):
+            total = costs[:, state, np.newaxis] + below[state]
+            if mixed:
+                total_float = is_float[:, state, np.newaxis] | below_float[state]
+                np.copyto(best_float, total_float, where=total < best)
+            np.minimum(best, total, out=best)
+        return best, best_float
+
+    column_scores = np.empty(arr.shape[1])
+    # Blocks of columns keep the arrays small, whatever the alignment length
+    block = max(1, 32768 // size)
+    for start in range(0, arr.shape[1], block):
+        letters = arr[:, start : start + block]
+        scores = {}
+        for clade in clades:
+            left, left_float = step(clade.clades[0], letters)
+            right, right_float = step(clade.clades[1], letters)
+            scores[clade] = left + right, left_float | right_float if mixed else None
+        root, root_float = scores[clade]
+        column_scores[start : start + block] = root.min(axis=0)
+        if mixed:
+            first = root.argmin(axis=0)
+            any_float |= root_float[first, np.arange(len(first))].any()
+    # one at a time from left to right, as sum() may round differently
+    score = np.cumsum(column_scores)[-1].item()
+    return score if any_float else int(score)
+
+
 class ParsimonyScorer(Scorer):
     """Parsimony scorer with a scoring matrix.
 
@@ -1521,6 +1663,10 @@ class ParsimonyScorer(Scorer):
                     "Taxon names of the input tree should be the same with the alignment."
                 )
         # term_align = dict(zip(terms, alignment))
+        score = self._vector_score(tree, terms, alignment)
+        if score is not None:
+            return score
+        # Score the columns one by one
         score = 0
         for i in range(len(alignment[0])):
             # parsimony score for column_i
@@ -1581,6 +1727,48 @@ class ParsimonyScorer(Scorer):
                 # TODO: resolve internal states
             score += score_i
         return score
+
+    def _vector_score(self, tree, terms, alignment):
+        """Return the score using numpy on all columns at once (PRIVATE).
+
+        It returns None, so that get_score goes through the columns one by
+        one, for any input that might not give exactly the same result, or
+        exception, here: a tree and an alignment that do not have the same
+        number of taxa, or have only one; a tree with the same clade object
+        in two places; rows that _informative_columns does not read; more
+        than 64 different letters, without a matrix; a letter that is not in
+        the matrix; or matrix entries that _step_costs does not take.
+        """
+        num_rows = len(alignment)
+        if num_rows != len(terms) or num_rows < 2:
+            return None
+        arr = _informative_columns(alignment)
+        if arr is None:
+            return None
+        if arr.shape[1] == 0:
+            return 0
+        seen = np.zeros(256, dtype=bool)
+        for row in arr:
+            seen[row] = True
+        letters = np.flatnonzero(seen).tolist()
+        clades = tree.get_nonterminals(order="postorder")
+        if len(set(clades)) != len(clades):
+            return None
+        rows = {term: i for i, term in enumerate(terms)}
+        if not self.matrix:
+            if len(letters) > 64:
+                return None
+            return _fitch_score(clades, rows, arr, letters)
+        alphabet = self.matrix.names
+        codes = np.zeros(256, dtype=np.intp)
+        for letter in letters:
+            if chr(letter) not in alphabet:
+                return None
+            codes[letter] = alphabet.index(chr(letter))
+        costs = _step_costs(self.matrix, 2 * num_rows * arr.shape[1])
+        if costs is None:
+            return None
+        return _sankoff_score(clades, rows, arr, codes, *costs)
 
 
 class ParsimonyTreeConstructor(TreeConstructor):
