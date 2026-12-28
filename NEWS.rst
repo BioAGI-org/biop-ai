@@ -59,7 +59,9 @@ and the default branch is now ``main`` rather than ``master``.
 structure totals for structures built or copied in code. Atoms were looked up
 by a cached ``full_id``, which is stale after a chain is copied, renamed or
 moved, so one atom's area could be counted in place of another's. By Krish
-Joshi (biopython/biopython#5493, for biopython/biopython#5489).
+Joshi (biopython/biopython#5493, for biopython/biopython#5489). In addition,
+two copied residues or chains with the same stale ``full_id`` now both get a
+total. Before, one of them got none.
 
 ``Tm_NN`` and ``Tm_GC`` in ``Bio.SeqUtils.MeltingTemp`` raise a ``ValueError``
 which says so when the sequence has no usable bases, not an ``IndexError`` or

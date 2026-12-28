@@ -142,9 +142,7 @@ class TestShrakeRupley(unittest.TestCase):
 
     def test_level_copied_disordered_residues(self):
         """Give each residue a total when copies share a cached ID."""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            structure = PDBParser().get_structure("X", DATADIR / "a_structure.pdb")
+        structure = self.parser.get_structure("X", DATADIR / "a_structure.pdb")
         model = Model(0)
         for chain_id in "XY":
             # This chain has point mutations. Renaming a copy resets the ID of
@@ -159,8 +157,7 @@ class TestShrakeRupley(unittest.TestCase):
                 residue.disordered_select(next(n for n in names if n != selected))
 
         ShrakeRupley(n_points=10).compute(model, level="R")
-        for atom in model.get_atoms():
-            residue = atom.get_parent()
+        for residue in model.get_residues():
             atom_sum = sum(a.sasa for a in residue.get_atoms())
             self.assertAlmostEqual(atom_sum, residue.sasa, places=2)
 
