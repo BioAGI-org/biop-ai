@@ -53,6 +53,8 @@ in a residue)::
 import functools
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import tempfile
 import warnings
@@ -348,6 +350,23 @@ def _read_vertex_array(filename):
     return np.array(vertex_list)
 
 
+def _msms_command(msms):
+    """Return the program and options in an MSMS argument as a list (PRIVATE).
+
+    An argument that names a program is used whole, so that its path can hold
+    spaces. Anything else is split as a shell would, for example "msms -density 3".
+    """
+    msms = os.fspath(msms)
+    program = shutil.which(os.path.expanduser(msms))
+    if program:
+        return [program]
+    try:
+        parts = shlex.split(msms, posix=os.name != "nt")
+    except ValueError as err:
+        raise RuntimeError(f"Cannot parse the MSMS command: {msms}") from err
+    return [os.path.expanduser(part) for part in parts]
+
+
 def get_surface(model, MSMS="msms"):
     """Represent molecular surface as a vertex list array.
 
@@ -356,12 +375,15 @@ def get_surface(model, MSMS="msms"):
 
     Arguments:
      - model - BioPython PDB model object (used to get atoms for input model)
-     - MSMS - name or path of the msms executable. It is run without a shell,
-       so it cannot include options, and "~" is not expanded.
+     - MSMS - name or path of the msms executable, optionally followed by
+       options, as in "msms -density 3". It is run without a shell, so shell
+       syntax such as "$HOME" or ";" has no effect.
 
     Raises RuntimeError if msms cannot be run or gives no surface.
 
     """
+    cmd = _msms_command(MSMS)
+
     # Replace pdb_to_xyzr
     # Make x,y,z,radius file
     atom_list = Selection.unfold_entities(model, "A")
@@ -375,7 +397,7 @@ def get_surface(model, MSMS="msms"):
 
     # Make surface
     surface_tmp = tempfile.NamedTemporaryFile(delete=False).name
-    cmd = [MSMS, "-probe_radius", "1.5", "-if", xyz_tmp, "-of", surface_tmp]
+    cmd += ["-probe_radius", "1.5", "-if", xyz_tmp, "-of", surface_tmp]
     try:
         subprocess.run(cmd, stdout=subprocess.DEVNULL, check=False)
     except OSError as err:
