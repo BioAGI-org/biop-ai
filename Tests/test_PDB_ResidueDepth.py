@@ -244,7 +244,7 @@ echo "1.0 2.0 3.0 0.0 0.0 1.0 1 1 1" > "$2.vert"
 
     def test_msms_command_windows_path(self):
         """A quoted Windows path keeps its backslashes and loses its quotes."""
-        with mock.patch("Bio.PDB.ResidueDepth.os.name", "nt"):
+        with mock.patch.object(os, "name", "nt"):
             command = _msms_command(r'"C:\Program Files\msms.exe" -density 3')
         self.assertEqual(command, [r"C:\Program Files\msms.exe", "-density", "3"])
 
