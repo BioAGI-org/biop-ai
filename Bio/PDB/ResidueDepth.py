@@ -360,8 +360,10 @@ def _msms_command(msms):
     program = shutil.which(os.path.expanduser(msms))
     if program:
         return [program]
+    # In a Windows path a backslash is not an escape character
+    command = msms.replace("\\", "\\\\") if os.name == "nt" else msms
     try:
-        parts = shlex.split(msms, posix=os.name != "nt")
+        parts = shlex.split(command)
     except ValueError as err:
         raise RuntimeError(f"Cannot parse the MSMS command: {msms}") from err
     return [os.path.expanduser(part) for part in parts]
@@ -402,7 +404,10 @@ def get_surface(model, MSMS="msms"):
         subprocess.run(cmd, stdout=subprocess.DEVNULL, check=False)
     except OSError as err:
         for fn in [xyz_tmp, surface_tmp]:
-            os.remove(fn)
+            try:
+                os.remove(fn)
+            except OSError:
+                pass
         raise RuntimeError(
             f"Failed to generate surface file using command:\n{' '.join(cmd)}"
         ) from err

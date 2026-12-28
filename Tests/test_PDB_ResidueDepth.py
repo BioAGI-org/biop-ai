@@ -30,6 +30,7 @@ from Bio.PDB.Atom import Atom
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
 from Bio.PDB.Residue import Residue
 from Bio.PDB.ResidueDepth import _get_atom_radius
+from Bio.PDB.ResidueDepth import _msms_command
 from Bio.PDB.ResidueDepth import get_surface
 from Bio.PDB.ResidueDepth import min_dist
 
@@ -240,6 +241,12 @@ echo "1.0 2.0 3.0 0.0 0.0 1.0 1 1 1" > "$2.vert"
                                 handle.read().startswith(options + "-probe_radius 1.5 ")
                             )
             self.assertFalse(os.path.exists(injected))
+
+    def test_msms_command_windows_path(self):
+        """A quoted Windows path keeps its backslashes and loses its quotes."""
+        with mock.patch("Bio.PDB.ResidueDepth.os.name", "nt"):
+            command = _msms_command(r'"C:\Program Files\msms.exe" -density 3')
+        self.assertEqual(command, [r"C:\Program Files\msms.exe", "-density", "3"])
 
     def test_get_surface_missing_msms(self):
         """A missing msms program raises RuntimeError, as a failed run does."""
