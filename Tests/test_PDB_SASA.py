@@ -140,6 +140,30 @@ class TestShrakeRupley(unittest.TestCase):
                 atom_sum = sum(a.sasa for a in entity.get_atoms())
                 self.assertAlmostEqual(atom_sum, entity.sasa, places=2)
 
+    def test_level_copied_disordered_residues(self):
+        """Give each residue a total when copies share a cached ID."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            structure = PDBParser().get_structure("X", DATADIR / "a_structure.pdb")
+        model = Model(0)
+        for chain_id in "XY":
+            # This chain has point mutations. Renaming a copy resets the ID of
+            # the selected residue at each, but not of the other one.
+            chain = structure[1]["A"].copy()
+            chain.id = chain_id
+            model.add(chain)
+        for residue in model.get_residues():
+            if residue.is_disordered() == 2:
+                selected = residue.get_resname()
+                names = residue.disordered_get_id_list()
+                residue.disordered_select(next(n for n in names if n != selected))
+
+        ShrakeRupley(n_points=10).compute(model, level="R")
+        for atom in model.get_atoms():
+            residue = atom.get_parent()
+            atom_sum = sum(a.sasa for a in residue.get_atoms())
+            self.assertAlmostEqual(atom_sum, residue.sasa, places=2)
+
     # Exceptions
     def test_fail_probe_radius(self):
         """Raise exception on bad probe_radius parameter."""

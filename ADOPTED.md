@@ -55,8 +55,9 @@ The licence box is ticked.
 
 **Taken:** `215520db3`, cherry-picked with `-x`.
 
-**Added by the fork:** nothing in the code. The import block of the test file
-was merged by hand.
+**Added by the fork:** residues and chains are told apart by identity, not by
+their cached `full_id`. Two copies with the same stale id were merged, so one
+got no total. The import block of the test file was merged by hand.
 
 **Left behind:** the commit with only the `NEWS.rst` and `CONTRIB.rst` lines,
 which are written again here.
