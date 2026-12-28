@@ -703,18 +703,20 @@ class ParallelProbeTests(unittest.TestCase):
 
 
 class CIWorkflowTests(unittest.TestCase):
-    def read_ci_yml(self):
-        """Return the text of .github/workflows/ci.yml, or skip without it."""
-        path = os.path.join(TESTS_DIR, os.pardir, ".github", "workflows", "ci.yml")
-        if not os.path.isfile(path):
-            self.skipTest("no .github/workflows/ci.yml, e.g. in an sdist")
+    def read_workflow(self, name):
+        """Return the text of a file in .github/workflows, or skip without it."""
+        folder = os.path.join(TESTS_DIR, os.pardir, ".github", "workflows")
+        if not os.path.isdir(folder):
+            self.skipTest("no .github/workflows, e.g. in an sdist")
+        path = os.path.join(folder, name)
         with open(path, encoding="utf-8") as handle:
             return handle.read()
 
     def test_check_tests_waits_for_every_test_job(self):
         # check_tests is the "All tests passed" gate that docs waits for, so
-        # it must need every test_* job in .github/workflows/ci.yml.
-        text = self.read_ci_yml()
+        # it must need every test_* job in .github/workflows/ci.yml. The macOS
+        # job is in macos.yml, so that a lack of runners cannot fail CI.
+        text = self.read_workflow("ci.yml")
         # Job keys and needs may carry a trailing comment, and a job body may
         # hold blank lines.
         jobs = set(re.findall(r"^  (test_\w+): *(?:#.*)?$", text, re.MULTILINE))
@@ -731,7 +733,7 @@ class CIWorkflowTests(unittest.TestCase):
     def test_macos_and_windows_install_graphics_dependencies(self):
         # Without reportlab and Pillow every Bio.Graphics and KGML rendering
         # test skips, and expected_skips.txt allows that, so nothing warns.
-        text = self.read_ci_yml()
+        text = self.read_workflow("ci.yml") + self.read_workflow("macos.yml")
         for job in ("test_macos", "test_windows"):
             with self.subTest(job=job):
                 body = re.search(
@@ -756,11 +758,11 @@ class CIWorkflowTests(unittest.TestCase):
     def test_test_jobs_fail_on_test_failures(self):
         # The Windows test step was continue-on-error as a stopgap, and while
         # it was, 29 to 41 failing tests per run were reported as success.
-        text = self.read_ci_yml()
+        text = self.read_workflow("ci.yml") + self.read_workflow("macos.yml")
         jobs = re.findall(
             r"^  (test_\w+): *(?:#.*)?\n((?:(?:    .*)?\n)*)", text, re.MULTILINE
         )
-        self.assertIn("test_windows", [job for job, body in jobs])
+        self.assertLessEqual({"test_macos", "test_windows"}, {job for job, _ in jobs})
         for job, body in jobs:
             with self.subTest(job=job):
                 # Any value but false (true, or an expression) lets the job
