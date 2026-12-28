@@ -187,3 +187,8 @@ versions or platforms.
   (`tmp.ko01100.kgml`) from the current directory. So one test can delete a
   file that another is reading, if pytest-xdist splits the module between
   workers. Fix: use a temporary directory. Seen while testing PR #742.
+
+## `Bio/SeqUtils/MeltingTemp.py`
+
+- `Tm_NN` accepts a `SeqRecord` as `seq` but not as `c_seq`, which it converts
+  with `str()`. Fix: use `_seq_to_str` for both. Found in the review of PR #736.
