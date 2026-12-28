@@ -251,11 +251,13 @@ echo "1.0 2.0 3.0 0.0 0.0 1.0 1 1 1" > "$2.vert"
     def test_get_surface_missing_msms(self):
         """A missing msms program raises RuntimeError, as a failed run does."""
         atom = self._make_atom(" ", "ALA", "CA", "C")
-        for msms in ("no-such-msms-program", "no-such-dir/msms -density 3", "msms '"):
+        for msms, message in (
+            ("no-such-msms-program", "Failed to generate surface"),
+            ("no-such-dir/msms -density 3", "Failed to generate surface"),
+            ("msms '", "Cannot parse"),
+        ):
             with self.subTest(msms=msms):
-                with self.assertRaisesRegex(
-                    RuntimeError, "Failed to generate surface|Cannot parse"
-                ):
+                with self.assertRaisesRegex(RuntimeError, message):
                     get_surface(atom.get_parent(), MSMS=msms)
 
 
