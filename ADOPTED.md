@@ -56,12 +56,15 @@ run directly. The licence box is ticked.
 with `-x`.
 
 **Added by the fork:** a missing program still raises `RuntimeError`, as
-before, not `FileNotFoundError`. The docstring says that `MSMS` cannot include
-options or `~`.
+before, not `FileNotFoundError`. `MSMS` can still hold options, as in
+`"msms -density 3"`, and `~`. The original change refused both, but published
+code relies on options, for example EquiBind's
+`get_surface(rec, 'msms -density 1')`.
 
-**Left behind:** nothing. The competing pull request
-[#5484](https://github.com/biopython/biopython/pull/5484) makes the same change
-without a test.
+**Left behind:** nothing. Upstream closed this pull request, and
+[#5498](https://github.com/biopython/biopython/pull/5498) by A7reus, open on
+2026-12-28, makes the same change without a test. It also refuses options, so
+keep this fork's `_msms_command` if it is merged there.
 
 ### [#5493](https://github.com/biopython/biopython/pull/5493) — Krish Joshi (Supposeduck30)
 

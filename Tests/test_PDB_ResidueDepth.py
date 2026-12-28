@@ -11,7 +11,10 @@
 # package.
 """Unit tests for the Bio.PDB.ResidueDepth module."""
 
+import os
+import pathlib
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 import warnings
@@ -199,12 +202,53 @@ class ResidueDepth_tests(unittest.TestCase):
             self.assertEqual(m.call_args[0][0][0], "custom_msms")
             self.assertEqual(surface.shape, (1, 3))
 
+    @unittest.skipIf(os.name == "nt", "the stand-in for msms is a shell script")
+    def test_get_surface_msms_argument(self):
+        """MSMS can be a path with spaces, or a command with options."""
+        residue = self._make_atom(" ", "ALA", "CA", "C").get_parent()
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "my programs")
+            os.mkdir(bin_dir)
+            msms = os.path.join(bin_dir, "msms")
+            log = os.path.join(tmp, "log")
+            with open(msms, "w") as handle:
+                # Log the options, then write a one-vertex surface to -of
+                handle.write(f"""#!/bin/sh
+echo "$@" > '{log}'
+while [ "$1" != -of ]; do shift; done
+echo "1.0 2.0 3.0 0.0 0.0 1.0 1 1 1" > "$2.vert"
+""")
+            os.chmod(msms, 0o700)
+            path = os.pathsep.join([bin_dir, os.environ["PATH"]])
+            injected = os.path.join(tmp, "injected")
+            with mock.patch.dict(os.environ, {"PATH": path, "HOME": bin_dir}):
+                for argument, options in (
+                    ("msms", ""),
+                    ("msms -density 3", "-density 3 "),
+                    ("~/msms", ""),
+                    ("~/msms -density 3", "-density 3 "),
+                    (msms, ""),
+                    (pathlib.Path(msms), ""),
+                    (f"'{msms}' -density 3", "-density 3 "),
+                    (f"msms ; touch {injected} ;", f"; touch {injected} ; "),
+                ):
+                    with self.subTest(MSMS=argument):
+                        surface = get_surface(residue, MSMS=argument)
+                        self.assertEqual(surface.tolist(), [[1.0, 2.0, 3.0]])
+                        with open(log) as handle:
+                            self.assertTrue(
+                                handle.read().startswith(options + "-probe_radius 1.5 ")
+                            )
+            self.assertFalse(os.path.exists(injected))
+
     def test_get_surface_missing_msms(self):
         """A missing msms program raises RuntimeError, as a failed run does."""
         atom = self._make_atom(" ", "ALA", "CA", "C")
-        for msms in ("no-such-msms-program", "no-such-dir/msms -density 3"):
+        for msms in ("no-such-msms-program", "no-such-dir/msms -density 3", "msms '"):
             with self.subTest(msms=msms):
-                with self.assertRaisesRegex(RuntimeError, "Failed to generate surface"):
+                with self.assertRaisesRegex(
+                    RuntimeError, "Failed to generate surface|Cannot parse"
+                ):
                     get_surface(atom.get_parent(), MSMS=msms)
 
 
