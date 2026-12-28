@@ -397,6 +397,8 @@ class SequentialPhylipIterator(PhylipIterator):
             raise ValueError("First line should have two integers") from None
 
         assert self._is_header(line)  # noqa: S101
+        if number_of_seqs < 1 or length_of_seqs < 1:
+            raise ValueError("First line should have two positive integers")
 
         if (
             self.records_per_alignment is not None
