@@ -250,10 +250,12 @@ class ShrakeRupley:
 
         # Aggregate values per entity level if necessary
         if level != "A":
-            entities = set(atoms)
+            entities = atoms
             target = _ENTITY_HIERARCHY[level]
             for _ in range(target):
-                entities = {e.parent for e in entities}
+                # Entities compare by cached ID, which can be stale, so a set
+                # could merge two of them
+                entities = {id(e.parent): e.parent for e in entities}.values()
 
             for e in entities:
                 e.sasa = sum(a.sasa for a in e.get_atoms())
