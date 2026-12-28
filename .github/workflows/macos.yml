@@ -1,0 +1,78 @@
+name: macOS
+
+# The macOS tests are apart from ci.yml so that they cannot hold it up. GitHub is
+# short of macOS runners and often cancels these jobs after 15 minutes without
+# starting them, which failed the whole CI run and skipped the docs build.
+# continue-on-error does not help, as it does not cover a job that never starts.
+#
+# CI can be green while this is red, so look here too before merging. "The job was
+# not acquired by Runner" means no tests ran; any other failure needs a look.
+#
+# To make macOS part of CI again, move test_macos back to ci.yml and add it to the
+# needs of check_tests.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  schedule:
+    # Mondays 03:00 UTC, like ci.yml.
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test_macos:
+    timeout-minutes: 15
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.14"]
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install Python packaging tools
+      run: |
+        python -m pip install --upgrade pip setuptools wheel
+
+    - name: Install minimal Python dependencies
+      run: |
+        python -m pip install numpy reportlab pillow pytest pytest-xdist pytest-cov
+
+    - name: Debug Info
+      run: |
+        python -m pip list
+
+    - name: Install from source
+      run: |
+        python -m pip install .
+
+    - name: Run test suite
+      working-directory: ${{ runner.temp }}
+      run: |
+        python -m pytest "$GITHUB_WORKSPACE/Tests" --offline -n auto --dist loadfile --cov --cov-config="$GITHUB_WORKSPACE/pyproject.toml" --cov-report=xml:"$GITHUB_WORKSPACE/Tests/coverage.xml"
+
+    - name: Upload coverage to codecov
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
+      with:
+        name: macOS GitHub Actions ${{ matrix.python-version }}
+        disable_search: true
+        files: Tests/coverage.xml
+        fail_ci_if_error: false
+      env:
+        CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -255,7 +255,7 @@ jobs:
   # from source. Real, installable, import-tested wheels are built by
   # release.yml using cibuildwheel.
 
-  # Run tests in parallel across Linux, MacOS, and Windows
+  # Run tests in parallel across Linux, MacOS (in macos.yml), and Windows
   # hosts (thus the three steps and not the single matrix entry).
   #
   # Linux tests install all the dev dependencies, while MacOS and Windows
@@ -411,54 +411,6 @@ jobs:
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
       with:
         name: Linux GitHub Actions ${{ matrix.python-version }}
-        disable_search: true
-        files: Tests/coverage.xml
-        fail_ci_if_error: false
-      env:
-        CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  test_macos:
-    timeout-minutes: 15
-    needs: [style, build]
-    runs-on: macos-latest
-    strategy:
-      matrix:
-        python-version: ["3.10", "3.14"]
-
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      with:
-        persist-credentials: false
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-      with:
-        python-version: ${{ matrix.python-version }}
-
-    - name: Install Python packaging tools
-      run: |
-        python -m pip install --upgrade pip setuptools wheel
-
-    - name: Install minimal Python dependencies
-      run: |
-        python -m pip install numpy reportlab pillow pytest pytest-xdist pytest-cov
-
-    - name: Debug Info
-      run: |
-        python -m pip list
-
-    - name: Install from source
-      run: |
-        python -m pip install .
-
-    - name: Run test suite
-      working-directory: ${{ runner.temp }}
-      run: |
-        python -m pytest "$GITHUB_WORKSPACE/Tests" --offline -n auto --dist loadfile --cov --cov-config="$GITHUB_WORKSPACE/pyproject.toml" --cov-report=xml:"$GITHUB_WORKSPACE/Tests/coverage.xml"
-
-    - name: Upload coverage to codecov
-      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
-      with:
-        name: macOS GitHub Actions ${{ matrix.python-version }}
         disable_search: true
         files: Tests/coverage.xml
         fail_ci_if_error: false
@@ -674,7 +626,7 @@ jobs:
   # Flag step
   check_tests:
     timeout-minutes: 10
-    needs: [test_linux, test_macos, test_linux_arm, test_windows, test_pypy, test_freethreaded]
+    needs: [test_linux, test_linux_arm, test_windows, test_pypy, test_freethreaded]
     runs-on: ubuntu-latest
     steps:
       - run: echo All tests passed.
