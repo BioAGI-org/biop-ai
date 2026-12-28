@@ -119,7 +119,8 @@ class TestPhylipIO(unittest.TestCase):
 
     def test_bad_sequential_header(self):
         """Zero or negative counts are an error, not an empty alignment."""
-        for header in ("-1 4", "0 4", "0 0", "1 -4", "1 0"):
+        # The last one follows a good alignment
+        for header in ("-1 4", "0 4", "0 0", "1 -4", "1 0", "1 4\nBeta      ACGT\n0 4"):
             with self.subTest(header=header):
                 handle = StringIO(f" {header}\nAlpha     ACGT\n")
                 with self.assertRaisesRegex(
