@@ -174,3 +174,16 @@ versions or platforms.
   `record.seq`, as for larger alignments. Then `_informative_columns` in
   `Bio/Phylo/TreeConstruction.py` need not refuse records with features. Found
   in the review of the numpy parsimony score.
+
+## `Bio/AlignIO/PhylipIO.py`
+
+- `SequentialPhylipIterator.__next__` tests `if line == ""` straight after
+  `if not line: break`, so that branch never runs. Fix: delete it. Found in
+  the review of PR #742.
+
+## `Tests/test_KGML_nographics.py`
+
+- Every test's `tearDown` deletes the same fixed file names
+  (`tmp.ko01100.kgml`) from the current directory. So one test can delete a
+  file that another is reading, if pytest-xdist splits the module between
+  workers. Fix: use a temporary directory. Seen while testing PR #742.
