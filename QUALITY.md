@@ -177,9 +177,9 @@ versions or platforms.
 
 ## `Bio/AlignIO/PhylipIO.py`
 
-- `SequentialPhylipIterator.__next__` tests `if line == ""` straight after
-  `if not line: break`, so that branch never runs. Fix: delete it. Found in
-  the review of PR #742.
+- `SequentialPhylipIterator.__next__` repeats the header reading and checks of
+  `PhylipIterator.__next__`, so a fix to one can miss the other. Fix: share a
+  helper. Found in the review of PR #742.
 
 ## `Tests/test_KGML_nographics.py`
 
