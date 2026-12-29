@@ -81,7 +81,8 @@ class DecodeTests(unittest.TestCase):
                         # Tables where a codon is both a stop and an amino acid
                         warnings.simplefilter("ignore", BiopythonWarning)
                         expected = sequence.translate(table=table)
-                    self.assertEqual(code.decode(sequence).protein, expected)
+                        actual = code.decode(sequence).protein
+                    self.assertEqual(actual, expected)
 
     def test_extra_codons(self):
         for extra, sequence, protein in (
@@ -138,6 +139,9 @@ class DecodeTests(unittest.TestCase):
             ([Jump(3, 10)], "outside the sequence"),
             ([Jump(3, 4), Jump(3, 5)], "same place"),
             ([Recode(3, 6, "Sec")], "not one letter"),
+            ([Recode(3, 6, "\u00e9")], "not one letter"),
+            ([Jump(3, 4)] * 2, "same place"),
+            ([Recode(3, 6, "U")] * 2, "same place"),
         ):
             with self.subTest(events=events):
                 with self.assertRaisesRegex(ValueError, message):
@@ -159,6 +163,24 @@ class DecodeTests(unittest.TestCase):
             code.decode("ATGAGGATAA").codons,
             (Codon(0, 3, "M"), Codon(3, 7, "S"), Codon(7, 10, "*")),
         )
+
+    def test_extra_is_read_only(self):
+        code = GeneticCode.from_table(1, extra={"AGGA": "S"})
+        with self.assertRaises(TypeError):
+            code.extra["TGA"] = "W"
+
+    def test_codon_that_can_be_a_stop_or_an_amino_acid(self):
+        """In table 27 this is TGA, which can be tryptophan."""
+        code = GeneticCode.from_table(27)
+        with self.assertWarnsRegex(BiopythonWarning, "'TGA' at position 3"):
+            self.assertEqual(code.decode("ATGTGA").protein, "MW")
+        with self.assertRaisesRegex(CodonTable.TranslationError, "stop codon or an"):
+            code.decode("ATGTGA", to_stop=True)
+        events = [Recode(3, 6, "*")]
+        self.assertEqual(code.decode("ATGTGA", events, to_stop=True).protein, "M")
+        (reading,) = code.find_readings("ATGTGATGA")
+        self.assertEqual(reading.protein, "MW*")
+        self.assertEqual(code.count_readings("ATGTGATGA"), 1)
 
     def test_to_stop(self):
         code = GeneticCode.from_table(1)
@@ -224,6 +246,15 @@ class FindReadingsTests(unittest.TestCase):
             with self.subTest(sequence=sequence):
                 self.assertEqual(list(code.find_readings(sequence)), [])
                 self.assertEqual(code.count_readings(sequence), 0)
+
+    def test_ambiguous_letters(self):
+        code = GeneticCode.from_table(1, extra={"TAA": "Q", "TAG": "Q"})
+        for sequence in ("ATGTAR", "ATGTANTGA"):
+            with self.subTest(sequence=sequence):
+                with self.assertRaisesRegex(CodonTable.TranslationError, "search"):
+                    list(code.find_readings(sequence))
+                with self.assertRaisesRegex(CodonTable.TranslationError, "search"):
+                    code.count_readings(sequence)
 
     def test_many_readings(self):
         """The first few come quickly, however many there are."""
