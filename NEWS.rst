@@ -240,9 +240,8 @@ refactored. Valid files give the same results, except that some which used to
 fail are now read:
 
 - Tabular: a query with no hits, and so no ``Fields`` line, or with ``": "`` in
-  its description, is read. A file with no closing ``processed`` line, or a
-  query with hits but no ``Fields`` line of its own, raises ``ValueError``.
-  Before, the ``Fields`` line of the previous query was used if there was one.
+  its description, is read. A file with no closing ``processed`` line, or no
+  ``Fields`` line before the first hit, raises ``ValueError``.
 - SAM: an unmapped read with ``*`` for its sequence is read as a query of
   length zero; writing unmapped reads is still not supported. For an alignment
   with no aligned query letters, the writer takes the strand from ``flag``

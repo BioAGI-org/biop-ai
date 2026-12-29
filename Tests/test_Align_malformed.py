@@ -408,15 +408,13 @@ class TestSubstitutionMatrices(unittest.TestCase):
 
 
 class TestTabular(unittest.TestCase):
-    def test_missing_fields_in_second_query(self):
-        """A query cannot reuse the previous query's Fields line."""
+    def test_missing_fields(self):
+        """The first query with hits must say what its columns are."""
         text = (
             "# BLASTN 2.13.0+\n# Query: q1\n# Database: db\n"
-            "# Fields: query id, subject id\n# 1 hits found\nq1\ts1\n"
-            "# BLASTN 2.13.0+\n# Query: q2\n# Database: db\n"
-            "# 1 hits found\nq2\ts2\n# BLAST processed 2 queries\n"
+            "# 1 hits found\nq1\ts1\n# BLAST processed 1 queries\n"
         )
-        with self.assertRaisesRegex(ValueError, "Fields"):
+        with self.assertRaisesRegex(ValueError, "Missing Fields"):
             parse(text, "tabular")
 
     def test_truncated(self):

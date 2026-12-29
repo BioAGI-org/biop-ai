@@ -424,6 +424,17 @@ class TestTabularStreams(unittest.TestCase):
         self.assertEqual(len(reader), 0)
         self.assertEqual(reader[:].metadata["Database"], "db")
 
+    def test_fields_of_the_query_before(self):
+        """A query without a Fields line has the fields of the one before."""
+        text = (
+            "# BLASTN 2.13.0+\n# Query: q1\n# Database: db\n"
+            "# Fields: query id, subject id\n# 1 hits found\nq1\ts1\n"
+            "# BLASTN 2.13.0+\n# Query: q2\n# Database: db\n"
+            "# 1 hits found\nq2\ts2\n# BLAST processed 2 queries\n"
+        )
+        alignments = list(Align.parse(StringIO(text), "tabular"))
+        self.assertEqual([a.target.id for a in alignments], ["s1", "s2"])
+
     def test_query_description(self):
         """A colon inside a query description belongs to the description."""
         text = (

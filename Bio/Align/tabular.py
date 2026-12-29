@@ -109,6 +109,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
         if not line.startswith("# "):
             raise ValueError("Missing header.")
         line = line.rstrip()
+        # A query without a Fields line has the fields of the one before
+        self._fields = []
         self._parse_header(stream, line)
 
     def _parse_header(self, stream, line):
@@ -143,8 +145,6 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             # BLAST
             metadata["Program"], metadata["Version"] = program, version
             self._final_prefix = "# BLAST processed "
-        # Each query has its own fields. A query with no hits may omit them.
-        self._fields = []
         self._query_id = self._query_description = self._query_size = None
         for line in stream:
             line = line.strip()
