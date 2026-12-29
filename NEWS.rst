@@ -79,12 +79,13 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+
 The ``"Ahmad"`` reference areas in ``Bio.Data.PDBData``, used by
 ``Bio.PDB.DSSP`` for relative solvent accessibility, are corrected for
 isoleucine (183.1 to 185.0) and leucine (164.0 to 183.1), as published in Ahmad
 et al. (2004). Relative accessibilities computed with ``acc_array="Ahmad"``
-become about 10% lower for leucine and 1% lower for isoleucine. By Michael
-Koksharov (biopython/biopython#5436).
+become about 10% lower for leucine and 1% lower for isoleucine, unless they
+are capped at 1.0. By Michael Koksharov (biopython/biopython#5436).
 
 The docstrings of four functions in ``Bio.PDB.vectors`` name the arguments the
 functions take. By Lim Jooyoung (biopython/biopython#5394).
