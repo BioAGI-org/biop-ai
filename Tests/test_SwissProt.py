@@ -341,6 +341,30 @@ class TestSwissProt(unittest.TestCase):
                 self.assertEqual(len(record.keywords), n_kw)
                 self.assertEqual(record.seqinfo, seqinfo)
 
+    def test_wrapped_var_seq(self):
+        """Join wrapped residues but keep spaces in the isoform description."""
+        cases = (
+            (
+                "Q13639",
+                "VSP_001847",
+                "description",
+                "RDAVECGGQWESQCHPPATSPLVAAQPSDT -> SSGTETDRRNFGIRKRRLTKPS (in isoform 5-HT4(D)).",
+            ),
+            (
+                "P16235",
+                "VSP_001974",
+                "note",
+                "QNFSFSIFENFSKQCESTVRKADNETLYSAIFEENELSGWDYDYGFCSPKTL"
+                "QCAPEPDAFNPCEDIMGYAFLR -> IFHFPFLKTSPNNAKAQLEKQITRRFIPPSLRR"
+                "MNSVAGIMIMASVHPRHSNVLQNQMLSTPVKILWAMPSLGS (in isoform B1 and isoform B3)",
+            ),
+        )
+        for accession, feature_id, key, expected in cases:
+            with self.subTest(accession=accession):
+                record = SwissProt.read(support.DATA / "SwissProt" / f"{accession}.txt")
+                feature = next(f for f in record.features if f.id == feature_id)
+                self.assertEqual(feature.qualifiers[key], expected)
+
     def test_Q13454_details(self):
         """Verify detailed metadata, references, features, and locations on Q13454.txt."""
         with open(support.DATA / "SwissProt" / "Q13454.txt") as handle:

@@ -498,6 +498,10 @@ class Hmmer3TextCases(unittest.TestCase):
             [(hsp.evalue_cond, (hsp.env_start, hsp.env_end)) for hsp in hit],
         )
 
+        # In search output the model is the query, unlike hmmscan.
+        self.assertEqual(hit[0].query.seq[:23], "yelleklGsGsfGkVykakk...")
+        self.assertEqual(hit[0].hit.seq[:23], "FELLKVLGQGSYGKVFLVRKvtg")
+
         qr = next(parse(get_file("text_31b2_phmmer_001.out"), FMT))
         hit = qr[0]
         self.assertEqual(
@@ -508,6 +512,9 @@ class Hmmer3TextCases(unittest.TestCase):
             (1.4, 3e-181, (0, 256)),
             (hit[0].bias, hit[0].evalue_cond, (hit[0].env_start, hit[0].env_end)),
         )
+
+        self.assertEqual(hit[0].query.seq[:20], "mafsaedvlkeydrrrrmea")
+        self.assertEqual(hit[0].hit.seq[:20], "MAFSAEDVLKEYDRRRRMEA")
 
     def test_30_hmmscan_001_truncated_hit_table(self):
         """Parsing hmmscan 3.0 (text_30_hmmscan_001) cut off in a hit table."""

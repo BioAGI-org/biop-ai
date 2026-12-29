@@ -36,6 +36,7 @@ class TestUniGene(unittest.TestCase):
             self.assertEqual(len(entries), len(lines), tag)
             for i, (entry, line) in enumerate(zip(entries, lines, strict=True)):
                 with self.subTest(record=record.ID, tag=tag, index=i):
+                    self.assertEqual(repr(entry), line)
                     expected = dict(field.split("=", 1) for field in line.split("; "))
                     self._assert_sequence(
                         entry, {key.lower(): value for key, value in expected.items()}

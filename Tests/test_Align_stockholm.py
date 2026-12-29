@@ -592,6 +592,23 @@ class TestStockholm_reading(unittest.TestCase):
         if definitions:
             self.assertEqual(alignment.annotations["definition"], " ".join(definitions))
 
+    def test_reference_comments(self):
+        """Wrapped RC lines apply only to the following numbered reference."""
+        alignment = Align.read(
+            support.DATA / "Stockholm" / "pfam8.seed.txt", "stockholm"
+        )
+        references = alignment.annotations["references"]
+        self.assertEqual(
+            [ref.get("comment") for ref in references],
+            [
+                "The cyclins include an internal duplication, which is related to "
+                "that found in TFIIB and the RB protein.",
+                None,
+                "Complex of cyclin and cyclin dependent kinase.",
+                None,
+            ],
+        )
+
     def test_reading_writing_stockholm_files(self):
         """Test parsing and lossless round-trip writing of Pfam, Rfam, CATH, and HMMER files."""
         for (
