@@ -1,0 +1,386 @@
+LOCUS       X57968                  1154 bp    DNA     linear   PLN 22-JUL-2016
+DEFINITION  Triticum aestivum mitochondrial nad1 gene, exon 1 (and joined CDS).
+ACCESSION   X57968
+VERSION     X57968.1
+KEYWORDS    nad1 gene; nad1-a gene segment; NADH dehydrogenase subunit I; RNA
+            editing.
+SOURCE      mitochondrion Triticum aestivum (bread wheat)
+  ORGANISM  Triticum aestivum
+            Eukaryota; Viridiplantae; Streptophyta; Embryophyta; Tracheophyta;
+            Spermatophyta; Magnoliopsida; Liliopsida; Poales; Poaceae; BOP
+            clade; Pooideae; Triticodae; Triticeae; Triticinae; Triticum.
+REFERENCE   1  (bases 1 to 1154)
+  AUTHORS   Chapdelaine,Y. and Bonen,L.
+  TITLE     The wheat mitochondrial gene for subunit I of the NADH
+            dehydrogenase complex: a trans-splicing model for this
+            gene-in-pieces
+  JOURNAL   Cell 65 (3), 465-472 (1991)
+   PUBMED   1902143
+REFERENCE   2  (bases 1 to 1154)
+  AUTHORS   Bonen,L.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (18-FEB-1991) L. Bonen, Dept. of Biology, University of
+            Ottawa, 30 George Glinski, Ottawa, Ontario K1N 6N5, CANADA
+FEATURES             Location/Qualifiers
+     source          1..1154
+                     /organism="Triticum aestivum"
+                     /organelle="mitochondrion"
+                     /mol_type="genomic DNA"
+                     /cultivar="Thatcher"
+                     /db_xref="taxon:4565"
+     gene            order(<134..519,X57967.1:617..2312,X57966.1:202..260,
+                     X57965.1:2772..3030)
+                     /gene="nad1"
+     CDS             join(134..519,X57967.1:617..698,X57967.1:2121..2312,
+                     X57966.1:202..260,X57965.1:2772..3030)
+                     /gene="nad1"
+                     /exception="RNA editing"
+                     /note="Protein sequence is in conflict with the conceptual
+                     translation"
+                     /codon_start=1
+                     /protein_id="CAA41034.1"
+                     /db_xref="GOA:Q01148"
+                     /db_xref="InterPro:IPR001694"
+                     /db_xref="InterPro:IPR018086"
+                     /db_xref="InterPro:IPR023020"
+                     /db_xref="UniProtKB/Swiss-Prot:Q01148"
+                     /translation="TYIAVPAEILCLILPLLLGVAFLVLAERKVMAFVQRRKGPDVVG
+                     SFGLLQPLADGLKLILKEPISPSSANFSLFRMAPVATFMLSLVAWAVVPFDYGMVLSD
+                     PNIGLLYLFAISSLGVYGIIIAGWSSNSKYAFLGALRSAAQMVPYEVSIGLILITVLI
+                     CVGPCNSSEIVMAQKQIWSGIPLFPVLVMFLIPRLAETNRAPSDLPEAEAELVAGYNV
+                     EYSSMGSALFFLGEYANMILMSGLCTSLFPGGWLPILDLPISKKIPCSIWFSIKVLLF
+                     LFLYIWVRAAFPRYRYDQLMGLGRKVFLPLSLARVVPVSGVSVTFRWLP"
+     exon            <134..519
+                     /gene="nad1"
+                     /number=1
+     misc_feature    135
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    348
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    440
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    441
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+ORIGIN      
+        1 ggatccggag tttttcgata aaaggtccca tccttcaata tcatgattgg gtcaaccagg
+       61 ccagatcata agtgaaatag tttgatcggg tcgaccaggt caggcccgat catgagtgaa
+      121 tagaaaatcg aaaacgtaca tagctgttcc agcggaaata ctttgtttaa ttctaccact
+      181 tctactagga gtagcctttt tagtgctagc tgaacgtaaa gtaatggctt ttgtgcaacg
+      241 tcgaaagggt cctgatgtag tgggatcgtt cggattgtta caacctctag cagatggttt
+      301 gaaattgatt ctaaaagaac ctatttcacc aagtagtgct aatttctccc tttttagaat
+      361 ggctccagtg gctacattta tgttaagtct ggtcgcttgg gccgttgtac cttttgatta
+      421 tggtatggta ttgtcagatc cgaacatagg gctactttat ttgtttgcca tatcttcgct
+      481 aggtgtttat ggaataatta tagcaggttg gtctagtaag acggggggcg gccgttcggt
+      541 cgcctatgat atacggacca attggtcaaa aatgggtttg tgccgcaggt gttgaacgat
+      601 ctactctaca caggtgtggg cttacagggc tagggctcat aaaccctttc tttcattcat
+      661 caaggggtcg gtcacttttc cgggccggga tcgagaagtg gaagtcataa aaaagagatg
+      721 tttctcttcg cacctcatat caagaggaaa ggtagcttgt caagctggtc tcactattgg
+      781 aaattctagc tttctttttt tttttttttt caccggctct tcttctttgt caacgctact
+      841 aaggacctga cggttcgcct acttgatgga tgaaagaaca tgagaaaggg ttctaaaata
+      901 aaaggctaga aagtctacta cagtacagtc aaagtcagcg gctgagtttg cctagcctcg
+      961 cctactcatt tttgtaggcg agcgagttag cgaagaggct tagggataag agagtgtcgg
+     1021 tgcgtacgta gccttcattc tactacgcta cacaaagtca cttagctcga cgttaattaa
+     1081 gagagtaaag gaggaatacc ctacatagaa gaaccacagt tcgcttacaa aggtataacc
+     1141 tttagctccc cggg
+//
+
+LOCUS       X57967                  2929 bp    DNA     linear   PLN 14-NOV-2006
+DEFINITION  Triticum aestivum mitochondrial nad1 gene, exons 2 & 3.
+ACCESSION   X57967
+VERSION     X57967.1
+KEYWORDS    nad1 gene; nad1-b gene segment; nad1-c gene segment; NADH
+            dehydrogenase subunit I; RNA editing.
+SOURCE      mitochondrion Triticum aestivum (bread wheat)
+  ORGANISM  Triticum aestivum
+            Eukaryota; Viridiplantae; Streptophyta; Embryophyta; Tracheophyta;
+            Spermatophyta; Magnoliopsida; Liliopsida; Poales; Poaceae; BOP
+            clade; Pooideae; Triticodae; Triticeae; Triticinae; Triticum.
+REFERENCE   1  (bases 1 to 2929)
+  AUTHORS   Chapdelaine,Y. and Bonen,L.
+  TITLE     The wheat mitochondrial gene for subunit I of the NADH
+            dehydrogenase complex: a trans-splicing model for this
+            gene-in-pieces
+  JOURNAL   Cell 65 (3), 465-472 (1991)
+   PUBMED   1902143
+REFERENCE   2  (bases 1 to 2929)
+  AUTHORS   Bonen,L.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (18-FEB-1991) L. Bonen, Dept. of Biology, University of
+            Ottawa, 30 George Glinski, Ottawa, Ontario K1N 6N5, CANADA
+FEATURES             Location/Qualifiers
+     source          1..2929
+                     /organism="Triticum aestivum"
+                     /organelle="mitochondrion"
+                     /mol_type="genomic DNA"
+                     /cultivar="Thatcher"
+                     /db_xref="taxon:4565"
+     gene            617..2312
+                     /gene="nad1"
+     exon            617..698
+                     /gene="nad1"
+                     /number=2
+     misc_feature    666
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     exon            2121..2312
+                     /gene="nad1"
+                     /number=3
+     misc_feature    2142
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2144
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2152
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2188
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2207
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2223
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2229
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2232
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2260
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+ORIGIN      
+        1 aagcttcgcc agaagcgact agtcgcttcc cgaatgcctc tttcttgtac taattaatgt
+       61 gtatggtcta gtctttccaa tgcctccttc cttgccgcca acgcacgcta gatggagagt
+      121 aagcaagcta ccttgcttgc attgcattcg ttaaacggta gcttccgcgc ccttcctgcc
+      181 tgcttcaatt gatgtgaatg atcgtgtctt cgacatcaat ttcagtctga ttagatatgt
+      241 cattgaaaca aatctgtttt gtctctgttt tcttttcgga tgatgaggat gagccagccg
+      301 atcctaacat aattttggag gagccggacg acgaagcctc aaaatcagat aaagatgtct
+      361 ccgacgcgac cggacttcca ctagattttt ataggggtca ggagggaaaa gatatgctgt
+      421 tttctatcag tcccaagcgg atactcccca gcttccacgg tccgcttacc gaggaagaga
+      481 tgcgggagga cccagggcca gagcaagttg ggttggggta tagagccgta agcgcggtgg
+      541 gggtgacaga ggatgtgctc gtacggttca tagttgggta tgatattctc gtggattgtt
+      601 gggaacgtcc tctatattcg aaatatgcct ttctaggagc attacgatct gcagctcaaa
+      661 tggtccctta tgaagtctct attggtctta ttcttattgt gcgccttgtg agcacgtttg
+      721 gatccgcgaa ggcaatcgct cggatcttcc cctaacccaa cccgggaacg gaccggaggg
+      781 aaccgcagca tgaggaatgt ccgcgtctcg tcgcaaggct cattttgagt tttgggtcat
+      841 agggcgggca gtgcagtccg gggcacaagg gtcctggtac tacccaggtg cgaagaaccc
+      901 cggaggcgac tgcaatgagc aaaaatgtca ctcaccggcc taaacgacga gcaaacactc
+      961 gaacgtgaga gcaagggatc acccaacgaa tggacgagct ccaaggaggg aggagagagg
+     1021 gaggcaagaa ccatgctttc agagaagtgg cggtccgaat ccactctgac aaaataaaat
+     1081 aacagactaa gccgtgccgt aaggggggca ttctccacac gggacggggc caaggccttc
+     1141 atgtatgggt gacagatcgg ccataggagt actccgggat atacaccagg gcaactaatg
+     1201 tcgagcatac gatgatgccg cccgttttca tttcgtgaaa gtccccggca gaggaaaggg
+     1261 ctgtaggtga tggcgcgttc tgcttcttag ggcgatgaaa tcgttcctat gggatcgtgc
+     1321 gtggcagctg gtatagatga tgatgaaagg cgggccgctt gaaccgggac ctattctcat
+     1381 aataggcagc aagcaaagct aaataggaaa gggggcgact gatgactgcc tttttcgtca
+     1441 gaaatcaaaa agggtggaat gtggagctaa tatggctggc tacaagtata gccaaagaaa
+     1501 gatgagacga gacggactgt cagaggacgc agcgggacta ccaggggaaa gcccgccccc
+     1561 gctagctaac atagatatct attctcggtg cgcatattcg agatttagaa tctctttccg
+     1621 accaggccag gccgaatcgg gccaccactt gggatgggaa tggctcagcc cacatgcatc
+     1681 atttgatgaa agcactccag tccagtcgcc tccgatcagt ggcttgtcaa ccaccggacc
+     1741 gtagctcctc accaaatgcc cctgcgttgg ggcaacacag cacatgacta gttcgctcaa
+     1801 ggaccacacc ctctcgagag caggatgccg gccgagatgg agcgccaacc tagactttcc
+     1861 ttgggcttgc cttgccccaa catctaaata aagggcgggc gccgaaaagg aagcagtgac
+     1921 gccttttcga cgaaagctta gcttggtagg cgcagcttac tcaccctact cccttagaca
+     1981 atgcaatgct ctgaacacga aagtttgcag ttcagccctc ttctcccatg cagagtcgca
+     2041 ggcagcgcct cggataaaag cacggacgag ccacatgcag ggaaacttgc acgtgtggtt
+     2101 ctggccgggg accccggtat actgtactaa tatgtgtagg tccctgtaat tcgagtgaga
+     2161 ttgtcatggc gcaaaagcag atatggtccg gtattccctt gttccccgta ttggttatgt
+     2221 tccttattcc tcgtctagca gaaactaatc gagctccgtc tgatctccca gaagcggaag
+     2281 ctgaattagt tgcaggctat aatgtagaat atgcgcggga tgcgatcctt aatagttcac
+     2341 tgttggcgga agccaatgtc tcggggactc attctgactt aaacaagggg tgggtcttta
+     2401 ccaacttcca aatccaagat ttagggaaaa aaaagagggg cagggcactc ttcattcttc
+     2461 attcgaaact catgaatgtc gggtcggagg tttttgcctt gttatcaaaa aggggagttg
+     2521 ggtaaagcaa actccctcct tggacgagca cggggcttag tcaagtagaa ccgggttgcg
+     2581 ctgcttgatg ctccgatcga aaacaaatca gtggggccat gccggtacga cagaatatgc
+     2641 gttagaaagg tcaatccctc cccccctttt tgattttttt aatgaaaaac cgggccgaac
+     2701 ttctaaaaag cagcccaccc gcttccatag aacaatatcg cggcaacgta gacctaagtg
+     2761 gatttattgg atcctgggga accatcacaa gtacggccgg cctatagaac gagaatgccg
+     2821 tgtcgtccag cggagcttag aagaaggtga ctcggagcct aaggaaggtg actcgcgcag
+     2881 acagctgact ccttttcaat agaaaggaat agccaaacct acccagctg
+//
+
+LOCUS       X57966                   840 bp    DNA     linear   PLN 14-NOV-2006
+DEFINITION  Triticum aestivum mitochondrial nad1 gene, exon 4.
+ACCESSION   X57966
+VERSION     X57966.1
+KEYWORDS    nad1 gene; nad1-d exon; NADH dehydrogenase subunit 1; RNA editing.
+SOURCE      mitochondrion Triticum aestivum (bread wheat)
+  ORGANISM  Triticum aestivum
+            Eukaryota; Viridiplantae; Streptophyta; Embryophyta; Tracheophyta;
+            Spermatophyta; Magnoliopsida; Liliopsida; Poales; Poaceae; BOP
+            clade; Pooideae; Triticodae; Triticeae; Triticinae; Triticum.
+REFERENCE   1  (bases 1 to 840)
+  AUTHORS   Chapdelaine,Y. and Bonen,L.
+  TITLE     The wheat mitochondrial gene for subunit I of the NADH
+            dehydrogenase complex: a trans-splicing model for this
+            gene-in-pieces
+  JOURNAL   Cell 65 (3), 465-472 (1991)
+   PUBMED   1902143
+REFERENCE   2  (bases 1 to 840)
+  AUTHORS   Bonen,L.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (18-FEB-1991) L. Bonen, Dept. of Biology, University of
+            Ottawa, 30 George Glinski, Ottawa, Ontario K1N 6N5, CANADA
+FEATURES             Location/Qualifiers
+     source          1..840
+                     /organism="Triticum aestivum"
+                     /organelle="mitochondrion"
+                     /mol_type="genomic DNA"
+                     /cultivar="Thatcher"
+                     /db_xref="taxon:4565"
+     gene            202..260
+                     /gene="nad1"
+     exon            202..260
+                     /gene="nad1"
+                     /number=4
+     misc_feature    215
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+ORIGIN      
+        1 ctcgagaccg ctctccgtcc atatttagga cggttagggc gattttttaa gaaataaaaa
+       61 ccttctgtcg atttatccac acttccatga cttctagagg aaagctaact gcttgctggc
+      121 tgggagctgt atgagcggta acgtccacgt acggctccgt gagaaggtgg acggaaatgg
+      181 ccttgttgta cctcactccc gtcttcaatg gggtctgctc tttttttttt aggagagtat
+      241 gccaatatga tcttaatgag gtgcggggct ttgcatctga cattcgttgg gctttcctct
+      301 gcgggagccc gcgtcccggc ctttttgtgc aataaacccc tccggccgaa gactagtgat
+      361 aggtggtccc gcggagcttt cggagaaggg tagcctagtg tgtaagcaca gcaatgaacc
+      421 gcggcgaacc ctcagacgac ccttctaaga taagggggga gatcctcagt agtggtgacc
+      481 ctttgactct tccactgact tatatatgta ccgaatgctc atacgggaaa gtgaactcct
+      541 gggtctggaa cctggggggg ttgctccgat aaaaaatcct ttctttctcg tccactctag
+      601 ggggtgcgga cacacctgcg cggattacag gtgacggtta caagaatggc ggggaagtga
+      661 agagtacccg acgacattca gggatgaatg tagacccatc gggcggggat aatcattccg
+      721 gtcctgggag aggtggcgac accagtctga gctgagggaa gccagccaat tgagtcactg
+      781 aaacgaccgc aggaggcgca ccctaagccc agcttctcgg agctgctatt gcgaaatacg
+//
+
+LOCUS       X57965                  3159 bp    DNA     linear   PLN 22-JUL-2016
+DEFINITION  Triticum aestivum mitochondrial matR gene & nad1 gene, exon 5.
+ACCESSION   X57965
+VERSION     X57965.1
+KEYWORDS    matR gene; nad1 gene; nad1-e exon; NADH dehydrogenase subunit 1;
+            RNA editing.
+SOURCE      mitochondrion Triticum aestivum (bread wheat)
+  ORGANISM  Triticum aestivum
+            Eukaryota; Viridiplantae; Streptophyta; Embryophyta; Tracheophyta;
+            Spermatophyta; Magnoliopsida; Liliopsida; Poales; Poaceae; BOP
+            clade; Pooideae; Triticodae; Triticeae; Triticinae; Triticum.
+REFERENCE   1  (bases 1 to 3120)
+  AUTHORS   Chapdelaine,Y. and Bonen,L.
+  TITLE     The wheat mitochondrial gene for subunit I of the NADH
+            dehydrogenase complex: a trans-splicing model for this
+            gene-in-pieces
+  JOURNAL   Cell 65 (3), 465-472 (1991)
+   PUBMED   1902143
+REFERENCE   2  (bases 1 to 3159)
+  AUTHORS   Bonen,L.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (18-FEB-1991) L. Bonen, Dept. of Biology, University of
+            Ottawa, 30 George Glinski, Ottawa, Ontario K1N 6N5, CANADA
+FEATURES             Location/Qualifiers
+     source          1..3159
+                     /organism="Triticum aestivum"
+                     /organelle="mitochondrion"
+                     /mol_type="genomic DNA"
+                     /cultivar="Thatcher"
+                     /db_xref="taxon:4565"
+     gene            <218..2254
+                     /gene="matR"
+     CDS             <218..2254
+                     /gene="matR"
+                     /note="initiation unknown"
+                     /codon_start=1
+                     /protein_id="CAA41033.1"
+                     /db_xref="GOA:Q03979"
+                     /db_xref="InterPro:IPR000477"
+                     /db_xref="InterPro:IPR002866"
+                     /db_xref="UniProtKB/TrEMBL:Q03979"
+                     /translation="RKKEGSKFRPLTVVLPIEKIMKEAIRMVPESIYDPEFPDTSHFR
+                     SGRGCHSALRRIKEEWGTSRWFLEFDIRKCFHTIDRHRFISILKEEIDDSKFFYPTQK
+                     KFSAGRLVGGEKGPDSIPNSVLLSALPGNIYLHKLDQEIGRIRQKHEIPLVVKIRSVL
+                     LRIGRRIDDQEKYGKEASFNAPQDNRALIVGRVKSIQRKATFHSLVSSWHTPPTSTPR
+                     RRGDQKTPFVFPPSAALAAFLNKPSSLLCAAFLIEAAGLTPKAEFNGREGFNKNLAMR
+                     DLLKYCKRRGLLIELGGEAILVIRSERGLARKLAPFKSHSLLIRICYARYADDLLLGI
+                     VGAVFLLIEIQKRITHFLQSGLNLWVGSAGSTTIAARSTVEFPGTVIREVPPRTTPIQ
+                     FLRELEKRLRVKHRIHITACHLRSAIHSKFRDLGYSIPIKELTKGMSGRGRLLDAVQL
+                     AETLGKDGLKSPQVSVLWGTVKHIRQRSRGISLLHSSGQSKVPSGVQQAVSRSGMSVL
+                     KKKLYTPFGRKAAGEGRGHWAGSFSSEFPIQIEAPIKKILRRLRDRGLISRRRPRPIH
+                     VASLTNVSDRDIVNWSAGIAISPLSYYRCCDNLYQVRTIVNYQIRWSAIFTLAHKHKS
+                     SARNIILKYPKDSNIVNQEGGKTLAEFPNSIELGKLGLGQDPNNDGALNYMFNK"
+     gene            2772..>3030
+                     /gene="nad1"
+     exon            2772..>3030
+                     /gene="nad1"
+                     /number=5
+     misc_feature    2772..3030
+                     /gene="nad1"
+     misc_feature    2786
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+     misc_feature    2795
+                     /gene="nad1"
+                     /note="C to U RNA editing"
+ORIGIN      
+        1 cccgggtcca aacctgctga gctagctaat ttttccttta cgagatctcg gctcttcgga
+       61 atgattggag agagccccgc ctcctcttgg ttggtgccgg gcccgagagt gatgggacta
+      121 cttccttaaa gagcctttcg ttcgggccgg caggaggggc cctgatctat caattgaggg
+      181 agcaaaaaac aggctttgct cccccttttt taaatgaaga aagaaagaag ggtcgaagtt
+      241 tagaccgctc acagtagttc tacccataga aaagatcatg aaagaggcga tcagaatggt
+      301 acccgaatcc atttacgatc ccgagtttcc agacacatcg cacttccgct cgggtcgagg
+      361 ctgccactcg gccctcagac ggatcaaaga agagtgggga acctctcgct ggtttttgga
+      421 attcgacatc aggaagtgtt ttcacaccat cgaccgacat cgattcatct caatcttgaa
+      481 ggaagagatc gacgattcca agttctttta ccccactcag aaaaagtttt ccgccggacg
+      541 actcgtaggg ggtgagaagg gccctgactc catcccaaac agtgtactac tatcggccct
+      601 accaggcaat atctacctac acaagctcga tcaggagata gggaggatcc ggcagaagca
+      661 cgaaattcct cttgtagtga aaataagatc ggttctatta agaataggtc gtcgtattga
+      721 tgaccaagaa aagtatggaa aagaagcaag cttcaacgct ccccaagaca acagagccct
+      781 catagtgggg agggtaaaga gcatccaacg caaagcgacc tttcattccc ttgtttcgtc
+      841 gtggcacacc ccccccacaa gcacccccag gcgaagggga gaccagaaaa cgcctttcgt
+      901 tttcccccct tcagcggccc tagccgcctt ccttaacaag ccctcgagcc tcctttgcgc
+      961 cgccttcctc atagaagccg ctgggttgac cccgaaggcc gaattcaatg gtagagaagg
+     1021 ctttaataag aatttggcca tgagagacct tcttaagtat tgcaaaagaa ggggcctgct
+     1081 gatagagctg ggcggggagg cgatactagt tatcaggtca gagagaggcc tggcccgtaa
+     1141 gctggccccc tttaaaagcc attccttatt aataaggatt tgttacgcgc gatatgccga
+     1201 cgacttacta ctgggaatcg tgggtgccgt atttcttctc atagaaatac aaaaacgtat
+     1261 cacccacttc ctacaatccg gtctgaacct ttgggtaggc tccgcaggat caacaaccat
+     1321 agctgcacgg agtacggtag aattccccgg tacggtcatt cgggaagtcc ccccgaggac
+     1381 gactcccata caattcttgc gagagctgga gaagcgtcta cgggtaaagc accgtatcca
+     1441 tataactgcc tgccacctac gctccgccat ccattccaag tttagggacc taggttatag
+     1501 tatccctatc aaagagctta cgaaggggat gagcggaaga ggtcgtctac tggacgcggt
+     1561 tcaactagcg gagactcttg gaaaagatgg actaaaaagt ccccaagtta gcgtattatg
+     1621 ggggaccgtc aagcacatcc ggcaaagatc gagggggatc tcgttgttgc atagctcagg
+     1681 tcagagcaag gtgccatcag gcgttcaaca ggcagtctca cgatcgggca tgagtgtcct
+     1741 gaagaagaaa ttgtatactc cctttggtcg gaaggcggcg ggggaaggaa ggggacactg
+     1801 ggcgggatct ttcagcagcg aattccccat acagatagag gcgcctatca aaaagatact
+     1861 ccgaaggctt cgggatcgag gtctcattag ccgaagaaga cccaggccaa tccacgtggc
+     1921 ctctttgacc aacgtcagcg acagagacat agtaaattgg tccgcgggca tcgcgataag
+     1981 tcctctgtcc tactacaggt gctgcgacaa cctttaccaa gtccgaacga ttgtcaacta
+     2041 ccagatccgc tggtccgcta tattcaccct agcccacaag cacaaatctt cggcgcggaa
+     2101 tataatccta aagtacccca aagactcaaa tatagtcaat caagaaggtg gtaagaccct
+     2161 tgctgagttc ccaaacagca tagagcttgg gaagctcgga ctcggtcaag atccgaacaa
+     2221 cgacggagca ctcaactaca tgtttaataa gtagttgtct ttttctattt ggattttagc
+     2281 gaacaggcgt ttacatgaga ttagttgagt aggcttgctt atctgctata agatagctag
+     2341 ttgtggggct ttcgaaaaaa aaaaggctga aggcttcgct atcgctcatg gcttgtattg
+     2401 tagtcgtagt cttgtagtcg gccctccatg cctctttagt ctttctaatc ctgaggcctt
+     2461 tttccttcat tcattttgcg gtagttacgc gtcagaaaaa tagaaccttt ccggcccgga
+     2521 agatcgctgc ttcgcttctg gcgactagct tctacccaca atggctaaag ctaccttgaa
+     2581 tcaatcaatg aatgaatgat tcgtaacccc catgggttcg aggacccgtt ggtcaaagga
+     2641 aaaggggggt ccagattcca ggacggagcc gtatgaggcg agagtctcac gtacggttcc
+     2701 tttgagaagg gtgtgatacc accacctatc aggcccgacg agcggtccac ggagctgcat
+     2761 ccctactcac ccggtctatg cacatcgctc tttccaggag gttggctgcc tatcctagat
+     2821 cttcccattt ccaaaaagat cccttgttcg atctggttta gtatcaaggt tcttcttttt
+     2881 ctgtttctat atatatgggt ccgtgcagca tttccacgat atcgttatga tcaattaatg
+     2941 ggacttggcc ggaaagtgtt cttgcctcta tcattagctc gggtagtccc cgtttcaggt
+     3001 gtttcagtca cctttcgatg gctcccttaa tgtatgtgcc aggaagtttc ttctgaaggg
+     3061 ggctactccc cgaaaatgcc ccgccccttg ttcgtttgtc gttggggatt cattgctcgt
+     3121 tctgcggtta taagtaacgt agccagccta atttctaga
+//
+

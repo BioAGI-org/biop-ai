@@ -1,0 +1,174 @@
+LOCUS       OTU19288                2115 bp    DNA     linear   INV 04-FEB-2008
+DEFINITION  Oxytricha trifallax micronuclear actin I gene, complete cds.
+ACCESSION   U19288
+VERSION     U19288.1
+KEYWORDS    .
+SOURCE      Oxytricha trifallax
+  ORGANISM  Oxytricha trifallax
+            Eukaryota; Sar; Alveolata; Ciliophora; Intramacronucleata;
+            Spirotrichea; Stichotrichia; Sporadotrichida; Oxytrichidae;
+            Oxytrichinae; Oxytricha.
+REFERENCE   1  (bases 1 to 2115)
+  AUTHORS   DuBois,M. and Prescott,D.M.
+  TITLE     Scrambling of the actin I gene in two Oxytricha species
+  JOURNAL   Proc. Natl. Acad. Sci. U.S.A. 92 (9), 3888-3892 (1995)
+   PUBMED   7732002
+REFERENCE   2  (bases 1 to 2115)
+  AUTHORS   DuBois,M.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (30-DEC-1994) Michelle DuBois, M C D Biology, University
+            of Colorado, Boulder, CO 80309-0347, USA
+FEATURES             Location/Qualifiers
+     source          1..2115
+                     /organism="Oxytricha trifallax"
+                     /mol_type="genomic DNA"
+                     /strain="WR"
+                     /db_xref="taxon:1172189"
+     repeat_region   1..12
+                     /note="inverted; Two copies of each repeat are found in
+                     the sequence. rpt1 is at the 'end' of the numerically
+                     first MDS; rpt2 is at the 'beginning' of the next MDS;
+                     rpt2--MDS2-3"
+     misc_RNA        join(1851..2050,complement(1775..1818),13..345,414..992,
+                     1232..1253,1024..1162,1281..1364,2088..2115,1397..1452,
+                     1736..1752)
+                     /trans_splicing
+                     /note="The assembly of these micronuclear gene segments
+                     (MDS1-MDS10 and one copy of each repeat) in this order
+                     yields the entire macronuclear actin I gene sequence
+                     without telomeres; The macronuclear actin I gene sequence
+                     of Oxytricha trifallax WR has the GenBank Accession Number
+                     U18940"
+     CDS             join(2035..2050,complement(1775..1818),13..345,414..992,
+                     1232..1253,1024..1157)
+                     /trans_splicing
+                     /note="The joining of these DNA segments in this order
+                     forms the actin I coding sequence as found in macronuclear
+                     DNA"
+                     /codon_start=1
+                     /transl_table=6
+                     /product="actin I"
+                     /protein_id="AAA85839.1"
+                     /translation="MSDQQTCVIDNGSGVVKAGFAGEDAPRAVFPSIVGRPKNVSALI
+                     GVDSASEYLGDEAQQKRGVLKIFYPIEHGIVKDWDDMEKIWNHTFYVELRVQPDEHPI
+                     LLTEAPLNPKTNREKMTQIMFETFNVPALYVVIQAVLSLYSAGSTTGIVCDAGDGVTH
+                     TVPIYEGFSIPHAVSRIQLAGRDLTTFMAKLLTERGYNFTSSAELEIVRDIKEKLCFV
+                     ALEYESALKQSHDSSQFEKNYELPDGKVITIGSERFRCPEYLFKPLEMNGRELDSIQD
+                     LTYKSIQECDVDVRRDLYQNIIISGGTTMNEGIGERLLKEIENRAPKSINVKVIASAD
+                     RIFAVWRGGSTRTSLSTFASMWITKEDYDENGASIVHRKCI"
+     misc_feature    13..341
+                     /note="macronuclear destined sequence 3; MDS3"
+     repeat_region   342..345
+                     /note="direct; rpt1--MDS3-4"
+     iDNA            346..409
+                     /note="internal eliminated sequence 1; IES1"
+     repeat_region   410..413
+                     /note="direct; rpt2--MDS3-4"
+     misc_feature    414..979
+                     /note="macronuclear destined sequence 4; MDS4"
+     repeat_region   980..992
+                     /note="direct; rpt1--MDS4-5"
+     iDNA            993..1015
+                     /note="internal eliminated sequence 2; IES2"
+     repeat_region   1016..1023
+                     /note="direct; rpt2--MDS5-6"
+     misc_feature    1024..1154
+                     /note="macronuclear destined sequence 6; MDS6"
+     repeat_region   1155..1162
+                     /note="direct; rpt1--MDS6-7"
+     iDNA            1163..1218
+                     /note="internal eliminated sequence 3; IES3"
+     repeat_region   1219..1231
+                     /note="direct; rpt2--MDS4-5"
+     misc_feature    1232..1245
+                     /note="macronuclear destined sequence 5; MDS5"
+     repeat_region   1246..1253
+                     /note="direct; rpt1--MDS5-6"
+     iDNA            1254..1272
+                     /note="internal eliminated sequence 4; IES4"
+     repeat_region   1273..1280
+                     /note="direct; rpt2--MDS6-7"
+     misc_feature    1281..1355
+                     /note="macronuclear destined sequence 7; MDS7"
+     repeat_region   1356..1364
+                     /note="direct; rpt1--MDS7-8"
+     iDNA            1365..1385
+                     /note="internal eliminated sequence 5; IES5"
+     repeat_region   1386..1396
+                     /note="direct; rpt2--MDS8-9"
+     misc_feature    1397..1445
+                     /note="macronuclear destined sequence 9; MDS9"
+     repeat_region   1446..1452
+                     /note="direct; rpt1--MDS9-10"
+     iDNA            1453..1728
+                     /note="internal eliminated sequence 6; IES6"
+     repeat_region   1729..1735
+                     /note="direct; rpt2--MDS9-10"
+     misc_feature    1736..1752
+                     /note="macronuclear destined sequence 10; MDS10"
+     misc_feature    1752
+                     /note="3' telomere addition site"
+     iDNA            1753..1774
+                     /note="internal eliminated sequence 7; IES7"
+     repeat_region   1775..1786
+                     /note="inverted; rpt1--MDS2-3"
+     misc_feature    1787..1818
+                     /note="macronuclear destined sequence 2; MDS2 is inverted;
+                     the coding sequence is on the opposite strand; MDS2"
+     repeat_region   1819..1829
+                     /note="inverted; rpt2--MDS1-2"
+     iDNA            1830..1850
+                     /note="internal eliminated sequence 8; IES8"
+     misc_feature    1851..2039
+                     /note="macronuclear destined sequence 1; MDS1"
+     misc_feature    1851
+                     /note="5' telomere addition site"
+     repeat_region   2040..2050
+                     /note="inverted; rpt1--MDS1-2"
+     iDNA            2051..2078
+                     /note="internal eliminated sequence 9; IES9"
+     repeat_region   2079..2087
+                     /note="direct; rpt2--MDS7-8"
+     misc_feature    2088..2104
+                     /note="macronuclear destined sequence 8; MDS8"
+     repeat_region   2105..2115
+                     /note="direct; rpt1--MDS8-9"
+ORIGIN      
+        1 aaggctggtt tcgccggtga ggacgctcca agagctgtat tcccatcaat cgtcggaaga
+       61 cccaagaacg tcagcgcttt gatcggagtc gattccgcct cagagtacct cggagatgaa
+      121 gcccaacaaa agagaggagt cttaaagatc ttctacccca ttgaacatgg tatcgttaag
+      181 gattgggatg atatggaaaa gatctggaac cacaccttct acgttgaact aagagttcaa
+      241 ccagatgagc acccaattct cttgactgag gccccactca acccaaagac taacagagaa
+      301 aagatgactc aaatcatgtt cgagactttc aatgtccccg ctctcataaa agcttttata
+      361 ttttatcgtt tattggtata aataatgaat tcaattattt aacaatgatt ctctacgttg
+      421 ttatccaagc cgtcctatct ctctactccg caggtagtac aaccggtatt gtttgcgatg
+      481 ctggtgatgg agttactcac accgtcccca tctatgaagg tttctcaatc ccacacgccg
+      541 tatcaagaat ccaacttgcc ggtagagacc ttaccacctt catggccaaa cttttgaccg
+      601 aaagaggata caacttcacc tcatctgctg agttggaaat cgttagagac attaaggaaa
+      661 agctctgctt cgttgctttg gagtacgaga gcgcccttaa gcaatcacac gacagctccc
+      721 aattcgagaa gaactacgaa cttccagatg gaaaggttat caccattgga agcgagagat
+      781 tcagatgccc agaatatctc ttcaagccac tcgaaatgaa cggaagagaa ctcgactcaa
+      841 tccaagactt gacatacaaa tcaatctaag agtgcgatgt cgacgttaga agagacctct
+      901 atcaaaacat catcatctcc ggtggtacta ccatgaacga aggtatcggt gagagactcc
+      961 tcaaggaaat tgagaataga gctcccaagt cattataatg ggatacacta aataatattg
+     1021 ccagcgcaga cagaatattc gccgtatgga gaggtggttc tacccgtact tccctatcaa
+     1081 ccttcgccag catgtggatc actaaagaag actacgacga aaacggagcc agcatcgtcc
+     1141 acagaaaatg tatctgagga ataaaataaa tcttaaaatc tagaattcat ttaaatccta
+     1201 aaatattatt ttgatattag ctcccaagtc aatcaacgtt aaagttattg ccaccatttt
+     1261 atttttaatt tttgaggaat caaatttagt tttagcatat gaattataaa gtgtgctgag
+     1321 attagtcgcc ctttgtgact gcgtctcttc aatactgaaa cttaaaattt cttatattta
+     1381 ttaatgggtt gaatgagatc tttataatgt gtgcacagtc ttagtatttc ttcatttaat
+     1441 aatttcaaaa attgggagcc actaaatatt ttattttttt ttaataatat ccttcaactt
+     1501 tgttttaaat ttctttatac tacaatttaa agtaaatagt ttttatttta aatattaatt
+     1561 tatttatatt tttttctaca ataaagtatt tattacaaat aaacttaagt attattttaa
+     1621 tttaacataa taatcttatt gtaaataaaa ataattttat ttaatattaa aaattctgca
+     1681 ttaaaagtac gccgtataga tataaggtgt ataaatcaaa caagtagcca aaaataaatt
+     1741 attttgatcg ataaatttta tttaattttt ttgtgaaacc agccttgacg actcctgaac
+     1801 cgttatcaat aacgcaagtt tgttggtctt aatatataca gaatttaact ataaatctat
+     1861 attttgacgt atgataaata tgagaaatat agtttaagtc gagactgatt aaaagggtag
+     1921 attgcggcaa aatatacgcg ttcgtaatta tcaaataaga tttattaggg aaagatatgc
+     1981 aaattaatat aataatttat ttcctataaa tctttctatc tactactcgt acatatgtca
+     2041 gaccaacaaa gtgataatca attcataata tttcatcttg aaacttaacc aatcggctat
+     2101 ggacgggttg aatga
+//
+

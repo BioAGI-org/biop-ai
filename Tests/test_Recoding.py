@@ -18,6 +18,8 @@ from Bio.Align import PairwiseAligner
 from Bio.Align.substitution_matrices import Array
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
+from Bio.SeqFeature import CompoundLocation
+from Bio.SeqFeature import SimpleLocation
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", BiopythonExperimentalWarning)
@@ -25,6 +27,8 @@ with warnings.catch_warnings():
     from Bio.Recoding import GeneticCode
     from Bio.Recoding import Jump
     from Bio.Recoding import Recode
+    from Bio.Recoding import to_product
+    from Bio.Recoding import to_source
 
 
 class RealGenes(unittest.TestCase):
@@ -300,6 +304,133 @@ class FindReadingsTests(unittest.TestCase):
         first, second = itertools.islice(code.find_readings(sequence), 2)
         self.assertEqual(first.protein, "M" + "RRP" * 300 + "*")
         self.assertEqual(second.protein.count("S"), 1)
+
+
+class TraceTests(unittest.TestCase):
+    """Molecules made from pieces, and where each letter came from."""
+
+    # UniProt Q01148, NU1M_WHEAT
+    wheat_protein = (
+        "MYIAVPAEILCLILPLLLGVAFLVLAERKVMAFVQRRKGPDVVGSFGLLQPLADGLKLILKEPISP"
+        "SSANFFLFRMAPVATFMLSLVAWAVVPFDYGMVLSDLNIGLLYLFAISSLGVYGIIIAGWSSNSKY"
+        "AFLGALRSAAQMVSYEVSIGLILITVLICVGSCNLSEIVMAQKQIWFGIPLFPVLVMFFISCLAET"
+        "NRAPFDLPEAEAELVAGYNVEYSSMGFALFFLGEYANMILMSGLCTLLFLGGWLPILDLPISKKIP"
+        "CSIWFSIKVLLFLFLYIWVRAAFPRYRYDQLMGLGRKVFLPLSLARVVPVSGVSVTFRWLP"
+    )
+
+    def test_wheat_nad1(self):
+        """One protein from four records and 17 letters changed by RNA editing."""
+        path = support.DATA / "GenBank" / "wheat_nad1.gb"
+        records = {record.id: record for record in SeqIO.parse(path, "genbank")}
+        first = records["X57968.1"]
+        (cds,) = (f for f in first.features if f.type == "CDS")
+        recipe = CompoundLocation(
+            [
+                SimpleLocation(p.start, p.end, p.strand, ref=p.ref or first.id)
+                for p in cds.location.parts
+            ]
+        )
+        self.assertEqual({part.ref for part in recipe.parts}, set(records))
+        letters = list(recipe.extract("", references=records).seq)
+        self.assertNotEqual(Seq("".join(letters)).translate(), self.wheat_protein)
+        sites = []
+        for name, record in records.items():
+            for feature in record.features:
+                if "RNA editing" in feature.qualifiers.get("note", [""])[0]:
+                    (part,) = feature.location.parts
+                    sites += to_product(
+                        SimpleLocation(part.start, part.end, 1, ref=name), recipe
+                    )
+        self.assertEqual(len(sites), 17)
+        for site in sites:
+            self.assertEqual((len(site), letters[site.start]), (1, "C"))
+            letters[site.start] = "T"
+        protein = Seq("".join(letters)).translate(to_stop=True)
+        # Editing makes the start codon, ATG from ACG
+        self.assertEqual(protein, self.wheat_protein)
+        # This codon is split between two records
+        codon = to_source(SimpleLocation(384, 387, 1), recipe)
+        self.assertEqual([part.ref for part in codon.parts], ["X57968.1", "X57967.1"])
+        self.assertEqual([len(part) for part in codon.parts], [2, 1])
+
+    def test_scrambled_gene(self):
+        """The pieces of this ciliate gene are out of order, and one is flipped."""
+        path = support.DATA / "GenBank" / "oxytricha_actin.gb"
+        record = SeqIO.read(path, "genbank")
+        rna = next(f for f in record.features if f.type == "misc_RNA").location
+        cds = next(f for f in record.features if f.type == "CDS")
+        self.assertEqual({part.strand for part in rna.parts}, {1, -1})
+        product = rna.extract(record.seq)
+        (place,) = _joined(
+            [spot for part in cds.location.parts for spot in to_product(part, rna)]
+        )
+        protein = place.extract(product).translate(cds.qualifiers["transl_table"][0])
+        self.assertEqual(protein.rstrip("*"), cds.qualifiers["translation"][0])
+        self.assertEqual(to_source(place, rna), cds.location)
+
+    def test_random_recipes(self):
+        """Compare with a note of where each letter came from."""
+        rng = random.Random(8)
+        reused = 0
+        for _ in range(300):
+            sources = {n: Seq("".join(rng.choices("ACGT", k=30))) for n in "AB"}
+            sources["new"] = Seq("TT")  # letters to insert
+
+            def pick(names, count, sources=sources):
+                parts = []
+                for _ in range(count):
+                    name = rng.choice(names)
+                    size = len(sources[name])
+                    start = rng.randrange(size)
+                    end = min(size, start + rng.randint(1, 9))
+                    strand = rng.choice((1, -1, None))
+                    ref = None if name == "product" else name
+                    parts.append(SimpleLocation(start, end, strand, ref=ref))
+                return parts[0] if count == 1 else CompoundLocation(parts)
+
+            one = pick(["A", "B", "new"], 4)
+            sources["product"] = first = one.extract("", references=sources)
+            two = pick(["product", "product", "new"], 3)
+            second = two.extract(first, references=sources)
+            both = to_source(two, one)
+            self.assertEqual(both.extract("", references=sources), second)
+            sources["product"] = second
+            place = pick(["product"], rng.randint(1, 2))
+            self.assertEqual(
+                to_source(place, both).extract("", references=sources),
+                place.extract(second),
+            )
+            # And back, with every copy of each letter
+            origins = [(p.ref, i) for p in both.parts for i in p]
+            query = pick(["A"], 1)
+            expected = [
+                k for i in query for k, o in enumerate(origins) if o == ("A", i)
+            ]
+            spots = to_product(query, both)
+            self.assertCountEqual([k for spot in spots for k in spot], expected)
+            for spot in spots:
+                letters = str(query.extract("", references=sources))
+                self.assertIn(str(spot.extract(second)), letters)
+            reused += len(expected) > len(set(origins[k] for k in expected))
+        self.assertGreater(reused, 20)
+
+    def test_not_in_the_product(self):
+        recipe = SimpleLocation(5, 10, 1, ref="A")
+        for start, end in ((0, 6), (5, 8), (2, 2)):
+            with self.subTest(start=start, end=end):
+                with self.assertRaisesRegex(ValueError, "not in the product"):
+                    to_source(SimpleLocation(start, end, 1), recipe)
+        self.assertEqual(to_product(SimpleLocation(5, 10, 1), recipe), [])
+
+
+def _joined(places):
+    """Join places in a product that follow on from each other."""
+    joined = [places[0]]
+    for place in places[1:]:
+        if place.start == joined[-1].end and place.strand == joined[-1].strand:
+            place = SimpleLocation(joined.pop().start, place.end, place.strand)
+        joined.append(place)
+    return joined
 
 
 class RankReadingsTests(unittest.TestCase):

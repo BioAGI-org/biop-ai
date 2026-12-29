@@ -661,6 +661,79 @@ of the same protein, which ``shuffled_scores`` gives:
    >>> first.score > max(chance)
    True
 
+.. _`sec:pieces`:
+
+Molecules made from pieces
+--------------------------
+
+Some RNAs and genes are not a copy of one stretch of DNA. They are joined from
+pieces of several transcripts (trans-splicing), have letters changed, inserted or
+deleted (RNA editing), or are put in order from a scrambled genome, as in some
+ciliates. A ``CompoundLocation`` can describe the recipe, with its parts in any
+order, on either strand, and from several records.
+
+In wheat mitochondria, the gene *nad1* is spread over four records. The location
+in the first of them names the others:
+
+.. doctest ../Tests/GenBank
+
+.. code:: pycon
+
+   >>> from Bio import SeqIO
+   >>> from Bio.SeqFeature import CompoundLocation, SimpleLocation
+   >>> records = {r.id: r for r in SeqIO.parse("wheat_nad1.gb", "genbank")}
+   >>> first = records["X57968.1"]
+   >>> cds = [f for f in first.features if f.type == "CDS"][0]
+   >>> recipe = CompoundLocation(
+   ...     [
+   ...         SimpleLocation(p.start, p.end, p.strand, ref=p.ref or first.id)
+   ...         for p in cds.location.parts
+   ...     ]
+   ... )
+   >>> len(recipe.parts)
+   5
+   >>> rna = recipe.extract("", references=records).seq
+   >>> print(rna[:9])
+   ACGTACATA
+
+The function ``to_source`` says where a place in the product came from, and
+``to_product`` where a place in a source ended up. This codon is split between two
+records:
+
+.. cont-doctest
+
+.. code:: pycon
+
+   >>> from Bio.Recoding import to_product, to_source
+   >>> print(to_source(SimpleLocation(384, 387, 1), recipe))
+   join{X57968.1[517:519](+), X57967.1[616:617](+)}
+
+RNA editing changes some letters from C to U, and the records say where. The first
+edit makes the start codon, ``AUG`` from ``ACG``:
+
+.. cont-doctest
+
+.. code:: pycon
+
+   >>> edited = list(rna)
+   >>> for record in records.values():
+   ...     for feature in record.features:
+   ...         if "RNA editing" in feature.qualifiers.get("note", [""])[0]:
+   ...             site = SimpleLocation(
+   ...                 feature.location.start, feature.location.end, 1, ref=record.id
+   ...             )
+   ...             for place in to_product(site, recipe):
+   ...                 edited[place.start] = "T"
+   ...
+   >>> sum(a != b for a, b in zip(rna, edited))
+   17
+   >>> print("".join(edited[:9]))
+   ATGTACATA
+
+The edited sequence translates to the protein in UniProt (Q01148), which the
+unedited one does not. To insert letters, give the recipe a part from a record of
+those letters.
+
 Translation Tables
 ------------------
 
