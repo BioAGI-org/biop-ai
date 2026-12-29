@@ -604,7 +604,7 @@ codon ``TGA``. This is a short stretch around it:
 .. code:: pycon
 
    >>> from Bio.Recoding import GeneticCode, Jump
-   >>> code = GeneticCode.from_table(1)
+   >>> code = GeneticCode(1)
    >>> site = "TGGTGCTCCTGATGCCCC"
    >>> code.decode(site).protein
    Seq('WCS*CP')
@@ -622,7 +622,7 @@ the sequence as a complete gene:
 
 .. code:: pycon
 
-   >>> code = GeneticCode.from_table(1, extra={"AGGA": "S"})
+   >>> code = GeneticCode(1, extra={"AGGA": "S"})
    >>> for reading in code.find_readings("ATGAGGACTAAACTAA"):
    ...     print(reading.protein)
    ...
