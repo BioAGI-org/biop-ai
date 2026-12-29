@@ -499,6 +499,7 @@ class TestSeqFeature(unittest.TestCase):
             "(pos:foo,aa:Sec)",
             "(pos:8..4,aa:Sec)",
             "(pos:complement(4..6,aa:Sec)",
+            "(pos:join(4..60,aa:Sec)",  # not 4..6
             "(pos:complement(4..6),aa:Sec)",  # on the other strand
             "(pos:join(4,4,5..6),aa:Sec)",
             "Sec",

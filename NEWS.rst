@@ -117,7 +117,9 @@ the amino acid at a codon that does not follow the codon table. Selenocysteine
 by the poly(A) tail is the most common, in animal mitochondria. These genes
 used to raise a ``TranslationError``, or with ``cds=False`` give a protein with
 a stop in it. Use ``apply_exceptions=False`` for the old behaviour. This was
-requested in biopython/biopython#1164.
+requested in biopython/biopython#1164. A feature location starting ``join(``,
+``order(`` or ``bond(`` with no closing bracket is now an error. The last digit
+used to be lost, so ``join(4..60`` was read as ``4..6``.
 
 Translating long sequences with ``Bio.Seq`` is about 10 times faster for 10
 million bases, and 25 or more times faster if there are ambiguous codons, such
