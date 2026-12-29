@@ -383,6 +383,13 @@ q1\ts1\tACGT
                 with open(path) as stream, self.assertRaisesRegex(ValueError, message):
                     Align.parse(stream, "tabular")
 
+    def test_2226_tblastn_006_no_hits(self):
+        """This file has no line giving the number of hits."""
+        with open(support.DATA / "Blast" / "tab_2226_tblastn_006.txt") as stream:
+            alignments = Align.parse(stream, "tabular")
+            self.assertEqual(alignments.metadata["Database"], "db/minirefseq_mrna")
+            self.assertEqual(list(alignments), [])
+
     def test_2226_tblastn_standard_fields(self):
         # Standard 12-column tabular output without BTOP (coordinates are empty)
         minirefseq = {

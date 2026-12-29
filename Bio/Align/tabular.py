@@ -153,6 +153,10 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             try:
                 prefix, value = line[2:].split(": ", 1)
             except ValueError:
+                if line.startswith(self._final_prefix) and line.endswith(" queries"):
+                    # Older BLAST has no "0 hits found" line if there are none
+                    self._final_prefix = None
+                    break
                 suffix = " hits found"
                 if not line.endswith(suffix):
                     raise ValueError(
@@ -201,6 +205,8 @@ class AlignmentIterator(interfaces.AlignmentIterator):
                 self._final_prefix = None
                 return
             self._parse_header(stream, line)
+            if self._final_prefix is None:
+                return
         else:
             raise ValueError(f"Unexpected end of file before {self._final_prefix!r}")
         parsed, annotations, query_annotations, target_annotations = (
