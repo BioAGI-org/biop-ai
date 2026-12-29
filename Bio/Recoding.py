@@ -754,8 +754,14 @@ def to_source(
                 )
             offset += len(piece)
         parts += pieces[::-1] if part.strand == -1 else pieces
-    parts = _merge(parts)
-    return parts[0] if len(parts) == 1 else CompoundLocation(parts)
+    merged = parts[:1]
+    for part in parts[1:]:
+        joined = _join(merged[-1], part)
+        if joined:
+            merged[-1] = joined
+        else:
+            merged.append(part)
+    return merged[0] if len(merged) == 1 else CompoundLocation(merged)
 
 
 def to_product(
@@ -783,7 +789,9 @@ def to_product(
     >>> to_product(SimpleLocation(0, 3, 1, ref="A"), recipe)
     []
     """
-    found = []
+    # Each place, and how far along the location it starts
+    found: list[tuple[int, SimpleLocation]] = []
+    done = 0
     for part in location.parts:
         start, end = int(part.start), int(part.end)
         hits = []
@@ -800,29 +808,32 @@ def to_product(
                     offset + skip + last - first,
                     strand * (part.strand or 1),
                 )
-                hits.append((end - last if part.strand == -1 else first - start, place))
+                along = end - last if part.strand == -1 else first - start
+                hits.append((done + along, place))
             offset += len(piece)
         # In the order of the location, then of the product
-        hits.sort(key=lambda hit: (hit[0], hit[1].start))
-        found += [place for _, place in hits]
-    return _merge(found)
+        found += sorted(hits, key=lambda hit: (hit[0], hit[1].start))
+        done += len(part)
+    merged: list[tuple[int, SimpleLocation]] = []
+    for along, place in found:
+        for i, (before, last_place) in enumerate(merged):
+            # Two copies can be side by side, so check the location carries on too
+            joined = _join(last_place, place)
+            if joined and before + len(last_place) == along:
+                merged[i] = (before, joined)
+                break
+        else:
+            merged.append((along, place))
+    return [place for _, place in merged]
 
 
-def _merge(parts: list[SimpleLocation]) -> list[SimpleLocation]:
-    """Join each part to the one before if it carries straight on (PRIVATE)."""
-    merged: list[SimpleLocation] = []
-    for part in parts:
-        if merged:
-            last = merged[-1]
-            if (last.strand, last.ref) == (part.strand, part.ref):
-                first, second = (part, last) if part.strand == -1 else (last, part)
-                if first.end == second.start:
-                    merged[-1] = SimpleLocation(
-                        first.start, second.end, part.strand, ref=part.ref
-                    )
-                    continue
-        merged.append(part)
-    return merged
+def _join(last: SimpleLocation, part: SimpleLocation) -> SimpleLocation | None:
+    """Return two locations as one if the second carries straight on (PRIVATE)."""
+    if (last.strand, last.ref) == (part.strand, part.ref):
+        first, second = (part, last) if part.strand == -1 else (last, part)
+        if first.end == second.start:
+            return SimpleLocation(first.start, second.end, part.strand, ref=part.ref)
+    return None
 
 
 def _load_scores(

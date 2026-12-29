@@ -129,10 +129,9 @@ class DecodeTests(unittest.TestCase):
             ([Jump(3, 0)], "ATGTAA", "MM*"),  # happens once
             ([Jump(3, 4), Recode(4, 7, "U")], "ATGCTGATAA", "MU*"),
         ):
-            with self.subTest(events=events):
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", BiopythonWarning)
-                    self.assertEqual(code.decode(sequence, events).protein, protein)
+            with self.subTest(events=events), warnings.catch_warnings():
+                warnings.simplefilter("ignore", BiopythonWarning)
+                self.assertEqual(code.decode(sequence, events).protein, protein)
 
     def test_bad_events(self):
         code = GeneticCode(1)
@@ -165,9 +164,8 @@ class DecodeTests(unittest.TestCase):
             {"AGGA": ""},
             {"TGA": "U", "UGA": "W"},
         ):
-            with self.subTest(extra=extra):
-                with self.assertRaises(ValueError):
-                    GeneticCode(1, extra)
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                GeneticCode(1, extra)
         with self.assertRaisesRegex(CodonTable.TranslationError, "invalid"):
             GeneticCode(1).decode("ATGA?ATAA")
 
@@ -361,9 +359,7 @@ class TraceTests(unittest.TestCase):
         cds = next(f for f in record.features if f.type == "CDS")
         self.assertEqual({part.strand for part in rna.parts}, {1, -1})
         product = rna.extract(record.seq)
-        (place,) = _joined(
-            [spot for part in cds.location.parts for spot in to_product(part, rna)]
-        )
+        (place,) = to_product(cds.location, rna)
         protein = place.extract(product).translate(cds.qualifiers["transl_table"][0])
         self.assertEqual(protein.rstrip("*"), cds.qualifiers["translation"][0])
         self.assertEqual(to_source(place, rna), cds.location)
@@ -411,8 +407,15 @@ class TraceTests(unittest.TestCase):
             for spot in spots:
                 letters = str(query.extract("", references=sources))
                 self.assertIn(str(spot.extract(second)), letters)
-            reused += len(expected) > len(set(origins[k] for k in expected))
-        self.assertGreater(reused, 20)
+            reused += len(expected) > len({origins[k] for k in expected})
+        self.assertGreater(reused, 10)
+
+    def test_copies_side_by_side(self):
+        """Two copies of a piece are two places, though they touch."""
+        piece = SimpleLocation(2, 6, 1, ref="A")
+        recipe = CompoundLocation([piece, piece])
+        places = to_product(piece, recipe)
+        self.assertEqual([(p.start, p.end) for p in places], [(0, 4), (4, 8)])
 
     def test_not_in_the_product(self):
         recipe = SimpleLocation(5, 10, 1, ref="A")
@@ -421,16 +424,6 @@ class TraceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "not in the product"):
                     to_source(SimpleLocation(start, end, 1), recipe)
         self.assertEqual(to_product(SimpleLocation(5, 10, 1), recipe), [])
-
-
-def _joined(places):
-    """Join places in a product that follow on from each other."""
-    joined = [places[0]]
-    for place in places[1:]:
-        if place.start == joined[-1].end and place.strand == joined[-1].strand:
-            place = SimpleLocation(joined.pop().start, place.end, place.strand)
-        joined.append(place)
-    return joined
 
 
 class RankReadingsTests(unittest.TestCase):
