@@ -756,7 +756,7 @@ class SeqFeature:
 
         residues: dict[int, str] = {}
         if apply_exceptions and "transl_except" in self.qualifiers:
-            residues = self._get_transl_except(start_offset)
+            residues = self._get_transl_except(start_offset, len(parent_sequence))
         if residues:
             nucleotides: Seq | MutableSeq
             if isinstance(feat_seq, (Seq, MutableSeq)):
@@ -803,16 +803,17 @@ class SeqFeature:
                 letters[index] = residue
         return "".join(letters).replace("*", stop_symbol)
 
-    def _get_transl_except(self, start_offset: int) -> dict[int, str]:
+    def _get_transl_except(self, start_offset: int, length: int) -> dict[int, str]:
         """Return the transl_except qualifiers as {codon index: residue} (PRIVATE).
 
         The residue is a one letter code, with "*" for a stop codon. Codons are
-        counted from start_offset, in the order they are translated.
+        counted from start_offset, in the order they are translated. The length
+        is that of the parent sequence.
         """
         values = self.qualifiers["transl_except"]
         if isinstance(values, str):
             values = [values]
-        bases = self._list_bases(self.location)
+        bases = self._list_bases(self.location, length)
         # Match whole codons, as one base can be in the feature twice, such as in
         # the overlapping join of a -1 ribosomal frameshift.
         codons = {
@@ -831,7 +832,7 @@ class SeqFeature:
                 )
                 continue
             try:
-                location = Location.fromstring(match.group(1))
+                location = Location.fromstring(match.group(1).strip())
             except ValueError:  # includes LocationParserError
                 warnings.warn(
                     f"Ignoring transl_except qualifier {value!r}, as its position"
@@ -840,7 +841,9 @@ class SeqFeature:
                 )
                 continue
             # Check the length first, as a bad position can span a chromosome
-            codon = tuple(self._list_bases(location)) if len(location) <= 3 else ()
+            codon = (
+                tuple(self._list_bases(location, length)) if len(location) <= 3 else ()
+            )
             # Only a stop codon can be partial, when completed by the poly(A) tail
             if codon not in codons or (len(codon) < 3 and residue != "*"):
                 warnings.warn(
@@ -854,14 +857,20 @@ class SeqFeature:
 
     @staticmethod
     def _list_bases(
-        location: "SimpleLocation | CompoundLocation",
+        location: "SimpleLocation | CompoundLocation", length: int
     ) -> list[tuple[str | None, int, int]]:
-        """Return the reference, position and strand of each base (PRIVATE)."""
-        return [
-            (part.ref, position, part.strand or 1)
-            for part in location.parts
-            for position in part
-        ]
+        """Return the reference, position and strand of each base (PRIVATE).
+
+        As in the extract method, any past the end of the parent are left out.
+        """
+        bases = []
+        for part in location.parts:
+            end = int(part.end) if part.ref else min(int(part.end), length)
+            positions = range(int(part.start), end)
+            if part.strand == -1:
+                positions = positions[::-1]
+            bases += [(part.ref, p, part.strand or 1) for p in positions]
+        return bases
 
     def __bool__(self) -> bool:
         """Boolean value of an instance of this class (True).
@@ -1151,9 +1160,8 @@ class Location(ABC):
             strand = None
 
         # Determine if we have a simple location or a compound location
-        if text.startswith(("join(", "order(", "bond(")):
-            if text.count("(") != text.count(")"):
-                raise LocationParserError(f"unbalanced brackets in '{text}'")
+        if text.startswith(("join(", "order(", "bond(")) and text[-1] != ")":
+            raise LocationParserError(f"closing bracket missing in '{text}'")
         if text.startswith("join("):
             operator = "join"
             parts = _split(text[5:-1])[1::2]
@@ -1406,6 +1414,8 @@ class SimpleLocation(Location):
         """Create a SimpleLocation object from a string."""
         strand: int | None
         if text.startswith("complement("):
+            if text[-1] != ")":
+                raise LocationParserError(f"closing bracket missing in '{text}'")
             text = text[11:-1]
             strand = -1
         else:

@@ -400,6 +400,7 @@ class TestSeqFeature(unittest.TestCase):
             ("Trp", "W"),
             ("OTHER", "X"),
             ("sec", "U"),
+            (" Sec ", "U"),
         ):
             with self.subTest(name=name):
                 f = self._cds(SimpleLocation(0, 12, 1), f"(pos:4..6,aa:{name})")
@@ -498,6 +499,15 @@ class TestSeqFeature(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(LocationParserError):
                     Location.fromstring(text)
+        with self.assertRaises(LocationParserError):
+            SimpleLocation.fromstring("complement(4..60")
+
+    def test_transl_except_past_the_end_of_the_sequence(self):
+        """No residue is made up for a codon which is not there."""
+        seq = Seq.Seq("ATGTGAAAATGA")
+        f = self._cds(SimpleLocation(0, 15, 1), "(pos:13..15,aa:Sec)")
+        with self.assertWarnsRegex(BiopythonWarning, "does not match a codon"):
+            self.assertEqual(f.translate(seq, cds=False), "M*K*")
 
     def test_transl_except_ignored_with_warning(self):
         """Positions off the feature or its frame, and bad values, are ignored."""
