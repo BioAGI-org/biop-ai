@@ -629,7 +629,29 @@ the sequence as a complete gene:
    MSLN*
 
 There may be several, as an open reading frame alone is weak evidence in a short
-gene. Compare the proteins with related ones to choose between them.
+gene. If you have a related protein, such as the same one in another species,
+``rank_readings`` gives the readings most like it first. It can also look for
+frameshifts. Here it finds the slip in a short made-up gene, without being told
+where it is:
+
+.. cont-doctest
+
+.. code:: pycon
+
+   >>> code = GeneticCode(1)
+   >>> gene = "ATGTGGTGCTCCTGATGCCCCGCACCCATAA"
+   >>> ranked = code.rank_readings(gene, "MWCSDAPHP", jumps={1: -20, -1: -20})
+   >>> first = next(ranked)
+   >>> first.reading.jumps
+   (Jump(start=12, end=13),)
+   >>> second = next(ranked)
+   >>> first.score > second.score
+   True
+
+There is always a best reading, even if the protein is not related, so do not
+rely on it alone. If the second score is close to the first, the protein does not
+say which is right. And a real match should score much better than shuffled copies
+of the same protein do.
 
 Translation Tables
 ------------------

@@ -300,6 +300,134 @@ class FindReadingsTests(unittest.TestCase):
         self.assertEqual(second.protein.count("S"), 1)
 
 
+class RankReadingsTests(unittest.TestCase):
+    # UniProt P54361, OAZ_DROME
+    fly_antizyme = (
+        "MPSNMNNKLDPVFSSGFVRREFNDSGIADGKLRTISTSSCATTMSSESYRISLGVGPLWWSDVPVH"
+        "HRTDHDRASLLTGYSRKSSVDSAGGSLYEASSRASSLSSSQSDCSDLESQPDIHSLCSDDDCQEVL"
+        "RQILQHDQPVQITIKLHVTEDQYTNWNTILNPVNNLLYVALPKDLPPAGSKQTFISLLEFAEEKLE"
+        "VDGIVMVMPKDQPDRARLIEAFLFMGFEPLSRKAPQAPPAAINDNENYYFLYSIEE"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from Bio.Align import PairwiseAligner
+        except ImportError:
+            raise unittest.SkipTest("This needs NumPy") from None
+        cls.aligner = PairwiseAligner(scoring="blastp")
+        path = support.DATA / "GenBank" / "recoded_genes.gb"
+        record = next(SeqIO.parse(path, "genbank"))
+        cls.antizyme = record.seq
+        cls.published = record.features[0].qualifiers["translation"][0]
+
+    def brute_force(self, code, sequence, jumps):
+        """Return the score for every reading, with and without jumps."""
+        found = {}
+
+        def extend(position, codons, bonus):
+            if codons and codons[-1].residue == "*":
+                if position == len(sequence):
+                    found[tuple(codons)] = bonus
+                return
+            for length, score in {0: 0, **(jumps if codons else {})}.items():
+                start = position + length
+                if not 0 <= start < len(sequence):
+                    continue
+                choices = {
+                    (len(codon), residue)
+                    for codon, residue in code.extra.items()
+                    if sequence.startswith(codon, start)
+                }
+                triplet = sequence[start : start + 3]
+                if len(triplet) == 3:
+                    choices.add((3, str(Seq(triplet).translate())))
+                for size, residue in choices:
+                    end = start + size
+                    if residue == "*" and end != len(sequence):
+                        continue
+                    codon = Codon(start, end, residue)
+                    extend(end, [*codons, codon], bonus + score)
+
+        extend(0, [], 0)
+        return found
+
+    def check(self, code, sequence, protein, jumps):
+        expected = {
+            codons: bonus
+            + self.aligner.score("".join(c.residue for c in codons[:-1]), protein)
+            for codons, bonus in self.brute_force(code, sequence, jumps).items()
+            if len(codons) > 1
+        }
+        ranked = list(code.rank_readings(sequence, protein, jumps))
+        scores = [score for score, _ in ranked]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual({r.codons: score for score, r in ranked}, expected)
+        self.assertEqual(len(ranked), len(expected))
+        return len(expected)
+
+    def test_against_brute_force(self):
+        """Every reading is found, in order, with the score of PairwiseAligner."""
+        rng = random.Random(3)
+        parts = ["AGGA", "CT", "GCA", "ACC", "TGG", "GAT", "G", "C"]
+        for extra in ({"AGGA": "S"}, {"CT": "T"}, {"AGGA": "S", "TGG": "Q"}):
+            code = GeneticCode(1, extra)
+            for jumps, length in (({}, 10), ({1: -4, -1: -7}, 3), ({5: -3}, 5)):
+                count = 0
+                for _ in range(30):
+                    sequence = "".join(rng.choices(parts, k=length)) + "TGA"
+                    protein = "".join(rng.choices("SRTLAPWDQG", k=rng.randint(1, 9)))
+                    count += self.check(code, sequence, protein, jumps)
+                self.assertGreater(count, 10)
+
+    def test_find_real_frameshift(self):
+        """The fly protein, 29% identical, shows where the human ribosome slips."""
+        ranked = GeneticCode(1).rank_readings(
+            self.antizyme, self.fly_antizyme, jumps={1: -20, -1: -20}
+        )
+        first, second = itertools.islice(ranked, 2)
+        self.assertEqual(first.reading.jumps, (Jump(204, 205),))
+        self.assertEqual(first.reading.protein, self.published + "*")
+        self.assertGreaterEqual(first.score - second.score, 5)
+        self.assertEqual(
+            GeneticCode(1).decode(self.antizyme, first.reading.jumps), first.reading
+        )
+
+    def test_no_reading(self):
+        """Without a jump there is a stop codon in the way."""
+        ranked = GeneticCode(1).rank_readings(self.antizyme, self.fly_antizyme)
+        self.assertEqual(list(ranked), [])
+        self.assertEqual(list(GeneticCode(1).rank_readings("", "MK")), [])
+
+    def test_extra_score(self):
+        """The extra codon is only used if it helps by more than it costs."""
+        code = GeneticCode(1, extra={"AGG": "S"})
+        for score, protein in ((0, "MSK"), (-4, "MSK"), (-6, "MRK")):
+            with self.subTest(score=score):
+                ranked = code.rank_readings("ATGAGGAAATAA", "MSK", extra_score=score)
+                self.assertEqual(next(ranked).reading.protein, protein + "*")
+
+    def test_selenocysteine_is_scored_as_cysteine(self):
+        code = GeneticCode(1, extra={"TGA": "U"})
+        for protein in ("MCK", "MUK", "muk*"):
+            with self.subTest(protein=protein):
+                (ranked,) = code.rank_readings("ATGTGAAAATAA", protein)
+                self.assertEqual(ranked.score, 5 + 9 + 5)
+                self.assertEqual(ranked.reading.protein, "MUK*")
+
+    def test_bad_arguments(self):
+        code = GeneticCode(1, extra={"CT": "T"})
+        for protein, jumps in (
+            ("", {}),
+            ("M*K", {}),
+            ("MK", {0: -5}),
+            ("MK", {-2: -5}),  # then CT could be read for ever
+        ):
+            with self.subTest(protein=protein, jumps=jumps):
+                with self.assertRaises(ValueError):
+                    next(code.rank_readings("ATGCTAAATAA", protein, jumps))
+
+
 if __name__ == "__main__":
     runner = unittest.TextTestRunner(verbosity=2)
     unittest.main(testRunner=runner)

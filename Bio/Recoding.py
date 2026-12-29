@@ -40,6 +40,9 @@ AGGA must be read as four letters, or the reader misses the stop codon:
 >>> [str(reading.protein) for reading in code.find_readings("ATGAGGACTAAACTAA")]
 ['MSLN*']
 
+If you have a related protein, rank_readings puts first the readings that are
+most like it. It can also try frameshifts at every codon.
+
 This module is experimental, so it may change without a deprecation period.
 """
 
@@ -51,8 +54,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import count
 from string import ascii_letters
+from string import ascii_uppercase
 from types import MappingProxyType
 from typing import NamedTuple
+from typing import TYPE_CHECKING
 
 from Bio import BiopythonExperimentalWarning
 from Bio import BiopythonWarning
@@ -60,6 +65,11 @@ from Bio.Data import CodonTable
 from Bio.Data import IUPACData
 from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from Bio.Align.substitution_matrices import Array
 
 warnings.warn(
     "Bio.Recoding is an experimental module which may undergo significant changes"
@@ -105,6 +115,23 @@ class Reading:
     def protein(self) -> Seq:
         """The protein sequence, with "*" for a stop codon."""
         return Seq("".join(codon.residue for codon in self.codons))
+
+    @property
+    def jumps(self) -> tuple[Jump, ...]:
+        """The places where a codon does not start where the last one ended."""
+        ends = [0, *(codon.end for codon in self.codons)]
+        return tuple(
+            Jump(end, codon.start)
+            for end, codon in zip(ends, self.codons)
+            if end != codon.start
+        )
+
+
+class RankedReading(NamedTuple):
+    """A reading, and how well its protein aligns to a related one."""
+
+    score: float
+    reading: Reading
 
 
 def _normalise(sequence: str) -> str:
@@ -375,6 +402,172 @@ class GeneticCode:
             ways[position] = sum(ways[codon.end] for codon, _ in choices[position])
         return ways[0]
 
+    def rank_readings(
+        self,
+        sequence: str | Seq | MutableSeq,
+        protein: str | Seq | MutableSeq,
+        jumps: Mapping[int, float] | None = None,
+        extra_score: float = 0,
+        substitution_matrix: "str | Array" = "BLOSUM62",
+        open_gap_score: float = -12,
+        extend_gap_score: float = -1,
+    ) -> Iterator[RankedReading]:
+        """Find the readings most like a related protein, the best first.
+
+        Arguments:
+         - sequence - the DNA or RNA of one complete gene, as for find_readings.
+         - protein - a related protein, such as the same one in another species.
+         - jumps - which jumps to try between any two codons, as a dictionary of
+           lengths to scores. For example, {1: -20, -1: -20} tries +1 and -1
+           frameshifts everywhere. By default none are tried.
+         - extra_score - a score to add for each extra codon used. Make it
+           negative to use them only if they improve the alignment that much.
+         - substitution_matrix - a name for Bio.Align.substitution_matrices.load
+           or an Array. Selenocysteine is scored as cysteine and pyrrolysine as
+           lysine, if they are not in it.
+         - open_gap_score, extend_gap_score - scores for the first residue of a
+           gap in either protein, and for each one after it.
+
+        The score is that of the best global alignment of the two proteins, as
+        from Bio.Align.PairwiseAligner, plus those for jumps and extra codons.
+        All readings are considered, not only likely ones, and they are found as
+        you ask for them.
+
+        Human antizyme needs a +1 frameshift. This is a short made-up gene with
+        one, and part of a related protein:
+
+        >>> from Bio.Recoding import GeneticCode
+        >>> ranked = GeneticCode(1).rank_readings(
+        ...     "ATGTGGTGCTCCTGATGCCCCGCACCCATAA", "MWCSDAPHP", jumps={1: -20, -1: -20}
+        ... )
+        >>> score, reading = next(ranked)
+        >>> reading.protein
+        Seq('MWCSDAPHP*')
+
+        Always look at the second reading too. If its score is close to the
+        first, the protein does not say which is right. A frameshift can often
+        be moved a codon or two with little change, for example. And there is
+        always a best reading, even if the proteins are not related, so compare
+        the score to that of an ordinary reading, or of a shuffled protein.
+
+        Time and memory grow with the length of the sequence times that of the
+        protein. A gene of 3,000 letters takes about 2 seconds and 80 MB.
+        """
+        import numpy as np
+
+        letters = _normalise(str(sequence))
+        jumps = dict(jumps or {})
+        shortest = min([3, *map(len, self.extra)])
+        for length in jumps:
+            if length == 0 or length <= -shortest:
+                raise ValueError(f"Cannot jump by {length}, as reading must advance")
+        choices = self._list_choices(letters)
+        # The codons that could be read next from each position, with a score
+        steps: list[list[tuple[Codon, float]]] = []
+        for position in range(len(letters)):
+            here = [(codon, extra_score * extra) for codon, extra in choices[position]]
+            if position:
+                for length, score in jumps.items():
+                    if 0 < position + length < len(letters):
+                        here += [
+                            (codon, score + extra_score * extra)
+                            for codon, extra in choices[position + length]
+                        ]
+            steps.append(here)
+        scores = _score_residues(str(protein), substitution_matrix)
+        size = len(next(iter(scores.values()))) + 1
+        ramp = extend_gap_score * np.arange(size)
+
+        def close_gap(best: "np.ndarray") -> "np.ndarray":
+            """Return the best score if a gap here takes in residues of the protein."""
+            # The gap ends at any later residue
+            reach = np.maximum.accumulate((best + ramp)[::-1])[::-1] - ramp
+            closed = np.full(size, -np.inf)
+            closed[:-1] = reach[1:] + open_gap_score
+            return closed
+
+        # The best score from each position to the end, for each number of
+        # residues of the protein already used: after a pair of residues, and
+        # after a codon with a gap in the protein, which costs less to extend.
+        after_pair: dict[int, np.ndarray] = {}
+        after_gap: dict[int, np.ndarray] = {}
+        for position in reversed(range(len(letters))):
+            pair = np.full(size, -np.inf)
+            gap = np.full(size, -np.inf)
+            for codon, score in steps[position]:
+                if codon.residue == "*":
+                    pair[-1] = max(pair[-1], score)
+                elif codon.end in after_pair:
+                    np.maximum(
+                        pair[:-1],
+                        after_pair[codon.end][1:]
+                        + scores[codon.residue.upper()]
+                        + score,
+                        out=pair[:-1],
+                    )
+                    np.maximum(gap, after_gap[codon.end] + score, out=gap)
+            opened = np.maximum(pair, gap + open_gap_score)
+            extended = np.maximum(pair, gap + extend_gap_score)
+            closed = close_gap(opened)
+            if opened.max() > -np.inf or closed.max() > -np.inf:
+                after_pair[position] = np.maximum(opened, closed)
+                after_gap[position] = np.maximum(extended, closed)
+        if 0 not in after_pair:
+            return
+        # As in find_readings, extend the reading with the best possible total.
+        # Each has the best scores so far, after a pair and after a gap.
+        order = count(0, -1)
+        pair = np.full(size, -np.inf)
+        pair[0] = 0
+        gap = np.full(size, -np.inf)
+        heap: list[tuple]
+        heap = [(-after_pair[0][0], next(order), 0, None, pair, gap)]
+        while heap:
+            total, _, position, path, pair, gap = heapq.heappop(heap)
+            if position == len(letters):
+                codons = []
+                while path:
+                    codon, path = path
+                    codons.append(codon)
+                yield RankedReading(-float(total), Reading(tuple(reversed(codons))))
+                continue
+            # Allow for a gap in this reading before the next codon
+            best = np.maximum(pair, gap)
+            skipped = np.full(size, -np.inf)
+            skipped[1:] = (np.maximum.accumulate(best - ramp) + ramp)[:-1]
+            skipped += open_gap_score
+            best = np.maximum(best, skipped)
+            for codon, score in steps[position]:
+                if codon.residue == "*":
+                    reached = best[-1] + score
+                    new_pair = new_gap = None
+                elif codon.end in after_pair:
+                    new_pair = np.full(size, -np.inf)
+                    new_pair[1:] = best[:-1] + scores[codon.residue.upper()] + score
+                    new_gap = np.maximum(
+                        np.maximum(pair, skipped) + open_gap_score,
+                        gap + extend_gap_score,
+                    )
+                    new_gap += score
+                    reached = max(
+                        (new_pair + after_pair[codon.end]).max(),
+                        (new_gap + after_gap[codon.end]).max(),
+                    )
+                else:
+                    continue
+                if reached > -np.inf:
+                    heapq.heappush(
+                        heap,
+                        (
+                            -reached,
+                            next(order),
+                            codon.end,
+                            (codon, path),
+                            new_pair,
+                            new_gap,
+                        ),
+                    )
+
     def _list_choices(self, letters: str) -> list[list[tuple[Codon, bool]]]:
         """List the codons that could be read at each position (PRIVATE).
 
@@ -412,6 +605,34 @@ class GeneticCode:
                 ]
             )
         return choices
+
+
+def _score_residues(
+    protein: str, substitution_matrix: "str | Array"
+) -> "dict[str, np.ndarray]":
+    """Score each letter against each residue of a protein (PRIVATE)."""
+    import numpy as np
+
+    from Bio.Align import substitution_matrices
+
+    if isinstance(substitution_matrix, str):
+        matrix = substitution_matrices.load(substitution_matrix)
+    else:
+        matrix = substitution_matrix
+    known = "".join(matrix.alphabet)
+
+    def find(letter: str) -> int:
+        for name in (letter, {"U": "C", "O": "K"}.get(letter, "X"), "X"):
+            if name in known:
+                return known.index(name)
+        raise ValueError(f"Residue {letter!r} is not in the substitution matrix")
+
+    protein = protein.upper().removesuffix("*")
+    if not protein or "*" in protein:
+        raise ValueError("The protein is empty, or has a stop codon in it")
+    columns = [find(letter) for letter in protein]
+    table = np.asarray(matrix)
+    return {letter: table[find(letter)][columns] for letter in ascii_uppercase}
 
 
 def _check_residue(residue: str) -> None:
