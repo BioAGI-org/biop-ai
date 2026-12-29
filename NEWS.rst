@@ -232,6 +232,9 @@ Writing a bigBed, bigMaf or bigPsl file no longer fails when its search index
 needs several uneven levels, as with five records, ``blockSize=2`` and
 ``itemsPerSlot=1``.
 
+Reading a MAF or bigMaf file no longer raises an ``IndexError`` if a row on the
+reverse strand holds only gaps. The row keeps its position in the source.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
