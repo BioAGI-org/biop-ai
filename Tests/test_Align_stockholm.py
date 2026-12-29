@@ -778,6 +778,44 @@ B ACAGT
                     Align.read(stream, "stockholm")
 
 
+class TestStockholmColumnAnnotations(unittest.TestCase):
+    def test_write_without_column_annotations(self):
+        """The column annotations are optional when writing."""
+        records = [SeqRecord(Seq("ACGT"), id=name) for name in ("a", "b")]
+        alignment = Align.Alignment(records)
+        self.assertFalse(hasattr(alignment, "column_annotations"))
+        output = format(alignment, "stockholm")
+        self.assertNotIn("#=GC", output)
+        alignment = Align.read(StringIO(output), "stockholm")
+        self.assertEqual(list(alignment), ["ACGT", "ACGT"])
+
+
+class TestStockholmReferences(unittest.TestCase):
+    def test_array_of_references(self):
+        """An iterable annotation need not support Boolean evaluation."""
+        text = "# STOCKHOLM 1.0\na ACGT\nb ACGT\n//\n"
+        alignment = Align.read(StringIO(text), "stockholm")
+        alignment.column_annotations = {}
+        alignment.annotations["database references"] = np.array(
+            [{"reference": "db:1"}, {"reference": "db:2"}]
+        )
+        output = format(alignment, "stockholm")
+        self.assertEqual(
+            [
+                line.split()[-1]
+                for line in output.splitlines()
+                if line.startswith("#=GF DR")
+            ],
+            ["db:1", "db:2"],
+        )
+
+    def test_incomplete_reference(self):
+        """A citation without a title must not acquire a fabricated empty title."""
+        text = "# STOCKHOLM 1.0\n#=GF RN [1]\n#=GF RM 12345\na ACGT\n//\n"
+        with self.assertRaisesRegex(KeyError, "title"):
+            Align.read(StringIO(text), "stockholm")
+
+
 class TestStockholm_interleaved_blocks(unittest.TestCase):
     """Join the pieces of sequences split over several blocks."""
 

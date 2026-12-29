@@ -908,6 +908,45 @@ class TestAlign_clipping(unittest.TestCase):
                 self.assertTrue(np.array_equal(reparsed.coordinates, coordinates))
 
 
+class TestMissingFields(unittest.TestCase):
+    def test_no_mate_reference(self):
+        """A missing mate reference remains missing when the target is unnamed."""
+        records = [SeqRecord(Seq("ACGT"), id=name) for name in ("*", "q1")]
+        alignment = Alignment(records)
+        self.assertEqual(format(alignment, "sam").split("\t")[6], "*")
+
+    def test_unmapped_without_sequence(self):
+        """An unmapped read need not supply a sequence or CIGAR string."""
+        line = "r\t4\t*\t0\t0\t*\t*\t0\t0\t*\t*\n"
+        alignment = Align.read(StringIO(line), "sam")
+        self.assertIsNone(alignment.target)
+        self.assertEqual(len(alignment.query), 0)
+
+    def test_no_aligned_letters(self):
+        """Write "*" for a missing CIGAR or SEQ, and keep the strand."""
+        for flag, cigar, seq in (
+            (0, "*", "*"),
+            (16, "*", "*"),
+            (0, "4H", "*"),
+            (0, "4D", "*"),
+            (0, "4S", "AACC"),
+            (16, "4S", "AACC"),
+        ):
+            line = f"r\t{flag}\tt\t1\t1\t{cigar}\t*\t0\t0\t{seq}\t*\n"
+            with self.subTest(line=line):
+                alignment = Align.read(StringIO(line), "sam")
+                self.assertEqual(format(alignment, "sam"), line)
+
+    def test_empty_quality(self):
+        """An empty list of quality scores is written as "*"."""
+        query = SeqRecord(Seq(""), id="q", letter_annotations={"phred_quality": []})
+        target = SeqRecord(Seq("ACGT"), id="t")
+        alignment = Alignment([target, query], np.array([[0, 4], [0, 0]]))
+        self.assertEqual(
+            format(alignment, "sam"), "q\t0\tt\t1\t255\t4D\t*\t0\t0\t*\t*\n"
+        )
+
+
 class TestAlign_strand(unittest.TestCase):
     def test_format(self):
         """Test alignment with the target on the opposite strand."""
