@@ -196,7 +196,9 @@ It gives the published proteins of human antizyme, *E. coli* release factor 2 an
 the gamma subunit of DNA polymerase III, and phage T4 gene 60. Given a related
 protein, ``rank_readings`` puts the readings most like it first, and can try a
 frameshift at every codon. With fruit fly antizyme, which is 29% identical, it
-finds where the ribosome slips on the human gene.
+finds where the ribosome slips on the human gene. The functions ``to_source`` and
+``to_product`` trace places between a molecule made from pieces, such as a
+trans-spliced RNA or an unscrambled ciliate gene, and the records it came from.
 
 The bigBed and bigMaf writers in ``Bio.Align`` raise a clear ``ValueError`` if
 ``itemsPerSlot`` is less than 1, not an ``AttributeError`` or

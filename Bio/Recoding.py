@@ -43,6 +43,12 @@ AGGA must be read as four letters, or the reader misses the stop codon:
 If you have a related protein, rank_readings puts first the readings that are
 most like it. It can also try frameshifts at every codon.
 
+Some molecules are not read off one stretch of DNA, but put together from
+pieces: trans-spliced and edited RNA, or genes unscrambled by ciliates. A
+CompoundLocation can describe how, and its extract method builds the product.
+The functions to_source and to_product then say where a place in the product came
+from, and where a place in a source ended up.
+
 This module is experimental, so it may change without a deprecation period.
 """
 
@@ -69,6 +75,8 @@ from Bio.Data import CodonTable
 from Bio.Data import IUPACData
 from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
+from Bio.SeqFeature import CompoundLocation
+from Bio.SeqFeature import SimpleLocation
 
 if TYPE_CHECKING:
     import numpy as np
@@ -678,6 +686,164 @@ def _clean_protein(protein: str | Seq | MutableSeq) -> str:
     if not letters or set(letters) - set(ascii_letters):
         raise ValueError("The protein is empty, or has characters but letters")
     return letters.upper()
+
+
+def to_source(
+    location: SimpleLocation | CompoundLocation,
+    recipe: SimpleLocation | CompoundLocation,
+) -> SimpleLocation | CompoundLocation:
+    """Return where a location in a product came from in its sources.
+
+    Arguments:
+     - location - a location in the product, without a ref.
+     - recipe - the location which makes the product when extracted. Its parts
+       can be in any order, on either strand, and in several records, each named
+       by its ref. Each must be within its source, which is not checked.
+
+    The result gives the same letters from the sources as location does from the
+    product, if all are in DNA letters, as extract does not keep the U of RNA on
+    the reverse strand. A strand of None is taken as forward. Here the product is three letters from the end of one record, and
+    then four from the reverse strand of another:
+
+    >>> from Bio.Recoding import to_source
+    >>> from Bio.SeqFeature import CompoundLocation, SimpleLocation
+    >>> sources = {"A": "AAACCC", "B": "GGGTTT"}
+    >>> recipe = CompoundLocation(
+    ...     [SimpleLocation(3, 6, 1, ref="A"), SimpleLocation(1, 5, -1, ref="B")]
+    ... )
+    >>> product = recipe.extract("", references=sources)
+    >>> product
+    'CCCAACC'
+    >>> place = to_source(SimpleLocation(2, 5, 1), recipe)
+    >>> print(place)
+    join{A[5:6](+), B[3:5](-)}
+    >>> place.extract("", references=sources) == product[2:5]
+    True
+
+    To insert letters, give the recipe a part from a record of them, such as "C".
+    To delete letters, leave them out between two parts.
+
+    If a product is made in steps, use this to join the recipes into one: the
+    recipe of the second step is a location in the product of the first. Any of
+    its parts which have a ref are in other records, and are kept as they are.
+    """
+    parts: list[SimpleLocation] = []
+    for part in location.parts:
+        if part.ref or part.ref_db:  # as in extract
+            parts.append(part)
+            continue
+        start, end = int(part.start), int(part.end)
+        if not 0 <= start < end <= len(recipe):
+            raise ValueError(f"{part} is empty, or not in the product")
+        pieces = []
+        offset = 0
+        for piece in recipe.parts:
+            first, last = max(start, offset), min(end, offset + len(piece))
+            if first < last:
+                strand = piece.strand or 1
+                if strand == -1:
+                    source = int(piece.end) - (last - offset)
+                else:
+                    source = int(piece.start) + first - offset
+                pieces.append(
+                    SimpleLocation(
+                        source,
+                        source + last - first,
+                        strand * (part.strand or 1),
+                        ref=piece.ref,
+                        ref_db=piece.ref_db,
+                    )
+                )
+            offset += len(piece)
+        parts += pieces[::-1] if part.strand == -1 else pieces
+    merged = parts[:1]
+    for part in parts[1:]:
+        joined = _join(merged[-1], part)
+        if joined:
+            merged[-1] = joined
+        else:
+            merged.append(part)
+    return merged[0] if len(merged) == 1 else CompoundLocation(merged)
+
+
+def to_product(
+    location: SimpleLocation | CompoundLocation,
+    recipe: SimpleLocation | CompoundLocation,
+) -> list[SimpleLocation]:
+    """Return every place in a product which came from a location in a source.
+
+    Arguments:
+     - location - a location in one of the sources, named by its ref. It must be
+       the same as the ref in the recipe, or None in both.
+     - recipe - as for to_source.
+
+    The places are in the order of the location. There can be several, as the
+    location may be split, or used more than once. Letters which are not in the
+    product are left out, so the list may be empty.
+
+    >>> from Bio.Recoding import to_product
+    >>> from Bio.SeqFeature import CompoundLocation, SimpleLocation
+    >>> recipe = CompoundLocation(
+    ...     [SimpleLocation(3, 6, 1, ref="A"), SimpleLocation(1, 5, -1, ref="B")]
+    ... )
+    >>> [str(place) for place in to_product(SimpleLocation(0, 4, 1, ref="B"), recipe)]
+    ['[4:7](-)']
+    >>> to_product(SimpleLocation(0, 3, 1, ref="A"), recipe)
+    []
+    """
+    # Each place, and how far along the location it starts
+    found: list[tuple[int, SimpleLocation]] = []
+    done = 0
+    for part in location.parts:
+        start, end = int(part.start), int(part.end)
+        hits = []
+        offset = 0
+        for piece in recipe.parts:
+            first, last = max(start, int(piece.start)), min(end, int(piece.end))
+            if piece.ref == part.ref and first < last:
+                strand = piece.strand or 1
+                skip = first - int(piece.start)
+                if strand == -1:
+                    skip = int(piece.end) - last
+                place = SimpleLocation(
+                    offset + skip,
+                    offset + skip + last - first,
+                    strand * (part.strand or 1),
+                )
+                along = end - last if part.strand == -1 else first - start
+                hits.append((done + along, place))
+            offset += len(piece)
+        # In the order of the location, then of the product
+        found += sorted(hits, key=lambda hit: (hit[0], hit[1].start))
+        done += len(part)
+    merged: list[SimpleLocation] = []
+    # Which place to carry on, by how far along the location it ends, and where in
+    # the product. Two copies can be side by side, so the product is not enough.
+    ends: dict[tuple[int, int, int | None], int] = {}
+    for along, place in found:
+        reverse = place.strand == -1
+        edge = place.end if reverse else place.start
+        last = ends.pop((along, edge, place.strand), -1)
+        joined = _join(merged[last], place) if last >= 0 else None
+        if joined:
+            merged[last] = joined
+        else:
+            last = len(merged)
+            merged.append(place)
+        edge = place.start if reverse else place.end
+        ends[along + len(place), edge, place.strand] = last
+    return merged
+
+
+def _join(last: SimpleLocation, part: SimpleLocation) -> SimpleLocation | None:
+    """Return two locations as one if the second carries straight on (PRIVATE)."""
+    if (last.strand, last.ref, last.ref_db) == (part.strand, part.ref, part.ref_db):
+        first, second = (part, last) if part.strand == -1 else (last, part)
+        if first.end == second.start:
+            return SimpleLocation(
+                first.start, second.end, part.strand, part.ref, part.ref_db
+            )
+    return None
 
 
 def _load_scores(
