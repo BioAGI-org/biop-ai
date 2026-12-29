@@ -54,7 +54,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import count
 from string import ascii_letters
-from string import ascii_uppercase
 from types import MappingProxyType
 from typing import NamedTuple
 from typing import TYPE_CHECKING
@@ -408,7 +407,7 @@ class GeneticCode:
         protein: str | Seq | MutableSeq,
         jumps: Mapping[int, float] | None = None,
         extra_score: float = 0,
-        substitution_matrix: "str | Array" = "BLOSUM62",
+        substitution_matrix: "str | Array" = "BLASTP",
         open_gap_score: float = -12,
         extend_gap_score: float = -1,
     ) -> Iterator[RankedReading]:
@@ -419,12 +418,13 @@ class GeneticCode:
          - protein - a related protein, such as the same one in another species.
          - jumps - which jumps to try between any two codons, as a dictionary of
            lengths to scores. For example, {1: -20, -1: -20} tries +1 and -1
-           frameshifts everywhere. By default none are tried.
+           frameshifts everywhere. By default none are tried. The codon after a
+           jump back must end further on than the one before it.
          - extra_score - a score to add for each extra codon used. Make it
            negative to use them only if they improve the alignment that much.
          - substitution_matrix - a name for Bio.Align.substitution_matrices.load
-           or an Array. Selenocysteine is scored as cysteine and pyrrolysine as
-           lysine, if they are not in it.
+           or an Array. The default, which BLAST uses, scores selenocysteine
+           as cysteine. Residues that are not in the matrix are scored as X.
          - open_gap_score, extend_gap_score - scores for the first residue of a
            gap in either protein, and for each one after it.
 
@@ -446,21 +446,21 @@ class GeneticCode:
 
         Always look at the second reading too. If its score is close to the
         first, the protein does not say which is right. A frameshift can often
-        be moved a codon or two with little change, for example. And there is
-        always a best reading, even if the proteins are not related, so compare
+        be moved a codon or two with little change, for example. And one reading
+        is always best, even if the proteins are not related, so compare
         the score to that of an ordinary reading, or of a shuffled protein.
 
-        Time and memory grow with the length of the sequence times that of the
-        protein. A gene of 3,000 letters takes about 2 seconds and 80 MB.
+        To find the first reading, time and memory grow with the length of the
+        sequence times that of the protein. With both frameshifts, a gene of
+        3,000 letters takes about 2 seconds and 80 MB. Each further reading
+        adds to this, and there can be a great many.
         """
         import numpy as np
 
         letters = _normalise(str(sequence))
         jumps = dict(jumps or {})
-        shortest = min([3, *map(len, self.extra)])
-        for length in jumps:
-            if length == 0 or length <= -shortest:
-                raise ValueError(f"Cannot jump by {length}, as reading must advance")
+        if 0 in jumps:
+            raise ValueError("A jump cannot have a length of zero")
         choices = self._list_choices(letters)
         # The codons that could be read next from each position, with a score
         steps: list[list[tuple[Codon, float]]] = []
@@ -468,14 +468,20 @@ class GeneticCode:
             here = [(codon, extra_score * extra) for codon, extra in choices[position]]
             if position:
                 for length, score in jumps.items():
-                    if 0 < position + length < len(letters):
+                    if 0 <= position + length < len(letters):
                         here += [
                             (codon, score + extra_score * extra)
                             for codon, extra in choices[position + length]
+                            # A jump back must not go on for ever
+                            if codon.end > position
                         ]
             steps.append(here)
-        scores = _score_residues(str(protein), substitution_matrix)
-        size = len(next(iter(scores.values()))) + 1
+        protein = str(protein).upper().removesuffix("*")
+        if not protein or "*" in protein:
+            raise ValueError("The protein is empty, or has a stop codon in it")
+        residues = {codon.residue for here in steps for codon, _ in here} - {"*"}
+        scores = _score_residues(residues, protein, substitution_matrix)
+        size = len(protein) + 1
         ramp = extend_gap_score * np.arange(size)
 
         def close_gap(best: "np.ndarray") -> "np.ndarray":
@@ -500,9 +506,7 @@ class GeneticCode:
                 elif codon.end in after_pair:
                     np.maximum(
                         pair[:-1],
-                        after_pair[codon.end][1:]
-                        + scores[codon.residue.upper()]
-                        + score,
+                        after_pair[codon.end][1:] + scores[codon.residue] + score,
                         out=pair[:-1],
                     )
                     np.maximum(gap, after_gap[codon.end] + score, out=gap)
@@ -543,7 +547,7 @@ class GeneticCode:
                     new_pair = new_gap = None
                 elif codon.end in after_pair:
                     new_pair = np.full(size, -np.inf)
-                    new_pair[1:] = best[:-1] + scores[codon.residue.upper()] + score
+                    new_pair[1:] = best[:-1] + scores[codon.residue] + score
                     new_gap = np.maximum(
                         np.maximum(pair, skipped) + open_gap_score,
                         gap + extend_gap_score,
@@ -608,9 +612,9 @@ class GeneticCode:
 
 
 def _score_residues(
-    protein: str, substitution_matrix: "str | Array"
+    residues: set[str], protein: str, substitution_matrix: "str | Array"
 ) -> "dict[str, np.ndarray]":
-    """Score each letter against each residue of a protein (PRIVATE)."""
+    """Score each of the residues against all those of a protein (PRIVATE)."""
     import numpy as np
 
     from Bio.Align import substitution_matrices
@@ -622,17 +626,14 @@ def _score_residues(
     known = "".join(matrix.alphabet)
 
     def find(letter: str) -> int:
-        for name in (letter, {"U": "C", "O": "K"}.get(letter, "X"), "X"):
+        for name in (letter, "X"):
             if name in known:
                 return known.index(name)
         raise ValueError(f"Residue {letter!r} is not in the substitution matrix")
 
-    protein = protein.upper().removesuffix("*")
-    if not protein or "*" in protein:
-        raise ValueError("The protein is empty, or has a stop codon in it")
     columns = [find(letter) for letter in protein]
     table = np.asarray(matrix)
-    return {letter: table[find(letter)][columns] for letter in ascii_uppercase}
+    return {letter: table[find(letter.upper())][columns] for letter in residues}
 
 
 def _check_residue(residue: str) -> None:

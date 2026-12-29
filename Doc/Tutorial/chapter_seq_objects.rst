@@ -648,8 +648,8 @@ where it is:
    >>> first.score > second.score
    True
 
-There is always a best reading, even if the protein is not related, so do not
-rely on it alone. If the second score is close to the first, the protein does not
+One reading is always best, even if the protein is not related, so do not rely
+on it alone. If the second score is close to the first, the protein does not
 say which is right. And a real match should score much better than shuffled copies
 of the same protein do.
 

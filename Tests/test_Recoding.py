@@ -344,6 +344,8 @@ class RankReadingsTests(unittest.TestCase):
                     choices.add((3, str(Seq(triplet).translate())))
                 for size, residue in choices:
                     end = start + size
+                    if end <= position:
+                        continue
                     if residue == "*" and end != len(sequence):
                         continue
                     codon = Codon(start, end, residue)
@@ -372,11 +374,15 @@ class RankReadingsTests(unittest.TestCase):
         parts = ["AGGA", "CT", "GCA", "ACC", "TGG", "GAT", "G", "C"]
         for extra in ({"AGGA": "S"}, {"CT": "T"}, {"AGGA": "S", "TGG": "Q"}):
             code = GeneticCode(1, extra)
-            for jumps, length in (({}, 10), ({1: -4, -1: -7}, 3), ({5: -3}, 5)):
+            for jumps, length in (
+                ({}, 10),
+                ({1: -4, -1: -7}, 3),
+                ({5: -3, -2: -4}, 3),
+            ):
                 count = 0
                 for _ in range(30):
                     sequence = "".join(rng.choices(parts, k=length)) + "TGA"
-                    protein = "".join(rng.choices("SRTLAPWDQG", k=rng.randint(1, 9)))
+                    protein = "".join(rng.choices("SRTLAPWDQGJXU", k=rng.randint(1, 9)))
                     count += self.check(code, sequence, protein, jumps)
                 self.assertGreater(count, 10)
 
@@ -415,13 +421,25 @@ class RankReadingsTests(unittest.TestCase):
                 self.assertEqual(ranked.score, 5 + 9 + 5)
                 self.assertEqual(ranked.reading.protein, "MUK*")
 
+    def test_unused_short_codon(self):
+        """It does not stop a jump back before a longer codon."""
+        code = GeneticCode(1, extra={"C": "A"})
+        first = next(code.rank_readings("ATGTTTAA", "MF", jumps={-1: -20}))
+        self.assertEqual(first.reading.protein, "MF*")
+        self.assertEqual(first.reading.jumps, (Jump(6, 5),))
+
+    def test_substitution_matrix(self):
+        """This matrix has no B or J, which only matters if they are used."""
+        code = GeneticCode(1)
+        (ranked,) = code.rank_readings("ATGTAA", "M", substitution_matrix="DAYHOFF")
+        self.assertAlmostEqual(ranked.score, 0.6)
+
     def test_bad_arguments(self):
-        code = GeneticCode(1, extra={"CT": "T"})
+        code = GeneticCode(1)
         for protein, jumps in (
             ("", {}),
             ("M*K", {}),
             ("MK", {0: -5}),
-            ("MK", {-2: -5}),  # then CT could be read for ever
         ):
             with self.subTest(protein=protein, jumps=jumps):
                 with self.assertRaises(ValueError):
