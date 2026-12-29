@@ -429,10 +429,16 @@ class RankReadingsTests(unittest.TestCase):
         self.assertEqual(first.reading.jumps, (Jump(6, 5),))
 
     def test_substitution_matrix(self):
-        """This matrix has no B or J, which only matters if they are used."""
-        code = GeneticCode(1)
+        """This matrix has no J or U, which only matters if they are used."""
+        from Bio.Align.substitution_matrices import Array
+
+        code = GeneticCode(1, extra={"GTA": "U"})  # not in a complete reading
         (ranked,) = code.rank_readings("ATGTAA", "M", substitution_matrix="DAYHOFF")
         self.assertAlmostEqual(ranked.score, 0.6)
+        matrix = Array(("AA", "M", "C"), dims=2)
+        matrix["M", "M"] = 7
+        (ranked,) = code.rank_readings("ATGTAA", "M", substitution_matrix=matrix)
+        self.assertEqual(ranked.score, 7)
 
     def test_bad_arguments(self):
         code = GeneticCode(1)
@@ -444,6 +450,9 @@ class RankReadingsTests(unittest.TestCase):
             with self.subTest(protein=protein, jumps=jumps):
                 with self.assertRaises(ValueError):
                     next(code.rank_readings("ATGCTAAATAA", protein, jumps))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            inf = float("inf")
+            next(code.rank_readings("ATGTAA", "M", extend_gap_score=-inf))
 
 
 if __name__ == "__main__":

@@ -48,10 +48,12 @@ This module is experimental, so it may change without a deprecation period.
 
 import heapq
 import warnings
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from itertools import count
 from string import ascii_letters
 from types import MappingProxyType
@@ -444,10 +446,10 @@ class GeneticCode:
         >>> reading.protein
         Seq('MWCSDAPHP*')
 
-        Always look at the second reading too. If its score is close to the
-        first, the protein does not say which is right. A frameshift can often
-        be moved a codon or two with little change, for example. And one reading
-        is always best, even if the proteins are not related, so compare
+        Look at the second reading too, if there is one. If its score is close
+        to the first, the protein does not say which is right. A frameshift can often
+        be moved a codon or two with little change, for example. And the first
+        reading is the best even if the proteins are not related, so compare
         the score to that of an ordinary reading, or of a shuffled protein.
 
         To find the first reading, time and memory grow with the length of the
@@ -479,8 +481,9 @@ class GeneticCode:
         protein = str(protein).upper().removesuffix("*")
         if not protein or "*" in protein:
             raise ValueError("The protein is empty, or has a stop codon in it")
-        residues = {codon.residue for here in steps for codon, _ in here} - {"*"}
-        scores = _score_residues(residues, protein, substitution_matrix)
+        if not np.isfinite(extend_gap_score):
+            raise ValueError("extend_gap_score must be a finite number")
+        score_residue = _load_scores(protein, substitution_matrix)
         size = len(protein) + 1
         ramp = extend_gap_score * np.arange(size)
 
@@ -506,7 +509,9 @@ class GeneticCode:
                 elif codon.end in after_pair:
                     np.maximum(
                         pair[:-1],
-                        after_pair[codon.end][1:] + scores[codon.residue] + score,
+                        after_pair[codon.end][1:]
+                        + score_residue(codon.residue)
+                        + score,
                         out=pair[:-1],
                     )
                     np.maximum(gap, after_gap[codon.end] + score, out=gap)
@@ -547,7 +552,7 @@ class GeneticCode:
                     new_pair = new_gap = None
                 elif codon.end in after_pair:
                     new_pair = np.full(size, -np.inf)
-                    new_pair[1:] = best[:-1] + scores[codon.residue] + score
+                    new_pair[1:] = best[:-1] + score_residue(codon.residue) + score
                     new_gap = np.maximum(
                         np.maximum(pair, skipped) + open_gap_score,
                         gap + extend_gap_score,
@@ -611,10 +616,10 @@ class GeneticCode:
         return choices
 
 
-def _score_residues(
-    residues: set[str], protein: str, substitution_matrix: "str | Array"
-) -> "dict[str, np.ndarray]":
-    """Score each of the residues against all those of a protein (PRIVATE)."""
+def _load_scores(
+    protein: str, substitution_matrix: "str | Array"
+) -> "Callable[[str], np.ndarray]":
+    """Return a function to score a residue against all of a protein (PRIVATE)."""
     import numpy as np
 
     from Bio.Align import substitution_matrices
@@ -623,7 +628,7 @@ def _score_residues(
         matrix = substitution_matrices.load(substitution_matrix)
     else:
         matrix = substitution_matrix
-    known = "".join(matrix.alphabet)
+    known = list(matrix.alphabet)
 
     def find(letter: str) -> int:
         for name in (letter, "X"):
@@ -633,7 +638,8 @@ def _score_residues(
 
     columns = [find(letter) for letter in protein]
     table = np.asarray(matrix)
-    return {letter: table[find(letter.upper())][columns] for letter in residues}
+    # As needed, since a residue in no complete reading may not be in the matrix
+    return cache(lambda residue: table[find(residue.upper())][columns])
 
 
 def _check_residue(residue: str) -> None:
