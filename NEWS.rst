@@ -111,6 +111,18 @@ number of records written for all three formats. The bigMaf writer raises
 there are no blocks. The bigMaf reader now gives every target the reference
 prefix (for example ``hg19.chr2``), not only the first.
 
+``SeqFeature.translate`` now applies ``transl_except`` qualifiers, which give
+the amino acid at a codon that does not follow the codon table. Selenocysteine
+(``U``) and pyrrolysine (``O``) are the best known, and a stop codon completed
+by the poly(A) tail is the most common, in animal mitochondria. These genes
+used to raise a ``TranslationError``, or with ``cds=False`` give a protein with
+a stop in it. With ``cds=False``, a protein now ends in ``*`` if its stop
+codon is completed by the poly(A) tail, as for any other stop codon. Use
+``apply_exceptions=False`` for the old behaviour. This was
+requested in biopython/biopython#1164. A feature location starting ``join(``,
+``order(`` or ``bond(`` with a closing bracket missing is now an error. The last digit
+used to be lost, so ``join(4..60`` was read as ``4..6``.
+
 Translating long sequences with ``Bio.Seq`` is about 10 times faster for 10
 million bases, and 25 or more times faster if there are ambiguous codons, such
 as runs of ``N``, or gaps. The results are the same. This applies from about
