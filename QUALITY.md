@@ -49,7 +49,7 @@ metadata records with `sys.path` restricted to them and the standard library,
 and cover Biopython both present and absent.
 
 [`Tests/test_distribution_name.py`](Tests/test_distribution_name.py), around
-lines 45-63, assumes upstream Biopython is absent and exactly one BioPAIthon
+lines 45-63, assumes upstream Biopython is absent and exactly one biop-ai
 metadata record is visible. The reviewed checkout exposes old
 `biopython.egg-info`, current `biopaithon.egg-info`, and installed distribution
 metadata. Those assumptions caused all five reported failures in the offline

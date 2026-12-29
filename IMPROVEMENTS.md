@@ -1,8 +1,8 @@
 # biop-ai improvements plan
 
 This is a prioritised, evidence-backed plan for improving this codebase. It
-comes from a comprehensive review of the tree at the point BioPAIthon forked
-from Biopython (`5d6fe8d22`, version `1.88.dev0`).
+comes from a comprehensive review of the tree at the point biop-ai (then called
+BioPAIthon) forked from Biopython (`5d6fe8d22`, version `1.88.dev0`).
 
 This document is updated over time. Each item cites the file and line it was
 found at so it can be checked rather than believed. Where a claim was
@@ -1328,12 +1328,12 @@ pointer over silent deletion.
 
 > **Status: step one is done.** PR #72 deprecated `Bio.PDB.mmtf` with a
 > warning pointing at `Bio.PDB.binary_cif`, and the `DEPRECATED.rst` entry
-> is explicit that this deprecation is BioPAIthon's own. `PDBList` no longer
+> is explicit that this deprecation is biop-ai's own. `PDBList` no longer
 > offers MMTF downloads and gained BinaryCIF (adopted upstream #4938), and
 > the new `[structure]` extra deliberately omits `mmtf-python`. The removal
 > of the subpackage, test files, packaging entry and CI dependency waits the
 > customary release. **Decided:** that second step does not happen before
-> the BioPAIthon 1.88 release, so 1.88 ships the deprecation and removal
+> the biop-ai 1.88 release, so 1.88 ships the deprecation and removal
 > comes after it.
 
 RCSB decommissioned MMTF in July 2024; `mmtf.rcsb.org` does not resolve. The
@@ -2023,11 +2023,11 @@ users comes from deleting silently, not from deleting.
 > removed `as_fasta`, `as_fastq` and `as_tab`; and #79 removed `Bio.pairwise2`,
 > all of which upstream Biopython 1.88 still ships. The fork has since removed,
 > deprecated or changed other things upstream has not. Such entries in
-> `DEPRECATED.rst` say so in place ("removed in BioPAIthon 1.88 (upstream
+> `DEPRECATED.rst` say so in place ("removed in biop-ai 1.88 (upstream
 > Biopython 1.88 still ships it, deprecated)", "This deprecation is
-> BioPAIthon's own", "without a deprecation period"). A few say only
-> "in BioPAIthon 1.88" (for example `QueryResult.iteritems`). The BioPAIthon
-> 1.88 and 1.89 sections of `NEWS.rst` record each one. The figures below are
+> biop-ai's own", "without a deprecation period"). A few say only
+> "in biop-ai 1.88" (for example `QueryResult.iteritems`). The 1.88 and 1.89
+> sections of `NEWS.rst` record each one. The figures below are
 > also stale. On 2026-10-22 `ADOPTED.md` has 14 entries and the fork is 324
 > commits ahead of its upstream merge-base (`fc0c156786`) at `68045b5e9`. The
 > original text is kept below for the record.
@@ -2489,7 +2489,7 @@ checked with `git grep`, not run there). Those entries are also queued in
 - **§1.5(c), a `blast-xml` adapter over `Bio.Blast`, was not done.** It is
   recorded only.
 - **§2.2's second step, removing `Bio.PDB.mmtf`, waits until after the
-  BioPAIthon 1.88 release.**
+  biop-ai 1.88 release.**
 - **§1.7's lazy `Bio.Restriction` stays deferred.**
 - **`cif-seqres` chain ids** are as decided in PR #169. An `auth_chains`
   argument names chains by author id (`True`) or label id (`False`). The
