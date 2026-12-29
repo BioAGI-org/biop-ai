@@ -36,6 +36,101 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 
+def _extract_bed_blocks(coordinates):
+    if coordinates[0, 0] > coordinates[0, -1]:
+        # read the alignment right-to-left to be consistent with BED
+        coordinates = coordinates[:, ::-1]
+    strand = "-" if coordinates[1, 0] > coordinates[1, -1] else "+"
+    blockSizes = []
+    blockStarts = []
+    tStart, qStart = coordinates[:, 0]
+    for tEnd, qEnd in coordinates[:, 1:].transpose():
+        if tStart == tEnd:
+            qStart = qEnd
+        elif qStart == qEnd:
+            tStart = tEnd
+        else:
+            blockStarts.append(tStart)
+            blockSizes.append(tEnd - tStart)
+            tStart = tEnd
+            qStart = qEnd
+    if blockStarts:
+        chromStart = blockStarts[0]
+        chromEnd = blockStarts[-1] + blockSizes[-1]
+    else:
+        chromStart = chromEnd = tStart
+    return strand, blockSizes, blockStarts, chromStart, chromEnd
+
+
+def _parse_bed_coordinates(chromStart, chromEnd, strand, words, block_offset):
+    if block_offset is not None:
+        blockCount = int(words[block_offset])
+        blockSizes = np.fromiter(words[block_offset + 1].rstrip(",").split(","), int)
+        blockStarts = np.fromiter(words[block_offset + 2].rstrip(",").split(","), int)
+        if min(blockSizes) < 0:
+            raise ValueError("Negative block size %d" % min(blockSizes))
+        if len(blockSizes) != blockCount:
+            raise ValueError(
+                "Inconsistent number of block sizes (%d found, expected %d)"
+                % (len(blockSizes), blockCount)
+            )
+        if len(blockStarts) != blockCount:
+            raise ValueError(
+                "Inconsistent number of block start positions (%d found, expected %d)"
+                % (len(blockStarts), blockCount)
+            )
+        tPosition = 0
+        qPosition = 0
+        coordinates = [[tPosition, qPosition]]
+        for blockSize, blockStart in zip(blockSizes, blockStarts):
+            if blockStart != tPosition:
+                coordinates.append([blockStart, qPosition])
+                tPosition = blockStart
+            tPosition += blockSize
+            qPosition += blockSize
+            coordinates.append([tPosition, qPosition])
+        coordinates = np.array(coordinates, np.intp).transpose()
+        qSize = sum(blockSizes)
+    else:
+        blockSize = chromEnd - chromStart
+        coordinates = np.array([[0, blockSize], [0, blockSize]], np.intp)
+        qSize = blockSize
+    coordinates[0, :] += chromStart
+    if strand == "-":
+        coordinates[1, :] = qSize - coordinates[1, :]
+    if chromStart != coordinates[0, 0]:
+        raise ValueError(
+            "Inconsistent chromStart found (%d, expected %d)"
+            % (chromStart, coordinates[0, 0])
+        )
+    if chromEnd != coordinates[0, -1]:
+        raise ValueError(
+            "Inconsistent chromEnd found (%d, expected %d)"
+            % (chromEnd, coordinates[0, -1])
+        )
+    return coordinates, qSize
+
+
+def _set_bed_attributes(alignment, bedN, words, offset=0, int_score=False):
+    if bedN <= 4:
+        return
+    score = words[4 - offset]
+    try:
+        score = float(score)
+    except ValueError:
+        pass
+    else:
+        if int_score and score.is_integer():
+            score = int(score)
+    alignment.score = score
+    if bedN > 6:
+        alignment.thickStart = int(words[6 - offset])
+    if bedN > 7:
+        alignment.thickEnd = int(words[7 - offset])
+    if bedN > 8:
+        alignment.itemRgb = words[8 - offset]
+
+
 class AlignmentWriter(interfaces.AlignmentWriter):
     """Alignment file writer for the Browser Extensible Data (BED) file format."""
 
@@ -62,95 +157,32 @@ class AlignmentWriter(interfaces.AlignmentWriter):
             return ""
         bedN = self.bedN
         target, query = alignment.sequences
-        try:
-            chrom = target.id
-        except AttributeError:
+        chrom = getattr(target, "id", None)
+        if chrom is None:
             chrom = "target"
-        else:
-            if chrom is None:
-                chrom = "target"
-        if coordinates[0, 0] > coordinates[0, -1]:
-            # read the alignment right-to-left to be consistent with BED
-            coordinates = coordinates[:, ::-1]
-        if coordinates[1, 0] > coordinates[1, -1]:
-            # DNA/RNA mapped to reverse strand of DNA/RNA
-            strand = "-"
-        else:
-            # mapped to forward strand
-            strand = "+"
-        # variable names follow those in the BED file format specification
-        blockSizes = []
-        blockStarts = []
-        tStart, qStart = coordinates[:, 0]
-        for tEnd, qEnd in coordinates[:, 1:].transpose():
-            if tStart == tEnd:
-                qStart = qEnd
-            elif qStart == qEnd:
-                tStart = tEnd
-            else:
-                blockSize = tEnd - tStart
-                blockStarts.append(tStart)
-                blockSizes.append(blockSize)
-                tStart = tEnd
-                qStart = qEnd
-        try:
-            chromStart = blockStarts[0]  # start of alignment in target
-            chromEnd = blockStarts[-1] + blockSize  # end of alignment in target
-        except IndexError:  # no aligned blocks
-            chromStart = chromEnd = tStart
+        strand, blockSizes, blockStarts, chromStart, chromEnd = _extract_bed_blocks(
+            coordinates
+        )
         fields = [chrom, str(chromStart), str(chromEnd)]
-        if bedN == 3:
-            return "\t".join(fields) + "\n"
-        try:
-            name = query.id
-        except AttributeError:
-            name = "query"
-        else:
-            if name is None:
-                name = "query"
-        fields.append(name)
-        if bedN == 4:
-            return "\t".join(fields) + "\n"
-        try:
-            score = alignment.score
-        except AttributeError:
-            score = 0
-        fields.append(format(score, "g"))
-        if bedN == 5:
-            return "\t".join(fields) + "\n"
-        fields.append(strand)
-        if bedN == 6:
-            return "\t".join(fields) + "\n"
-        try:
-            thickStart = alignment.thickStart
-        except AttributeError:
-            thickStart = chromStart
-        fields.append(str(thickStart))
-        if bedN == 7:
-            return "\t".join(fields) + "\n"
-        try:
-            thickEnd = alignment.thickEnd
-        except AttributeError:
-            thickEnd = chromEnd
-        fields.append(str(thickEnd))
-        if bedN == 8:
-            return "\t".join(fields) + "\n"
-        try:
-            itemRgb = alignment.itemRgb
-        except AttributeError:
-            itemRgb = "0"
-        fields.append(str(itemRgb))
-        if bedN == 9:
-            return "\t".join(fields) + "\n"
-        blockCount = len(blockSizes)
-        fields.append(str(blockCount))
-        if bedN == 10:
-            return "\t".join(fields) + "\n"
-        fields.append(",".join(map(str, blockSizes)) + ",")
-        if bedN == 11:
-            return "\t".join(fields) + "\n"
-        blockStarts -= chromStart
-        fields.append(",".join(map(str, blockStarts)) + ",")
+        if bedN > 3:
+            name = getattr(query, "id", None)
+            fields.append("query" if name is None else name)
+        if bedN > 4:
+            fields.append(format(getattr(alignment, "score", 0), "g"))
+        if bedN > 5:
+            fields.append(strand)
+        if bedN > 6:
+            fields.append(str(getattr(alignment, "thickStart", chromStart)))
+        if bedN > 7:
+            fields.append(str(getattr(alignment, "thickEnd", chromEnd)))
+        if bedN > 8:
+            fields.append(str(getattr(alignment, "itemRgb", "0")))
+        if bedN > 9:
+            fields.append(str(len(blockSizes)))
+        if bedN > 10:
+            fields.append(",".join(map(str, blockSizes)) + ",")
+        if bedN > 11:
+            fields.append(",".join(str(s - chromStart) for s in blockStarts) + ",")
         return "\t".join(fields) + "\n"
 
 
@@ -176,86 +208,15 @@ class AlignmentIterator(interfaces.AlignmentIterator):
             chrom = words[0]
             chromStart = int(words[1])
             chromEnd = int(words[2])
-            if bedN > 3:
-                name = words[3]
-            else:
-                name = None
-            if bedN > 5:
-                strand = words[5]
-            else:
-                strand = "+"
-            if bedN > 9:
-                blockCount = int(words[9])
-                blockSizes = [
-                    int(blockSize) for blockSize in words[10].rstrip(",").split(",")
-                ]
-                blockStarts = [
-                    int(blockStart) for blockStart in words[11].rstrip(",").split(",")
-                ]
-                if min(blockSizes) < 0:
-                    raise ValueError("Negative block size %d" % min(blockSizes))
-                if len(blockSizes) != blockCount:
-                    raise ValueError(
-                        "Inconsistent number of block sizes (%d found, expected %d)"
-                        % (len(blockSizes), blockCount)
-                    )
-                if len(blockStarts) != blockCount:
-                    raise ValueError(
-                        "Inconsistent number of block start positions (%d found, expected %d)"
-                        % (len(blockStarts), blockCount)
-                    )
-                blockSizes = np.array(blockSizes)
-                blockStarts = np.array(blockStarts)
-                tPosition = 0
-                qPosition = 0
-                coordinates = [[tPosition, qPosition]]
-                for blockSize, blockStart in zip(blockSizes, blockStarts):
-                    if blockStart != tPosition:
-                        coordinates.append([blockStart, qPosition])
-                        tPosition = blockStart
-                    tPosition += blockSize
-                    qPosition += blockSize
-                    coordinates.append([tPosition, qPosition])
-                coordinates = np.array(coordinates, np.intp).transpose()
-                qSize = sum(blockSizes)
-            else:
-                blockSize = chromEnd - chromStart
-                coordinates = np.array([[0, blockSize], [0, blockSize]], np.intp)
-                qSize = blockSize
-            coordinates[0, :] += chromStart
-            query_sequence = Seq(None, length=qSize)
-            query_record = SeqRecord(query_sequence, id=name, description="")
-            target_sequence = Seq(None, length=sys.maxsize)
-            target_record = SeqRecord(target_sequence, id=chrom, description="")
-            records = [target_record, query_record]
-            if strand == "-":
-                coordinates[1, :] = qSize - coordinates[1, :]
-            if chromStart != coordinates[0, 0]:
-                raise ValueError(
-                    "Inconsistent chromStart found (%d, expected %d)"
-                    % (chromStart, coordinates[0, 0])
-                )
-            if chromEnd != coordinates[0, -1]:
-                raise ValueError(
-                    "Inconsistent chromEnd found (%d, expected %d)"
-                    % (chromEnd, coordinates[0, -1])
-                )
-            alignment = Alignment(records, coordinates)
-            if bedN <= 4:
-                return alignment
-            score = words[4]
-            try:
-                score = float(score)
-            except ValueError:
-                pass
-            alignment.score = score
-            if bedN <= 6:
-                return alignment
-            alignment.thickStart = int(words[6])
-            if bedN <= 7:
-                return alignment
-            alignment.thickEnd = int(words[7])
-            if bedN <= 8:
-                return alignment
-            alignment.itemRgb = words[8]
+            name = words[3] if bedN > 3 else None
+            strand = words[5] if bedN > 5 else "+"
+            coordinates, qSize = _parse_bed_coordinates(
+                chromStart, chromEnd, strand, words, 9 if bedN > 9 else None
+            )
+            query_record = SeqRecord(Seq(None, length=qSize), id=name, description="")
+            target_record = SeqRecord(
+                Seq(None, length=sys.maxsize), id=chrom, description=""
+            )
+            alignment = Alignment([target_record, query_record], coordinates)
+            _set_bed_attributes(alignment, bedN, words)
             return alignment
