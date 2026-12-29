@@ -79,7 +79,8 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
-``NeighborSearch.search_all`` in ``Bio.PDB`` is about three times faster at
+
+``NeighborSearch.search_all`` in ``Bio.PDB`` is up to three times faster at
 residue and chain level on large structures. It also no longer drops pairs
 between two different structures: searching atoms from several structures used
 to lose pairs of residues with the same model, chain and residue number, so

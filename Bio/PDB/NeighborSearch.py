@@ -126,13 +126,16 @@ class NeighborSearch:
         for p1, p2 in pair_list:
             s1 = numbers.get(id(_get_structure(p1)))
             s2 = numbers.get(id(_get_structure(p2)))
-            if p1 == p2:
-                if s1 is None or s2 is None or s1 == s2:
-                    continue
-                # Equal ids, so order by which structure came first
+            separate = s1 is not None and s2 is not None and s1 != s2
+            if p1 == p2 and not separate:
+                continue
+            try:
+                swap = s1 > s2 if p1 == p2 else not p1 < p2
+            except TypeError:
+                # Ids of different types, such as None and a string
+                if not separate:
+                    raise
                 swap = s1 > s2
-            else:
-                swap = not p1 < p2
             if swap:
                 p1, p2, s1, s2 = p2, p1, s2, s1
             unique_pairs.setdefault((p1, p2, s1, s2), (p1, p2))
@@ -178,17 +181,23 @@ class NeighborSearch:
          - level - char (A, R, C, M, S)
 
         Above atom level, each pair is given once, with the smaller entity
-        first. Entities are compared by their ids, so pairs of entities with
-        the same id are left out. This includes the residues of a point
-        mutation, which are alternatives to each other. Entities from
-        separate Structure objects are always told apart, whatever their
-        ids; if these are equal, the structure first in the atom list comes
-        first.
+        first. Chains are ordered by chain id alone, so if chains in
+        different models have the same id, neither is smaller, and the one
+        from the model with the greater id comes first.
+
+        Entities are the same if their ids, and those of the model and chain
+        holding them, are equal. Such pairs are left out. This includes the
+        residues of a point mutation, which are alternatives to each other.
+        Entities from separate Structure objects are always told apart,
+        whatever their ids; if these are equal or cannot be ordered, the
+        structure first in the atom list comes first.
 
         """
         if level not in entity_levels:
             raise PDBException(f"{level}: Unknown level")
         neighbors = self.kdt.neighbor_search(radius)
+        if not neighbors:
+            return []
         atom_list = self.atom_list
 
         if level == "A":

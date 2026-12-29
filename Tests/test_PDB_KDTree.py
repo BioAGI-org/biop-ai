@@ -156,6 +156,40 @@ class NeighborTest(unittest.TestCase):
         self.assertPairsOrdered(reversed_pairs)
         self.assertEqual(set(reversed_pairs), set(expected))
 
+    def test_search_all_order(self):
+        """search_all gives the pairs in the same order as a simple search."""
+        # Three overlapping models, each with chains A, B and C
+        structure = PDBParser(QUIET=True).get_structure("X", PDB_DIR / "1LCD.pdb")
+        atoms = list(structure.get_atoms())
+        ns = NeighborSearch(atoms)
+        expected = [
+            (atoms[n.index1], atoms[n.index2]) for n in ns.kdt.neighbor_search(4.0)
+        ]
+        for level in "RCM":
+            parents = [(a1.get_parent(), a2.get_parent()) for a1, a2 in expected]
+            # The order of a set depends on the order of insertion
+            expected = list(
+                {(p1, p2) if p1 < p2 else (p2, p1) for p1, p2 in parents if p1 != p2}
+            )
+            with self.subTest(level=level):
+                self.assertTrue(expected)
+                self.assertEqual(ns.search_all(4.0, level), expected)
+
+    def test_search_all_no_neighbors(self):
+        """search_all without neighbors does not need the atoms' parents."""
+
+        class FixedAtom:
+            def __init__(self, x):
+                self.x = x
+
+            def get_coord(self):
+                return array([self.x, 0.0, 0.0])
+
+        ns = NeighborSearch([FixedAtom(0.0), FixedAtom(50.0)])
+        for level in "ARCMS":
+            with self.subTest(level=level):
+                self.assertEqual(ns.search_all(1.0, level), [])
+
     def test_search_all_without_parents(self):
         """search_all accepts atoms and residues that have no parent."""
         structure = PDBParser(QUIET=True).get_structure("X", PDB_DIR / "1A8O.pdb")
@@ -228,6 +262,11 @@ class NeighborTest(unittest.TestCase):
     def test_search_all_structures_with_different_ids(self):
         """search_all keeps pairs with equal ids from different structures."""
         self.check_search_all_two_structures("X", "Y")
+
+    def test_search_all_structures_with_unorderable_ids(self):
+        """search_all orders structures by appearance if their ids cannot be."""
+        self.check_search_all_two_structures(None, "second")
+        self.check_search_all_two_structures("first", None)
 
 
 class KDTreeTest(unittest.TestCase):
