@@ -25,9 +25,9 @@ get filed.
 - **Calibrated.** Each report states what was run and what was only read, and
   names what was not checked. Where a fix is a behaviour choice rather than a
   correction, the report says so and leaves the choice upstream.
-- **Human-written.** A person writes the report in their own words; it is not
-  generated text relayed under a name. The findings behind it may come from AI
-  work. See [How this fork engages upstream](#how-this-fork-engages-upstream).
+- **Human-written, with AI use declared.** This is Biopython's rule. A person
+  writes the report in their own words and says if AI helped. The findings
+  behind it may come from AI work. See [How this fork engages upstream](#how-this-fork-engages-upstream).
 
 ## Reported
 
@@ -42,37 +42,51 @@ get filed.
 ## How this fork engages upstream
 
 This fork welcomes AI-written contributions to its own tree. That is the reason
-it exists, and `ADOPTED.md` is full of them. Contacting Biopython is a separate
-act, and the fork chooses to do it on Biopython's terms rather than its own,
-because the contact is worth nothing if the recipient is not comfortable with
-it. These are the fork's standing choices for that outbound contact, not rules
-imposed on its own work.
+it exists, and `ADOPTED.md` is full of them. Biopython has different rules for
+contributions to Biopython. They are Biopython's rules, not ours, and we follow
+them when we contact Biopython. They do not apply to work in this fork.
 
-- **Outbound writing is a person's own words.** Dan himself writes every issue,
-  comment or email sent to Biopython, and does not sign it as AI-authored.
-  Biopython has said it prefers discussion text to be human-written (peterjc on
-  [#5252](https://github.com/biopython/biopython/pull/5252#issuecomment-5171465860):
-  "all written text on the discussions ... should be human"), and meeting that
-  preference is a courtesy the contact depends on. The *findings* behind the
-  writing may still come from AI work. In the same statement, upstream said it
-  expects bug reports found with AI tools. The rule is to rewrite, not to
-  transcribe. Generated prose under a human name would meet the wording of the
-  preference and miss its purpose.
-- **Code goes to upstream as a description, not a patch.** A report says what a
-  fix must guarantee and leaves upstream to write it; where a patch already
-  exists here it is offered for a clean-room reimplementation rather than
-  submitted. This is the deliberate inverse of how the fork treats the same
-  work internally, where the patch is adopted directly with its author's name
-  on it (`ADOPTED.md`). Upstream has not decided whether it accepts AI-written
-  code. The no-AI draft
-  [#5241](https://github.com/biopython/biopython/pull/5241) and the permissive
-  draft [#5388](https://github.com/biopython/biopython/pull/5388) are both
-  open. What it has decided, in
-  [#5334](https://github.com/biopython/biopython/pull/5334) (merged
-  2026-11-06), is that a pull request must declare any AI use and that all
-  communications must be written by a human, machine translation into English
-  excepted. Until a policy is agreed, upstream merges only AI-free pull
-  requests.
+What Biopython asks for, checked on 2026-12-29:
+
+- **A person writes the words.** Its
+  [pull request template](https://github.com/biopython/biopython/blob/master/.github/PULL_REQUEST_TEMPLATE.md)
+  says "All communications must be written by a human (unless machine-translated
+  to English, accepted if declared)". This was added in
+  [#5334](https://github.com/biopython/biopython/pull/5334), merged 2026-11-06.
+  peterjc had already described it as the general agreement for GitHub and the
+  mailing list, and said in the same comment that he expects bug reports from
+  issues found with AI tools
+  ([#5252](https://github.com/biopython/biopython/pull/5252#issuecomment-5171992257)).
+- **AI use is declared.** The same template asks for this. `CONTRIBUTING.rst`
+  also tells AI agents to put 🤖 at the start of the title and an AI disclosure
+  in the description, or be banned.
+- **No AI work on "good first issue" tickets.** `CONTRIBUTING.rst` says such
+  pull requests will be rejected.
+
+Biopython has not decided whether to accept AI-written code. The no-AI draft
+([#5241](https://github.com/biopython/biopython/pull/5241)) and the permissive
+draft ([#5388](https://github.com/biopython/biopython/pull/5388)) are both
+open. In the meantime, declaring AI use does not get a pull request merged:
+
+- Pull requests declared as written by an AI agent have been closed, citing the
+  human-written rule (for example
+  [#5480](https://github.com/biopython/biopython/pull/5480)). One was closed
+  although a person had reviewed and approved it
+  ([#5465](https://github.com/biopython/biopython/pull/5465)).
+- Some where a person directed the work and declared the AI help are on hold
+  until there is a policy
+  ([#5477](https://github.com/biopython/biopython/pull/5477),
+  [#5493](https://github.com/biopython/biopython/pull/5493)).
+
+So this is what we do:
+
+- **Dan writes what we send, in his own words, and declares any AI use.** The
+  findings behind it may come from AI work. An AI draft is something to rewrite,
+  not to paste.
+- **We send a description, not a patch.** This part is our choice. A report
+  says what a fix must guarantee and leaves upstream to write it. If this fork
+  already has a patch, the report says so and says whether AI wrote it. This
+  can change once Biopython has a policy.
 
 ## Queued
 
@@ -144,6 +158,7 @@ self-evident the defect is, not by severity.
 | 59 | `salt_correction(method=7)` divides by zero for a sequence of one base | `1 / (2.0 * (len(seq) - 1))` in the Owczarzy 2008 formula ([`Bio/SeqUtils/MeltingTemp.py:583`](https://github.com/biopython/biopython/blob/a8186738bec5b9ef488a0e2b014f45f231c270a9/Bio/SeqUtils/MeltingTemp.py#L583) on `master` `a8186738b`, read, not run), so `salt_correction(Mg=1.5, method=7, seq="A")` raises `ZeroDivisionError`. Run in this tree on 2026-12-28. Not yet tracker-searched. Found in review of [#736](https://github.com/BioAGI-org/biop-ai/pull/736). Not fixed here. |
 | 60 | `ShrakeRupley.compute` gives no total to a residue or chain whose cached `full_id` equals another's | It collects parents in a `set`, and `Entity` compares and hashes by the cached `full_id`. Copying a chain with point mutations, renaming the copies and selecting the other mutant leaves two residues with one stale id, so one of them gets no `.sasa`, or keeps an old one. [#5493](https://github.com/biopython/biopython/pull/5493) fixes the wrong totals from the same stale ids but not this, so comment there. Present on `master` `a8186738b` (read, not run) and run in this tree before the fix, 2026-12-28. **Fixed here in [#729](https://github.com/BioAGI-org/biop-ai/pull/729).** |
 | 61 | `ShrakeRupley.compute` gives no total to an empty residue or chain, and `DisorderedResidue.copy()` forgets which residue was selected | Two small defects found in review of [#729](https://github.com/BioAGI-org/biop-ai/pull/729). (1) Parents are found by walking up from the atoms, so a residue with none gets no `.sasa`, not 0. (2) `DisorderedEntityWrapper.copy` adds the children again in order, which selects the last one. After `disordered_select` chose GLY in `Tests/PDB/a_structure.pdb`, the copy had SER selected. Run in this tree on 2026-12-28; `master` not checked, nor the tracker. Not fixed here. |
+| 62 | `SearchIO.index()` and `index_db()` raise `UnboundLocalError` on an Exonerate file with no query, where `parse()` gives no results | `_BaseExonerateIndexer.__iter__` yields at the end of the file even when it found no query, so `qresult_offset` was never set ([`Bio/SearchIO/ExonerateIO/_base.py:559`](https://github.com/biopython/biopython/blob/71bf1fe54ebf86d2d3f283e706024f1c09d6c558/Bio/SearchIO/ExonerateIO/_base.py#L559) on `master` `71bf1fe54`). It affects `exonerate-text`, `exonerate-vulgar` and `exonerate-cigar`, for an empty file and for one with only the header and footer. Run on Biopython 1.89 on 2026-12-29, whose `_base.py` is identical to `master`'s. A tracker search for `qresult_offset` and `exonerate index` that day found nothing filed. **Fixed here in [#718](https://github.com/BioAGI-org/biop-ai/pull/718)**, by Beehtrix. |
 
 Rows 24 to 29 come from the §1.1 re-scope in `IMPROVEMENTS.md`. They were
 checked on 2026-10-06 against upstream `master` `372c71069`, and again on
