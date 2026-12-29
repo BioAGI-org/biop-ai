@@ -122,6 +122,13 @@ codon is completed by the poly(A) tail, as for any other stop codon. Use
 requested in biopython/biopython#1164. A feature location starting ``join(``,
 ``order(`` or ``bond(`` with a closing bracket missing is now an error. The last digit
 used to be lost, so ``join(4..60`` was read as ``4..6``.
+The new experimental module ``Bio.Recoding`` translates genes that a table of
+three-letter codons cannot describe: codons of any length, residues that apply at
+one place only, programmed frameshifts, and ribosomes that skip part of the mRNA.
+It records which letters gave each residue. It can also list every way to read a
+sequence as a complete gene when it is not known where the extra codons are used.
+It gives the published proteins of human antizyme, *E. coli* release factor 2 and
+the gamma subunit of DNA polymerase III, and phage T4 gene 60.
 
 Translating long sequences with ``Bio.Seq`` is about 10 times faster for 10
 million bases, and 25 or more times faster if there are ambiguous codons, such
