@@ -864,6 +864,24 @@ class StringMethodTests(unittest.TestCase):
         with self.assertRaises(TranslationError):
             Seq("ATGTA?TTT").translate()
 
+    def test_translate_rejects_codons_not_of_three_letters(self):
+        """A codon which would never be used is an error, not a wrong protein."""
+        forward = special_table.forward_table
+        tables = {
+            "TCTA": CodonTable(
+                forward_table={**forward, "TCTA": "P"}, stop_codons=["TAG"]
+            ),
+            "CT": CodonTable(forward_table={**forward, "CT": "T"}, stop_codons=["TAG"]),
+            "TAGA": CodonTable(forward_table=forward, stop_codons=["TAG", "TAGA"]),
+        }
+        for codon, table in tables.items():
+            with self.subTest(codon=codon):
+                message = f"Codon '{codon}' in the codon table"
+                with self.assertRaisesRegex(ValueError, message):
+                    Seq("ATGTCTAAA").translate(table=table)
+                with self.assertRaisesRegex(ValueError, message):
+                    translate("ATGTCTAAA" * 20, table=table)
+
     def test_translate_to_stop_at_any_codon(self):
         """Check to_stop stops at the first stop codon wherever it falls."""
         for k in (0, 1, 63, 64, 65, 191, 192, 193, 500):

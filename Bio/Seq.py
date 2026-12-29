@@ -3150,6 +3150,24 @@ def _translate_long_str(
     return b"".join(parts).decode("latin-1").translate(symbols), start
 
 
+def _check_triplet_codons(codon_table: CodonTable.CodonTable) -> None:
+    """Raise ValueError if a codon table has codons not of length three (PRIVATE).
+
+    Translation reads three letters at a time, so it would never use such a
+    codon, and would give the wrong protein without saying so.
+    """
+    forward_table = codon_table.forward_table
+    if isinstance(forward_table, CodonTable.AmbiguousForwardTable):
+        forward_table = forward_table.forward_table
+    for codons in (forward_table, codon_table.stop_codons):
+        for codon in codons:
+            if len(codon) != 3:
+                raise ValueError(
+                    f"Codon '{codon}' in the codon table is {len(codon)} letters"
+                    " long, but only codons of three letters can be translated"
+                )
+
+
 def _translate_str(
     sequence: str,
     table: str | int | CodonTable.CodonTable,
@@ -3242,6 +3260,7 @@ def _translate_str(
         # Assume it's a CodonTable object
         if isinstance(table, CodonTable.CodonTable):
             codon_table = table
+            _check_triplet_codons(codon_table)
         else:
             raise ValueError("Bad table argument") from None
     else:

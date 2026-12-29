@@ -87,6 +87,10 @@ pymysql accepted, and the CLA and ASTRAL tables stored ``Residues`` and
 ``Seq`` objects that mysql.connector cannot convert. Looking up the ancestor
 of a node above the domain level also failed with mysql.connector.
 
+Translating with a ``CodonTable`` object now raises a ``ValueError`` if one of
+its codons is not three letters long, such as the four-base codon ``TCTA``.
+The codon used to be ignored, which gave the wrong protein with no error.
+
 ``BioSQL``: with the bioperl-db PostgreSQL rules present, the duplicate check
 in ``load()`` now compares the identifier the loader will store: the GI number
 as text, or the record id when there is no GI. Since 1.89 an integer GI made
