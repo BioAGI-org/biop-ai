@@ -244,6 +244,10 @@ class FindReadingsTests(unittest.TestCase):
         # If they are the same there is only one reading
         code = GeneticCode(1, extra={"AGG": "R"})
         self.assertEqual(code.count_readings("ATGAGGTAA"), 1)
+        # and it does not count as using an extra codon
+        code = GeneticCode(1, extra={"AAA": "K", "ACA": "T", "AAAACA": "Q"})
+        proteins = [str(r.protein) for r in code.find_readings("AAAACATAA")]
+        self.assertEqual(proteins, ["KT*", "Q*"])
 
     def test_against_brute_force(self):
         rng = random.Random(1)
