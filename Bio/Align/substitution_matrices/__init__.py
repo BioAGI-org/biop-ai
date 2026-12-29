@@ -110,18 +110,21 @@ class Array(_arraycore.Array):
             else:  # dims is None
                 raise ValueError("data is an empty dictionary")
             obj = super().__new__(cls, shape, dtype)
-            obj[:] = 0.0
-            index = {letter: i for i, letter in enumerate(alphabet)}
             if dims == 1:
-                for key, value in data.items():
-                    if key in index:
-                        obj[index[key]] = value
-                    else:
-                        (letter,) = key
-                        obj[index[letter]] = value
+                # A letter can be given as itself or as a 1-tuple
+                known = set(alphabet)
+                values = {
+                    key if key in known else key[0]: value
+                    for key, value in data.items()
+                }
+                if len(values) < len(data):
+                    raise ValueError("data contains the same letter twice")
+                for i, letter in enumerate(alphabet):
+                    obj[i] = values.get(letter, 0.0)
             elif dims == 2:
-                for (letter1, letter2), value in data.items():
-                    obj[index[letter1], index[letter2]] = value
+                for i1, letter1 in enumerate(alphabet):
+                    for i2, letter2 in enumerate(alphabet):
+                        obj[i1, i2] = data.get((letter1, letter2), 0.0)
         else:
             if alphabet is None:
                 alphabet = string.ascii_uppercase
