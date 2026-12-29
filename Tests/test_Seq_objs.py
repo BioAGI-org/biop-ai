@@ -882,6 +882,31 @@ class StringMethodTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     translate("ATGTCTAAA" * 20, table=table)
 
+    def test_translate_forward_table_which_cannot_be_listed(self):
+        """A custom forward table needs only to look codons up."""
+
+        class Wrapper:
+            def __init__(self, table):
+                self.table = table
+
+            def __contains__(self, codon):
+                return codon in self.table
+
+            def __getitem__(self, codon):
+                return self.table[codon]
+
+        ambiguous = ambiguous_generic_by_id[1].forward_table
+        for forward_table in (special_table.forward_table, ambiguous):
+            table = CodonTable(
+                forward_table=Wrapper(forward_table), stop_codons=["TAG"]
+            )
+            self.assertEqual(Seq("ATGTCTAAATAG").translate(table=table), "MSK*")
+
+    def test_translate_empty_stop_codon(self):
+        """An empty string is a harmless way to say there is no stop codon."""
+        table = CodonTable(forward_table=special_table.forward_table, stop_codons=[""])
+        self.assertEqual(Seq("ATGTCTAAA").translate(table=table), "MSK")
+
     def test_translate_to_stop_at_any_codon(self):
         """Check to_stop stops at the first stop codon wherever it falls."""
         for k in (0, 1, 63, 64, 65, 191, 192, 193, 500):

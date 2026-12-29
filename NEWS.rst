@@ -89,7 +89,7 @@ of a node above the domain level also failed with mysql.connector.
 
 Translating with a ``CodonTable`` object now raises a ``ValueError`` if one of
 its codons is not three letters long, such as the four-base codon ``TCTA``.
-The codon used to be ignored, which gave the wrong protein with no error.
+The codon used to be ignored, which could give the wrong protein with no error.
 
 ``BioSQL``: with the bioperl-db PostgreSQL rules present, the duplicate check
 in ``load()`` now compares the identifier the loader will store: the GI number
