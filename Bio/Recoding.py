@@ -471,6 +471,10 @@ class GeneticCode:
         import numpy as np
 
         letters = _normalise(str(sequence))
+        if not np.isfinite(
+            [jump_score, extra_score, open_gap_score, extend_gap_score]
+        ).all():
+            raise ValueError("The scores must be finite numbers")
         jumps = set(jumps)
         if 0 in jumps:
             raise ValueError("A jump cannot have a length of zero")
@@ -494,13 +498,7 @@ class GeneticCode:
                         ]
             steps.append(here)
             reachable.update(codon.end for codon, _ in here)
-        protein = str(protein).upper().removesuffix("*")
-        if not protein or set(protein) - set(ascii_letters):
-            raise ValueError("The protein is empty, or has characters but letters")
-        if not np.isfinite(
-            [jump_score, extra_score, open_gap_score, extend_gap_score]
-        ).all():
-            raise ValueError("The scores must be finite numbers")
+        protein = _clean_protein(protein)
         score_residue = _load_scores(protein, substitution_matrix)
         size = len(protein) + 1
         ramp = extend_gap_score * np.arange(size)
@@ -613,8 +611,8 @@ class GeneticCode:
 
         The shuffled proteins have the right residues in the wrong order, so
         they show what score the gene can get by chance, given all the ways there
-        are to read it. If the related protein does no better than some of these,
-        it is no evidence for the reading.
+        are to read it. The more of them that do as well as the related protein,
+        the weaker the evidence for the reading.
 
         >>> from Bio.Recoding import GeneticCode
         >>> code = GeneticCode(1)
@@ -625,7 +623,9 @@ class GeneticCode:
         (100, True)
         """
         rng = random.Random(seed)
-        residues = list(str(protein).upper().removesuffix("*"))
+        residues = list(_clean_protein(protein))
+        if "jumps" in options:  # it may be an iterator
+            options["jumps"] = tuple(options["jumps"])
         scores = []
         for _ in range(count):
             rng.shuffle(residues)
@@ -670,6 +670,14 @@ class GeneticCode:
                 ]
             )
         return choices
+
+
+def _clean_protein(protein: str | Seq | MutableSeq) -> str:
+    """Return a protein in upper case without a final stop codon (PRIVATE)."""
+    letters = str(protein).removesuffix("*")
+    if not letters or set(letters) - set(ascii_letters):
+        raise ValueError("The protein is empty, or has characters but letters")
+    return letters.upper()
 
 
 def _load_scores(

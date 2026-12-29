@@ -425,7 +425,7 @@ class RankReadingsTests(unittest.TestCase):
         chance = code.shuffled_scores(*args, count=20, seed=1, jumps=(1, -1))
         self.assertEqual(len(chance), 20)
         self.assertGreater(first.score, max(chance) + 50)
-        again = code.shuffled_scores(*args, count=20, seed=1, jumps=(1, -1))
+        again = code.shuffled_scores(*args, count=20, seed=1, jumps=iter((1, -1)))
         self.assertEqual(again, chance)
         self.assertEqual(code.shuffled_scores(*args, count=5), [])  # no reading
 
@@ -461,12 +461,16 @@ class RankReadingsTests(unittest.TestCase):
             ("", ()),
             ("M*K", ()),
             ("M-K", ()),
+            ("M**", ()),
+            ("M\u00df", ()),  # this is SS in upper case
             (">id\nMK", ()),
             ("MK", (0,)),
         ):
             with self.subTest(protein=protein, jumps=jumps):
                 with self.assertRaises(ValueError):
                     next(code.rank_readings("ATGCTAAATAA", protein, jumps))
+                with self.assertRaises(ValueError):
+                    code.shuffled_scores("ATGCTAAATAA", protein, jumps=jumps)
         with self.assertRaisesRegex(ValueError, "finite"):
             inf = float("inf")
             next(code.rank_readings("ATGTAA", "M", extend_gap_score=-inf))
