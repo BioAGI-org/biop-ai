@@ -79,11 +79,15 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+
 Digesting a circular sequence with ``Bio.Restriction`` gives the right
 fragments when a recognition site spans the origin. The cut moved from the end
 to the start of the sequence was left out of order, so ``catalyse`` returned
 overlapping or empty fragments. ``search`` on a circular sequence now always
 returns its cuts in ascending order. By Amir Livneh (biopython/biopython#5477).
+Enzymes that cut on both sides of their site, such as UcoMSI, now also give the
+right cuts and fragments when two sites are close together, in linear and
+circular sequences.
 
 ``Bio.Align.substitution_matrices.Array`` accepts an ``alphabet`` together with
 a dictionary, which sets the letters and their order. A one-dimensional array

@@ -41,6 +41,7 @@ from Bio.Restriction import RestrictionBatch
 from Bio.Restriction import SmaI
 from Bio.Restriction import SnaI
 from Bio.Restriction import SphI
+from Bio.Restriction import UcoMSI
 from Bio.Seq import MutableSeq
 from Bio.Seq import Seq
 
@@ -201,6 +202,18 @@ class SimpleEnzyme(unittest.TestCase):
         self.assertEqual(
             [str(part) for part in parts], ["CTA" + "A" * 32 + "G", "CTAG"]
         )
+
+    def test_two_cuts_out_of_order(self):
+        """An enzyme which cuts on both sides can have interleaved cuts."""
+        seq = Seq("CTC" + "A" * 27 + "GAGCTC" + "A" + "GAG")
+        self.assertEqual(UcoMSI.search(seq, linear=False), [2, 9, 24, 31])
+        parts = UcoMSI.catalyse(seq, linear=False)
+        self.assertEqual([len(part) for part in parts], [11, 7, 15, 7])
+        seq = seq[12:] + seq[:12]
+        self.assertEqual(UcoMSI.search(seq), [12, 19, 30, 37])
+        parts = UcoMSI.catalyse(seq)
+        self.assertEqual("".join(str(part) for part in parts), seq)
+        self.assertEqual([len(part) for part in parts], [11, 7, 11, 7, 4])
 
     def test_shortcuts(self):
         """Check if '/' and '//' work as '.search' and '.catalyse'."""
