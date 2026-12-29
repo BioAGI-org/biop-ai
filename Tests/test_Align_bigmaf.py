@@ -468,6 +468,38 @@ class TestAlign_malformed_first_block(unittest.TestCase):
         self.assertEqual(str(cm.exception), self.no_s_line.format(685))
 
 
+class TestAlign_item(unittest.TestCase):
+    """Unusual MAF text in a bigMaf item that can be read."""
+
+    def parse(self, mafBlock):
+        data = mafBlock.encode() + b"\0"
+        create_alignment = bigmaf.AlignmentIterator._create_alignment
+        return create_alignment(None, 0, 0, 3, data, 0, len(data))
+
+    def test_second_a_line(self):
+        """An 'a' line without a score keeps the score of an earlier one."""
+        alignment = self.parse("a score=5;a pass=2;s hg19.chr1 0 3 + 10 AAA;")
+        self.assertEqual(alignment.score, 5)
+        self.assertEqual(alignment.annotations, {"pass": 2})
+
+    def test_nonbreaking_space(self):
+        """Only ASCII white space separates the fields of a line."""
+        name = "hg19.chr\xa01"
+        alignment = self.parse(
+            f"a;s {name} 0 3 + 10 AAA;q {name} \xa099;i {name} N 0 C 0;"
+            f"e {name} 0 3 + 10 I;"
+        )
+        annotations = alignment.sequences[0].annotations
+        self.assertEqual(annotations["quality"], "\xa099")
+        self.assertEqual(annotations["leftStatus"], "N")
+        self.assertEqual(alignment.annotations["empty"][0][0].id, name)
+
+    def test_nonbreaking_space_after_number(self):
+        """A nonbreaking space after a number is ignored, as in a MAF file."""
+        alignment = self.parse("a score=5\xa0;s hg19.chr1 0 3 + 10 AAA;")
+        self.assertEqual(alignment.score, 5)
+
+
 class TestAlign_malformed_item(unittest.TestCase):
     """Malformed MAF text in a bigMaf item gives a ValueError naming the line."""
 
@@ -524,6 +556,7 @@ class TestAlign_malformed_item(unittest.TestCase):
             (s_line, "i hg19.chr1 N 0 C", "Expected 6 fields in 'i' line, found 5"),
             (s_line, "q hg19.chr1", "Expected 3 fields in 'q' line, found 2"),
             (s_line, "e hg18.chr1 0 3 + 10", "Expected 7 fields in 'e' line, found 6"),
+            (s_line, "ehg18.chr1 0 3 + 10 I", "Expected 7 fields in 'e' line, found 6"),
             (b"", "i hg19.chr1 N 0 C 0", f"Found 'i' {no_s_line}"),
             (b"", "q hg19.chr1 999", f"Found 'q' {no_s_line}"),
         ):

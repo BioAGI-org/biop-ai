@@ -195,6 +195,15 @@ sequence as a complete gene when it is not known where the extra codons are used
 It gives the published proteins of human antizyme, *E. coli* release factor 2 and
 the gamma subunit of DNA polymerase III, and phage T4 gene 60.
 
+The bigBed and bigMaf writers in ``Bio.Align`` raise a clear ``ValueError`` if
+``itemsPerSlot`` is less than 1, not an ``AttributeError`` or
+``struct.error``. The bigBed writer also raises ``ValueError`` for an
+alignment with no aligned blocks if ``bedN`` is 10 or more. It used to write a
+record with a block count of zero, which is not valid BED and which
+``Bio.Align`` could not read back. A query with an ``id`` of ``None`` is now written
+as ``.``; it used to raise a ``TypeError``. The bigMaf reader ignores a
+nonbreaking space after a number, as the MAF reader does.
+
 Translating long sequences with ``Bio.Seq`` is about 10 times faster for 10
 million bases, and 25 or more times faster if there are ambiguous codons, such
 as runs of ``N``, or gaps. The results are the same. This applies from about

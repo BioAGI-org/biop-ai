@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from io import StringIO
+from types import SimpleNamespace
 
 from Bio import Align
 from Bio.Seq import Seq
@@ -205,6 +206,57 @@ class TestBinaryWriting(unittest.TestCase):
                 offset = int.from_bytes(out.read(8), sys.byteorder)
                 out.seek(offset + 2)
                 self.assertEqual(int.from_bytes(out.read(2), sys.byteorder), count)
+
+    def test_items_per_slot(self):
+        """Reject invalid slot sizes before consuming input or writing a header."""
+        for fmt in ("bigbed", "bigmaf"):
+            for size in (0, -1):
+                with self.subTest(fmt=fmt, size=size), tempfile.TemporaryFile() as out:
+                    records = iter([self.make_alignment(10)])
+                    with self.assertRaisesRegex(ValueError, "itemsPerSlot"):
+                        Align.write(
+                            records, out, fmt, targets=[self.target], itemsPerSlot=size
+                        )
+                    self.assertEqual(out.tell(), 0)
+                    self.assertEqual(next(records).target.id, self.target.id)
+
+    def test_no_bed_blocks(self):
+        """Do not emit empty BED12 block lists that cannot be read back."""
+        alignment = Align.Alignment(
+            [self.target, self.query], np.array([[10, 14], [0, 0]])
+        )
+        with tempfile.TemporaryFile() as out:
+            with self.assertRaisesRegex(ValueError, "no aligned blocks"):
+                Align.write(alignment, out, "bigbed", bedN=12, targets=[self.target])
+
+    def test_nan_score(self):
+        """A score that is not a number is written, as it is not out of range."""
+        alignment = self.make_alignment(10)
+        alignment.score = float("nan")
+        with tempfile.TemporaryFile() as out:
+            Align.write(alignment, out, "bigbed", targets=[self.target])
+            out.seek(0)
+            self.assertTrue(np.isnan(Align.read(out, "bigbed").score))
+
+    def test_query_without_id(self):
+        """A query id of None is written as '.', as an empty one is."""
+        for name in (None, ""):
+            self.query.id = name
+            with self.subTest(name=name), tempfile.TemporaryFile() as out:
+                Align.write(
+                    self.make_alignment(10), out, "bigbed", targets=[self.target]
+                )
+                out.seek(0)
+                self.assertEqual(Align.read(out, "bigbed").query.id, ".")
+
+    def test_unused_target_without_length(self):
+        """Only the targets that the alignments use need a length."""
+        unused = SimpleNamespace(id="unused")
+        with tempfile.TemporaryFile() as out:
+            count = Align.write(
+                self.make_alignment(10), out, "bigbed", targets=[unused, self.target]
+            )
+            self.assertEqual(count, 1)
 
     def test_block_size(self):
         """bigMaf passes blockSize on; one would never finish the index."""
