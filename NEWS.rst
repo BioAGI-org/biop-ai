@@ -122,6 +122,7 @@ codon is completed by the poly(A) tail, as for any other stop codon. Use
 requested in biopython/biopython#1164. A feature location starting ``join(``,
 ``order(`` or ``bond(`` with a closing bracket missing is now an error. The last digit
 used to be lost, so ``join(4..60`` was read as ``4..6``.
+
 The new experimental module ``Bio.Recoding`` translates genes that a table of
 three-letter codons cannot describe: codons of any length, residues that apply at
 one place only, programmed frameshifts, and ribosomes that skip part of the mRNA.

@@ -148,9 +148,9 @@ class GeneticCode:
 
         """
         if isinstance(table, int):
-            self.table = CodonTable.ambiguous_dna_by_id[table]
+            self._table = CodonTable.ambiguous_dna_by_id[table]
         else:
-            self.table = CodonTable.ambiguous_dna_by_name[table]
+            self._table = CodonTable.ambiguous_dna_by_name[table]
         residues: dict[str, str] = {}
         for codon, residue in (extra or {}).items():
             codon = _normalise(codon)
@@ -161,12 +161,12 @@ class GeneticCode:
             _check_residue(residue)
         self._extra = MappingProxyType(residues)
         self._longest_first = sorted(residues, key=len, reverse=True)
-        self._stop_codons = frozenset(self.table.stop_codons)
+        self._stop_codons = frozenset(self._table.stop_codons)
         # Some tables have codons that can be a stop codon or an amino acid
         self._dual_coding = [
             codon
             for codon in sorted(self._stop_codons)
-            if set(codon) <= set("ACGT") and codon in self.table.forward_table
+            if set(codon) <= set("ACGT") and codon in self._table.forward_table
         ]
 
     @property
@@ -177,7 +177,7 @@ class GeneticCode:
     def _read_table(self, letters: str) -> str:
         """Return the residue for three letters from the codon table (PRIVATE)."""
         try:
-            return self.table.forward_table[letters]
+            return self._table.forward_table[letters]
         except KeyError:
             if letters in self._stop_codons:
                 return "*"
@@ -400,9 +400,10 @@ class GeneticCode:
                     residue = "*"
                 else:
                     residue = self._read_table(triplet)
+                codon = Codon(position, end, residue)
                 # The same reading must not be found twice
-                if self.extra.get(triplet) != residue:
-                    here.append((Codon(position, end, residue), False))
+                here = [choice for choice in here if choice[0] != codon]
+                here.append((codon, False))
             choices.append(
                 [
                     (codon, is_extra)
