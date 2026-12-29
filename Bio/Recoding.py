@@ -695,7 +695,7 @@ def to_source(
     """Return where a location in a product came from in its sources.
 
     Arguments:
-     - location - a location in the product.
+     - location - a location in the product, without a ref.
      - recipe - the location which makes the product when extracted. Its parts
        can be in any order, on either strand, and in several records, each named
        by its ref. Each must be within its source, which is not checked.
@@ -729,7 +729,7 @@ def to_source(
     """
     parts: list[SimpleLocation] = []
     for part in location.parts:
-        if part.ref is not None:
+        if part.ref or part.ref_db:  # as in extract
             parts.append(part)
             continue
         start, end = int(part.start), int(part.end)
@@ -751,6 +751,7 @@ def to_source(
                         source + last - first,
                         strand * (part.strand or 1),
                         ref=piece.ref,
+                        ref_db=piece.ref_db,
                     )
                 )
             offset += len(piece)
@@ -815,25 +816,33 @@ def to_product(
         # In the order of the location, then of the product
         found += sorted(hits, key=lambda hit: (hit[0], hit[1].start))
         done += len(part)
-    merged: list[tuple[int, SimpleLocation]] = []
+    merged: list[SimpleLocation] = []
+    # Which place to carry on, by how far along the location it ends, and where in
+    # the product. Two copies can be side by side, so the product is not enough.
+    ends: dict[tuple[int, int, int | None], int] = {}
     for along, place in found:
-        for i, (before, last_place) in enumerate(merged):
-            # Two copies can be side by side, so check the location carries on too
-            joined = _join(last_place, place)
-            if joined and before + len(last_place) == along:
-                merged[i] = (before, joined)
-                break
+        reverse = place.strand == -1
+        edge = place.end if reverse else place.start
+        last = ends.pop((along, edge, place.strand), -1)
+        joined = _join(merged[last], place) if last >= 0 else None
+        if joined:
+            merged[last] = joined
         else:
-            merged.append((along, place))
-    return [place for _, place in merged]
+            last = len(merged)
+            merged.append(place)
+        edge = place.start if reverse else place.end
+        ends[along + len(place), edge, place.strand] = last
+    return merged
 
 
 def _join(last: SimpleLocation, part: SimpleLocation) -> SimpleLocation | None:
     """Return two locations as one if the second carries straight on (PRIVATE)."""
-    if (last.strand, last.ref) == (part.strand, part.ref):
+    if (last.strand, last.ref, last.ref_db) == (part.strand, part.ref, part.ref_db):
         first, second = (part, last) if part.strand == -1 else (last, part)
         if first.end == second.start:
-            return SimpleLocation(first.start, second.end, part.strand, ref=part.ref)
+            return SimpleLocation(
+                first.start, second.end, part.strand, part.ref, part.ref_db
+            )
     return None
 
 

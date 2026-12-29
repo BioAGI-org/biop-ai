@@ -396,18 +396,33 @@ class TraceTests(unittest.TestCase):
                 to_source(place, both).extract("", references=sources),
                 place.extract(second),
             )
-            # And back, with every copy of each letter
-            origins = [(p.ref, i) for p in both.parts for i in p]
-            query = pick(["A"], 1)
-            expected = [
-                k for i in query for k, o in enumerate(origins) if o == ("A", i)
-            ]
+
+            # And back: letter n of the query is at k in the product, on a strand
+            def list_letters(location):
+                return [(p.ref, i, p.strand or 1) for p in location.parts for i in p]
+
+            query = pick(["A", "B"], rng.randint(1, 2))
+            found = {
+                (n, k): strand * other
+                for n, (ref, i, strand) in enumerate(list_letters(query))
+                for k, (name, j, other) in enumerate(list_letters(both))
+                if (ref, i) == (name, j)
+            }
+            # Follow each run of letters to its end
+            runs = []
+            for (n, k), strand in sorted(found.items()):
+                if found.get((n - 1, k - strand)) != strand:
+                    run = []
+                    while found.get((n + len(run), k + strand * len(run))) == strand:
+                        run.append(k + strand * len(run))
+                    runs.append((n, run))
             spots = to_product(query, both)
-            self.assertCountEqual([k for spot in spots for k in spot], expected)
-            for spot in spots:
-                letters = str(query.extract("", references=sources))
-                self.assertIn(str(spot.extract(second)), letters)
-            reused += len(expected) > len({origins[k] for k in expected})
+            self.assertEqual(len(spots), len(runs))
+            letters = str(query.extract("", references=sources))
+            for (n, _), spot in zip(runs, spots):
+                self.assertIn((n, list(spot)), runs)
+                self.assertEqual(spot.extract(second), letters[n : n + len(spot)])
+            reused += len({n for n, _ in found}) < len(found)
         self.assertGreater(reused, 10)
 
     def test_copies_side_by_side(self):
@@ -416,6 +431,15 @@ class TraceTests(unittest.TestCase):
         recipe = CompoundLocation([piece, piece])
         places = to_product(piece, recipe)
         self.assertEqual([(p.start, p.end) for p in places], [(0, 4), (4, 8)])
+
+    def test_references(self):
+        """The database is kept, and an empty name is the product itself."""
+        recipe = CompoundLocation(
+            [SimpleLocation(0, 3, 1, "A", "one"), SimpleLocation(3, 6, 1, "A", "two")]
+        )
+        place = to_source(SimpleLocation(0, 6, 1, ref=""), recipe)
+        self.assertEqual(place, recipe)
+        self.assertEqual([part.ref_db for part in place.parts], ["one", "two"])
 
     def test_order_of_places(self):
         """Places are in the order of the location, not of the product."""
