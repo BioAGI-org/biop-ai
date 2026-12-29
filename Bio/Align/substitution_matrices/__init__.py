@@ -40,6 +40,9 @@ def _keeps_alphabet(shape, alphabet, *sources):
     ``background[:, None]``, as used to calculate an outer product. A single
     row or column of a matrix does not qualify, as looking up a letter along
     its short axis would silently return the score of another letter.
+
+    A reduction with ``keepdims=True`` is never labelled. For an alphabet of
+    one letter its shape does fit, so the callers check for keepdims first.
     """
     if alphabet is None:
         return False
@@ -84,6 +87,8 @@ def _wrap_method(name):
         result = method(self, *args, **kwargs)
         if self.alphabet is None:
             return result
+        if kwargs.get("keepdims"):
+            return _as_plain(result)
         return _drop_label(result)
 
     wrapper.__name__ = name
@@ -297,10 +302,12 @@ class Array(_arraycore.Array):
         # equal to the number of letters, but they do not correspond to them.
         if self.ndim != 2:
             return False
-        if isinstance(key, tuple) and len(key) == 1:
-            key = key[0]
-        return isinstance(key, (list, np.ndarray)) and (
-            np.ndim(key) == 2 and np.asarray(key).dtype == bool
+        items = key if isinstance(key, tuple) else (key,)
+        return any(
+            isinstance(item, (list, np.ndarray))
+            and np.ndim(item) == 2
+            and np.asarray(item).dtype == bool
+            for item in items
         )
 
     def __setitem__(self, key, value):
@@ -404,6 +411,7 @@ class Array(_arraycore.Array):
             and isinstance(result, np.ndarray)
             # With several quantiles, the first axis is not that of the letters.
             and np.ndim(arguments.get("q", 0)) == 0
+            and not arguments.get("keepdims")
             and _keeps_alphabet(result.shape, a.alphabet, a.shape)
         ):
             result = result.view(Array)
@@ -453,7 +461,9 @@ class Array(_arraycore.Array):
                 result = raw_result
             elif output is None:
                 result = np.asarray(raw_result)
-                if _keeps_alphabet(result.shape, alphabet, *shapes):
+                if not kwargs.get("keepdims") and _keeps_alphabet(
+                    result.shape, alphabet, *shapes
+                ):
                     result = result.view(Array)
                     result.alphabet = alphabet
             else:
