@@ -605,6 +605,7 @@ class TestNucleotideRecords(unittest.TestCase):
     def test_old_nucleotide_names(self):
         """Before PDB format version 3 only thymidine's name shows it is DNA."""
         self.check("CGAT", "DNA", ("C", "G", "A", "T"), ("seqres",))
+        self.check("TUUU", "RNA", ("T", "U", "U", "U"), ("seqres",))
         self.check("GCUU", "RNA", ("OMG", "OMC", "PSU", "5MU"), ("seqres",))
 
 
