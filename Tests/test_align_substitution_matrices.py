@@ -294,6 +294,18 @@ class TestBasics(unittest.TestCase):
                 self.assertAlmostEqual(vec[k1], v1)
                 self.assertAlmostEqual(vec[k2], v2)
 
+    def test_dict_with_every_value_given(self):
+        """No default is needed, so any dtype can be used."""
+        day = np.datetime64("2025-01-01")
+        matrix = substitution_matrices.Array(
+            data={("A", "A"): day}, dtype="datetime64[D]"
+        )
+        self.assertEqual(matrix["A", "A"], day)
+
+    def test_dict_same_letter_twice(self):
+        with self.assertRaisesRegex(ValueError, "same letter twice"):
+            substitution_matrices.Array(data={"A": 1, ("A",): 2})
+
     def test_dict_validation_errors(self):
         """Test error handling for invalid alphabet and dict combinations."""
         cases = [
