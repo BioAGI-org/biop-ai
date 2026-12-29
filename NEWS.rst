@@ -79,6 +79,7 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+
 NumPy functions such as ``median``, ``argmax``, ``unique``, ``std`` and
 ``flatten`` work on ``Bio.Align.substitution_matrices.Array`` objects, where
 many raised a ``ValueError`` about the alphabet length. A result stays an

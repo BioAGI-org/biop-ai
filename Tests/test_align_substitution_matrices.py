@@ -474,6 +474,8 @@ class TestNumpyFunctions(unittest.TestCase):
         for i, function in enumerate(
             (
                 lambda m: m[m > 5],
+                lambda m: m[..., m > 5],
+                lambda m: m[m > 5, ...],
                 lambda m: m.take([1, 6, 3, 2]),
                 lambda m: m.flat[1:5],
                 lambda m: m.compress([False, True, True, True, True]),
@@ -509,8 +511,7 @@ class TestNumpyFunctions(unittest.TestCase):
                     result = function(array)
                     self.assertTrue(np.isscalar(result))
                     self.assertAlmostEqual(result, function(np.array(array)))
-                    if function is not np.nanmedian:
-                        self.check_plain(partial(function, keepdims=True), array)
+                    self.check_plain(partial(function, keepdims=True), array)
         self.assertAlmostEqual(self.matrix.std(), np.array(self.matrix).std())
         self.assertAlmostEqual(self.matrix.var(), np.array(self.matrix).var())
 
@@ -577,6 +578,33 @@ class TestNumpyFunctions(unittest.TestCase):
         self.assertEqual(matrix.squeeze(), 3)
         self.assertEqual(np.nanstd(matrix), 0)
         self.assertEqual(matrix[0:1, :]["A", "A"], 3)
+
+    def test_single_letter_keepdims(self):
+        """A keepdims reduction is plain, though its shape fits one letter."""
+        matrix = substitution_matrices.Array("A", dims=2, data=np.array([[3.0]]))
+        for function in (
+            np.sum,
+            np.mean,
+            np.std,
+            np.max,
+            np.all,
+            np.argmax,
+            np.nanargmin,
+            np.nanstd,
+            np.median,
+            np.nanmedian,
+            partial(np.percentile, q=30),
+            substitution_matrices.Array.argmax,
+            np.add.reduce,
+        ):
+            for array in (matrix, matrix[0]):
+                with self.subTest(function=function, ndim=array.ndim):
+                    result = function(array, keepdims=True)
+                    self.assertIs(type(result), np.ndarray)
+                    self.assertEqual(result.shape, array.shape)
+        self.check_labelled(lambda m: np.sum(m, axis=0), matrix)
+        self.check_labelled(lambda m: np.median(m, axis=0), matrix)
+        self.check_labelled(lambda m: m / m.sum(axis=1, keepdims=True), matrix)
 
 
 class TestScoringMatrices(unittest.TestCase):
