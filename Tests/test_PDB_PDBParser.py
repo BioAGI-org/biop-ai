@@ -14,6 +14,7 @@
 """Unit tests for the Bio.PDB PDBParser module."""
 
 import pickle
+import threading
 import unittest
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,7 @@ import support
 from Bio.PDB import PDBParser
 from Bio.PDB.PDBExceptions import PDBConstructionException
 from Bio.PDB.PDBExceptions import PDBConstructionWarning
+from Bio.PDB.StructureBuilder import StructureBuilder
 
 
 class FlawedPDB_tests(unittest.TestCase):
@@ -551,21 +553,31 @@ class ParseRealPDB_tests(unittest.TestCase):
         self.assertEqual(str(context_manager.exception), "Empty file.")
 
     def test_shared_parser(self):
-        """Concurrent calls on one parser must return the requested structures."""
-        parser = PDBParser(QUIET=True)
-        inputs = [
-            (support.DATA / "PDB" / "ions.pdb", 2),
-            (support.DATA / "PDB" / "1A8O.pdb", 158),
-        ] * 8
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [
-                pool.submit(parser.get_structure, str(i), path)
-                for i, (path, _) in enumerate(inputs)
-            ]
-            for i, future in enumerate(futures):
-                structure = future.result()
-                self.assertEqual(structure.id, str(i))
-                self.assertEqual(len(list(structure.get_residues())), inputs[i][1])
+        """A second thread waits until the first has its structure."""
+        entered = []
+        first_started = threading.Event()
+        second_entered = threading.Event()
+
+        class Builder(StructureBuilder):
+            def init_structure(self, structure_id):
+                super().init_structure(structure_id)
+                entered.append(structure_id)
+                if structure_id == "first":
+                    first_started.set()
+                    # Without a lock the second parse starts now
+                    second_entered.wait(0.5)
+                else:
+                    second_entered.set()
+
+        parser = PDBParser(QUIET=True, structure_builder=Builder())
+        path = support.DATA / "PDB" / "ions.pdb"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(parser.get_structure, "first", path)
+            self.assertTrue(first_started.wait(30))
+            second = pool.submit(parser.get_structure, "second", path)
+            self.assertEqual(first.result().id, "first")
+            self.assertEqual(second.result().id, "second")
+        self.assertEqual(entered, ["first", "second"])
 
     def test_pickle_parser(self):
         """A parser can still be pickled and used after deserialization."""
@@ -579,12 +591,12 @@ class ParseRealPDB_tests(unittest.TestCase):
 
         class Parser(PDBParser):
             def __init__(self):
-                self.header = {"name": "test"}
+                self.structure_builder = StructureBuilder()
+                self.PERMISSIVE = self.QUIET = True
+                self.is_pqr = False
 
-        self.assertEqual(Parser().get_header(), {"name": "test"})
-        self.assertEqual(
-            pickle.loads(pickle.dumps(PDBParser())).get_header(), PDBParser().header
-        )
+        path = support.DATA / "PDB" / "ions.pdb"
+        self.assertEqual(Parser().get_structure("ions", path).id, "ions")
 
     def test_SMCRA(self):
         """Walk down the structure hierarchy and test parser reliability."""

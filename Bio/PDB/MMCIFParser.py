@@ -128,12 +128,13 @@ class MMCIFParser(_SharedParser):
          - filename - name of mmCIF file, OR an open text mode file handle
 
         """
-        with self._lock, warnings.catch_warnings():
-            if self.QUIET:
-                warnings.filterwarnings("ignore", category=PDBConstructionWarning)
-            self._mmcif_dict = MMCIF2Dict(filename)
-            self._build_structure(structure_id)
-            self._structure_builder.set_header(self._get_header())
+        with self._lock:
+            with warnings.catch_warnings():
+                if self.QUIET:
+                    warnings.filterwarnings("ignore", category=PDBConstructionWarning)
+                self._mmcif_dict = MMCIF2Dict(filename)
+                self._build_structure(structure_id)
+                self._structure_builder.set_header(self._get_header())
             # Return the structure before another thread can replace it
             return self._structure_builder.get_structure()
 
@@ -478,11 +479,12 @@ class FastMMCIFParser(_SharedParser):
          - filename - name of the mmCIF file OR an open filehandle
 
         """
-        with self._lock, warnings.catch_warnings():
-            if self.QUIET:
-                warnings.filterwarnings("ignore", category=PDBConstructionWarning)
-            with as_handle(filename) as handle:
-                self._build_structure(structure_id, handle)
+        with self._lock:
+            with warnings.catch_warnings():
+                if self.QUIET:
+                    warnings.filterwarnings("ignore", category=PDBConstructionWarning)
+                with as_handle(filename) as handle:
+                    self._build_structure(structure_id, handle)
             # Return the structure before another thread can replace it
             return self._structure_builder.get_structure()
 

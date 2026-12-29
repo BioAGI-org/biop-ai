@@ -119,13 +119,11 @@ class PDBParser:
 
     def get_header(self):
         """Return the header."""
-        with self._lock:
-            return self.header
+        return self.header
 
     def get_trailer(self):
         """Return the trailer."""
-        with self._lock:
-            return self.trailer
+        return self.trailer
 
     # Private methods
 
