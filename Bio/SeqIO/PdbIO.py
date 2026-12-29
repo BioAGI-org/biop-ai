@@ -92,6 +92,13 @@ def _are_bonded(residue, following):
     if "P" not in following:
         return False
     # Files older than PDB format version 3 use "*" where newer ones use "'".
+    if (
+        following.get_resname().strip().upper() not in _nucleotide_to_letter
+        and "C1'" not in following
+        and "C1*" not in following
+    ):
+        # It has no sugar, such as a phosphate (PO4) at the end of a chain
+        return False
     return any(
         name in residue and residue[name] - following["P"] <= _MAX_O3_P_BOND
         for name in ("O3'", "O3*")
@@ -120,12 +127,11 @@ def _polymer_residues(chain):
         for i, (residue, name) in enumerate(zip(residues, names))
         if i in bonded or (residue.id[0] == " " and name in _nucleotide_to_letter)
     ]
-    recognised = sum(names[i] in _nucleotide_to_letter for i in nucleotides)
     amino_acids = sum(
         residue.id[0] == " " and name in _aa3to1_dict
         for residue, name in zip(residues, names)
     )
-    if recognised > amino_acids:
+    if len(nucleotides) > amino_acids:
         return (
             [residues[i] for i in nucleotides],
             [_nucleotide_to_letter.get(names[i], "N") for i in nucleotides],

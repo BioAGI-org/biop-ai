@@ -585,6 +585,21 @@ class TestNucleotideRecords(unittest.TestCase):
         # More free amino acids than nucleotides
         self.check("AC", "RNA", ("A", "C"), ligands=("LYS",) * 5)
 
+    def test_phosphate_at_chain_end(self):
+        """A phosphate bonded to the last nucleotide is not one itself."""
+        text = _pdb_text(("DA", "CBR", "CBR"))
+        text += (
+            "HETATM   99 P    PO4 A 101       8.000   0.000   0.000"
+            "  1.00 20.00           P\n"
+        )
+        record = SeqIO.read(io.StringIO(text), "pdb-atom")
+        self.assertEqual(record.seq, "ACC")
+
+    def test_unrecognised_nucleotides_in_the_majority(self):
+        """Nucleotides that are bonded count, even if they are read as N."""
+        self.check("NN", "DNA", ("XNA", "XNA"), ("atom",))
+        self.check("ANN", "DNA", ("DA", "XNA", "XNA", "ALA", "GLY"), ("atom",))
+
     def test_unrecognised_residue_not_in_protein(self):
         self.check("AXG", "protein", ("ALA", "XXX", "GLY"))
         self.check("AG", "protein", ("ALA", "GLY", "XXX"), ("atom",))
