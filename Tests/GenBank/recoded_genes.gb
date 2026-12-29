@@ -1,0 +1,166 @@
+LOCUS       NM_004152                688 bp    mRNA             UNK 01-JAN-1980
+DEFINITION  Homo sapiens ornithine decarboxylase antizyme 1 (OAZ1), transcript
+            variant 1, mRNA.
+ACCESSION   NM_004152
+VERSION     NM_004152.3
+KEYWORDS    .
+SOURCE      .
+  ORGANISM  Homo sapiens
+            Eukaryota; Metazoa; Chordata; Craniata; Vertebrata; Euteleostomi;
+            Mammalia; Eutheria; Euarchontoglires; Primates; Haplorrhini;
+            Catarrhini; Hominidae; Homo.
+COMMENT     The OAZ1 coding region of NM_004152.3, bases 114 to 801 of the
+            efetch download
+FEATURES             Location/Qualifiers
+     CDS             join(1..204,206..688)
+                     /gene="OAZ1"
+                     /ribosomal_slippage
+                     /codon_start=1
+                     /protein_id="NP_004143.1"
+                     /translation="MVKSSLQRILNSHCFAREKEGDKPSATIHASRTMPLLSLHSRGGS
+                     SSESSRVSLHCCSNPGPGPRWCSDAPHPPLKIPGGRGNSQRDHNLSANLFYSDDRLNVT
+                     EELTSNDKTRILNVQSRLTDAKRINWRTVLSGGSLYIEIPGGALPEGSKDSFAVLLEFA
+                     EEQLRADHVFICFHKNREDRAALLRTFSFLGFEIVRPGHPLVPKRPDACFMAYTFERES
+                     SGEEEE"
+ORIGIN
+        1 atggtgaaat cctccctgca gcggatcctc aatagccact gcttcgccag agagaaggaa
+       61 ggggataaac ccagcgccac catccacgcc agccgcacca tgccgctcct aagcctgcac
+      121 agccgcggcg gcagcagcag tgagagttcc agggtctccc tccactgctg tagtaacccg
+      181 ggtccggggc ctcggtggtg ctcctgatgc ccctcaccca cccctgaaga tcccaggtgg
+      241 gcgagggaat agtcagaggg atcacaatct ttcagctaac ttattctact ccgatgatcg
+      301 gctgaatgta acagaggaac taacgtccaa cgacaagacg aggattctca acgtccagtc
+      361 caggctcaca gacgccaaac gcattaactg gcgaacagtg ctgagtggcg gcagcctcta
+      421 catcgagatc ccgggcggcg cgctgcccga ggggagcaag gacagctttg cagttctcct
+      481 ggagttcgct gaggagcagc tgcgagccga ccatgtcttc atttgcttcc acaagaaccg
+      541 cgaggacaga gccgccttgc tccgaacctt cagctttttg ggctttgaga ttgtgagacc
+      601 ggggcatccc cttgtcccca agagacccga cgcttgcttc atggcctaca cgttcgagag
+      661 agagtcttcg ggagaggagg aggagtag
+//
+LOCUS       NC_000913               1099 bp    DNA              UNK 01-JAN-1980
+DEFINITION  Escherichia coli str. K-12 substr. MG1655, complete genome.
+ACCESSION   NC_000913
+VERSION     NC_000913.3
+KEYWORDS    .
+SOURCE      .
+  ORGANISM  Escherichia coli str. K-12 substr. MG1655
+            Bacteria; Pseudomonadati; Pseudomonadota; Gammaproteobacteria;
+            Enterobacterales; Enterobacteriaceae; Escherichia.
+COMMENT     The prfB coding region of NC_000913.3, bases 185 to 1283 of the
+            efetch download, reverse complemented
+FEATURES             Location/Qualifiers
+     CDS             join(1..75,77..1099)
+                     /gene="prfB"
+                     /ribosomal_slippage
+                     /codon_start=1
+                     /transl_table=11
+                     /protein_id="NP_417367.1"
+                     /translation="MFEINPVNNRIQDLTERSDVLRGYLDYDAKKERLEEVNAELEQPD
+                     VWNEPERAQALGKERSSLEAVVDTLDQMKQGLEDVSGLLELAVEADDEETFNEAVAELD
+                     ALEEKLAQLEFRRMFSGEYDSADCYLDIQAGSGGTEAQDWASMLERMYLRWAESRGFKT
+                     EIIEESEGEVAGIKSVTIKISGDYAYGWLRTETGVHRLVRKSPFDSGGRRHTSFSSAFV
+                     YPEVDDDIDIEINPADLRIDVYRTSGAGGQHVNRTESAVRITHIPTGIVTQCQNDRSQH
+                     KNKDQAMKQMKAKLYELEMQKKNAEKQAMEDNKSDIGWGSQIRSYVLDDSRIKDLRTGV
+                     ETRNTQAVLDGSLDQFIEASLKAGL"
+ORIGIN
+        1 atgtttgaaa ttaatccggt aaataatcgc attcaggacc tcacggaacg ctccgacgtt
+       61 cttagggggt atctttgact acgacgccaa gaaagagcgt ctggaagaag taaacgccga
+      121 gctggaacag ccggatgtct ggaacgaacc cgaacgcgca caggcgctgg gtaaagagcg
+      181 ttcctccctc gaagccgttg tcgacaccct cgaccaaatg aaacaggggc tggaagatgt
+      241 ttctggtctg ctggaactgg ctgtagaagc tgacgacgaa gaaaccttta acgaagccgt
+      301 tgctgaactc gacgccctgg aagaaaaact ggcgcagctt gagttccgcc gtatgttctc
+      361 tggcgaatat gacagcgccg actgctacct cgatattcag gcggggtctg gcggtacgga
+      421 agcacaggac tgggcgagca tgcttgagcg tatgtatctg cgctgggcag aatcgcgtgg
+      481 tttcaaaact gaaatcatcg aagagtcgga aggtgaagtg gcgggtatta aatccgtgac
+      541 gatcaaaatc tccggcgatt acgcttacgg ctggctgcgt acagaaaccg gcgttcaccg
+      601 cctggtgcgt aaaagcccgt ttgactccgg cggtcgtcgc cacacgtcgt tcagctccgc
+      661 gtttgtttat ccggaagttg atgatgatat tgatatcgaa atcaacccgg cggatctgcg
+      721 cattgacgtt tatcgcacgt ccggcgcggg cggtcagcac gttaaccgta ccgaatctgc
+      781 ggtgcgtatt acccacatcc cgaccgggat cgtgacccag tgccagaacg accgttccca
+      841 gcacaagaac aaagatcagg ccatgaagca gatgaaagcg aagctttatg aactggagat
+      901 gcagaagaaa aatgccgaga aacaggcgat ggaagataac aaatccgaca tcggctgggg
+      961 cagccagatt cgttcttatg tccttgatga ctcccgcatt aaagatctgc gcaccggggt
+     1021 agaaacccgc aacacgcagg ccgtgctgga cggcagcctg gatcaattta tcgaagcaag
+     1081 tttgaaagca gggttatga
+//
+LOCUS       NC_000866                533 bp    DNA              UNK 01-JAN-1980
+DEFINITION  Enterobacteria phage T4, complete genome.
+ACCESSION   NC_000866
+VERSION     NC_000866.4
+KEYWORDS    .
+SOURCE      .
+  ORGANISM  Escherichia phage T4
+            Viruses; Duplodnaviria; Heunggongvirae; Uroviricota; Caudoviricetes;
+            Pantevenvirales; Straboviridae; Tevenvirinae; Tequatrovirus;
+            Tequatrovirus T4.
+COMMENT     The 60 coding region of NC_000866.4, bases 2458 to 2990 of the
+            efetch download, reverse complemented
+FEATURES             Location/Qualifiers
+     CDS             join(1..138,189..533)
+                     /gene="60"
+                     /codon_start=1
+                     /transl_table=11
+                     /protein_id="NP_049618.1"
+                     /translation="MKFVKIDSSSVDMKKYKLQNNVRRSIKSSSMNYANVAIMTDADHD
+                     GLGSIYPSLLGFFSNWPELFEQGRIRFVKTPVIIAQVGKKQEWFYTVAEYESAKDALPK
+                     HSIRYIKGLGSLEKSEYREMIQNPVYDVVKLPENWKELFEMLMGDNADLRKEWMSQ"
+ORIGIN
+        1 atgaaatttg taaaaattga ttcttctagc gttgatatga aaaaatataa attgcagaac
+       61 aatgttcgtc gttctattaa atcctcttca atgaactatg cgaatgtcgc tattatgaca
+      121 gacgcagatc acgatggata gccttcgggc tatctataga aatacctcat aattaagaga
+      181 ttattggatt aggttctatt tatccttctc tgctcggatt ttttagtaat tggccagaat
+      241 tgtttgagca aggacgaatt cgctttgtca aaactcctgt aatcatcgct caggtcggta
+      301 aaaaacaaga atggttttat acagtcgctg aatatgagag tgccaaagat gctctaccta
+      361 aacatagcat ccgttatatt aagggacttg gctctttgga aaaatctgaa tatcgtgaga
+      421 tgattcaaaa cccagtatat gatgttgtta aacttcctga gaactggaaa gagctttttg
+      481 aaatgctcat gggagataat gctgaccttc gtaaagaatg gatgagccag tag
+//
+LOCUS       NC_000913               1295 bp    DNA              UNK 01-JAN-1980
+DEFINITION  Escherichia coli str. K-12 substr. MG1655, complete genome.
+ACCESSION   NC_000913
+VERSION     NC_000913.3
+KEYWORDS    .
+SOURCE      .
+  ORGANISM  Escherichia coli str. K-12 substr. MG1655
+            Bacteria; Pseudomonadati; Pseudomonadota; Gammaproteobacteria;
+            Enterobacterales; Enterobacteriaceae; Escherichia.
+COMMENT     The dnaX coding region of NC_000913.3, bases 293 to 1587 of the
+            efetch download
+FEATURES             Location/Qualifiers
+     CDS             join(1..1284,1284..1295)
+                     /gene="dnaX"
+                     /ribosomal_slippage
+                     /codon_start=1
+                     /transl_table=11
+                     /protein_id="YP_009518751.1"
+                     /translation="MSYQVLARKWRPQTFADVVGQEHVLTALANGLSLGRIHHAYLFSG
+                     TRGVGKTSIARLLAKGLNCETGITATPCGVCDNCREIEQGRFVDLIEIDAASRTKVEDT
+                     RDLLDNVQYAPARGRFKVYLIDEVHMLSRHSFNALLKTLEEPPEHVKFLLATTDPQKLP
+                     VTILSRCLQFHLKALDVEQIRHQLEHILNEEHIAHEPRALQLLARAAEGSLRDALSLTD
+                     QAIASGDGQVSTQAVSAMLGTLDDDQALSLVEAMVEANGERVMALINEAAARGIEWEAL
+                     LVEMLGLLHRIAMVQLSPAALGNDMAAIELRMRELARTIPPTDIQLYYQTLLIGRKELP
+                     YAPDRRMGVEMTLLRALAFHPRMPLPEPEVPRQSFAPVAPTAVMTPTQVPPQPQSAPQQ
+                     APTVPLPETTSQVLAARQQLQRVQGATKAKKE"
+ORIGIN
+        1 atgagttatc aggtcttagc ccgaaaatgg cgcccacaaa cctttgctga cgtcgtcggc
+       61 caggaacatg tgctgaccgc actggcgaac ggcttgtcgt tagggcgtat tcatcatgct
+      121 tatctttttt ccggcacccg tggcgtcgga aaaacctcta tcgcccgact gctggcgaag
+      181 gggctaaact gcgaaaccgg cattaccgcg acgccgtgcg gcgtgtgcga taactgtcgt
+      241 gaaatcgagc aggggcgctt tgtcgatctg attgaaatcg acgccgcctc gcgcaccaaa
+      301 gttgaagata cccgcgacct gctggataac gtccagtacg ctccggcgcg tggtcgtttc
+      361 aaagtttatc tgatcgacga agtgcatatg ctgtcgcgcc acagctttaa cgcactgtta
+      421 aaaacccttg aagagccgcc ggagcacgtt aagtttctgc tggcgacgac cgatccacag
+      481 aaattgccgg tgacgatttt gtcacgctgt ctgcaatttc atctcaaggc gctggatgtc
+      541 gagcaaattc gccatcagct tgagcacatc ctcaacgaag aacatatcgc tcacgagccg
+      601 cgggcgctgc aattgctggc acgcgccgct gaaggcagcc tgcgagatgc cttaagtctg
+      661 accgaccagg cgattgccag cggtgacggc caggtttcaa cccaggcggt cagtgcgatg
+      721 ctgggtacgc ttgacgacga tcaggcgctg tcgctggttg aagcgatggt cgaggccaac
+      781 ggcgagcgcg taatggcgct gattaatgaa gccgctgccc gtggtatcga gtgggaagcg
+      841 ttgctggtgg aaatgctcgg cctgttgcat cgtattgcga tggtacaact ttcgcctgct
+      901 gcacttggca acgacatggc cgccatcgag ctgcggatgc gtgaactggc gcgcaccata
+      961 ccgccgacgg atattcagct ttactatcag acgctgttga ttggtcgcaa agaattaccg
+     1021 tatgcgccgg accgtcgcat gggcgttgag atgacgctgc tgcgcgcgct ggcattccat
+     1081 ccgcgtatgc cgctgcctga gccagaagtg ccacgacagt cctttgcacc cgtcgcgcca
+     1141 acggcagtaa tgacgccaac ccaggtgccg ccgcaaccgc aatcagcgcc gcagcaggca
+     1201 ccgactgtac cgctcccgga aaccaccagc caggtgctgg cggcgcgcca gcagttgcag
+     1261 cgcgtgcagg gagcaaccaa agcaaaaaag agtga
+//

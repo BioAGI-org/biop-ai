@@ -582,6 +582,55 @@ The example in Section :ref:`sec:SeqIO-translate`
 combines the ``Seq`` object’s translate method with ``Bio.SeqIO`` for
 sequence input/output.
 
+.. _`sec:recoding`:
+
+Genes that break the rules
+--------------------------
+
+The ``translate`` method reads three letters at a time and gives each codon one
+meaning. A few genes need more. In some, the ribosome slips by one letter part
+of the way along (a programmed frameshift), or skips a stretch of the mRNA.
+Some codons mean something different at one place only, such as ``TGA`` read as
+selenocysteine. And some tRNAs, natural or engineered, read four letters.
+
+The experimental module ``Bio.Recoding`` reads such genes. You give it a genetic
+code, with any extra codons, and a list of events at known places. Positions
+count from zero, as in Python slices. Human antizyme is made by a slip of one
+letter after a ``TCC`` codon. Without the slip, the next codon is the stop
+codon ``TGA``. This is a short stretch around it:
+
+.. doctest
+
+.. code:: pycon
+
+   >>> from Bio.Recoding import GeneticCode, Jump
+   >>> code = GeneticCode.from_table(1)
+   >>> site = "TGGTGCTCCTGATGCCCC"
+   >>> code.decode(site).protein
+   Seq('WCS*CP')
+   >>> reading = code.decode(site[:-2], [Jump(9, 10)])
+   >>> reading.protein
+   Seq('WCSDA')
+   >>> reading.codons[3]
+   Codon(start=10, end=13, residue='D')
+
+If you know which extra codons could be read, but not where they are used,
+``find_readings`` tries both choices at every one and gives each way to read
+the sequence as a complete gene:
+
+.. cont-doctest
+
+.. code:: pycon
+
+   >>> code = GeneticCode.from_table(1, extra={"AGGA": "S"})
+   >>> for reading in code.find_readings("ATGAGGACTAAACTAA"):
+   ...     print(reading.protein)
+   ...
+   MSLN*
+
+There may be several, as an open reading frame alone is weak evidence in a short
+gene. Compare the proteins with related ones to choose between them.
+
 Translation Tables
 ------------------
 
