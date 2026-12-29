@@ -877,11 +877,17 @@ class CodonAdaptationIndex(dict):
                 pref_codons["*"] = codon
         # Create amino acid sequence if DNA was provided
         if seq_type == "DNA" or seq_type == "RNA":
-            if CodonTable.unambiguous_dna_by_id.get(self._table.id) is self._table:
-                # Translating by table number supports IUPAC ambiguity codes.
-                aa_seq = translate(seq, table=self._table.id)
-            else:
-                aa_seq = translate(back_transcribe(seq), table=self._table)
+            table = self._table
+            if not isinstance(table, CodonTable.AmbiguousCodonTable):
+                # Accept IUPAC ambiguity codes, such as GCN for alanine
+                table = CodonTable.AmbiguousCodonTable(
+                    table,
+                    IUPACData.ambiguous_dna_letters,
+                    IUPACData.ambiguous_dna_values,
+                    IUPACData.extended_protein_letters,
+                    IUPACData.extended_protein_values,
+                )
+            aa_seq = translate(back_transcribe(seq), table=table)
         elif seq_type == "protein":
             aa_seq = seq
         else:
