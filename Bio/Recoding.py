@@ -50,6 +50,8 @@ from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import count
+from string import ascii_letters
+from types import MappingProxyType
 from typing import NamedTuple
 
 from Bio import BiopythonExperimentalWarning
@@ -139,12 +141,18 @@ class GeneticCode:
 
         """
         self.table = table
-        self.extra = {_normalise(k): v for k, v in (extra or {}).items()}
+        # Read-only, as it is checked and sorted here
+        self.extra = MappingProxyType(
+            {_normalise(k): v for k, v in (extra or {}).items()}
+        )
         for codon, residue in self.extra.items():
             if not codon or set(codon) - set("ACGT"):
                 raise ValueError(f"Extra codon {codon!r} is not made of A, C, G and T")
             _check_residue(residue)
         self._longest_first = sorted(self.extra, key=len, reverse=True)
+        self._stop_codons = frozenset(table.stop_codons)
+        # Some tables have codons that can be a stop codon or an amino acid
+        self._dual_coding = {c for c in self._stop_codons if c in table.forward_table}
 
     @classmethod
     def from_table(
@@ -162,11 +170,10 @@ class GeneticCode:
 
     def _read_table(self, letters: str) -> str:
         """Return the residue for three letters from the codon table (PRIVATE)."""
-        # As in Bio.Seq, a codon that is both is read as the amino acid.
         try:
             return self.table.forward_table[letters]
         except KeyError:
-            if letters in self.table.stop_codons:
+            if letters in self._stop_codons:
                 return "*"
         except CodonTable.TranslationError:
             pass  # such as TAN, which could be a stop codon or an amino acid
@@ -192,6 +199,10 @@ class GeneticCode:
         There is one answer, as each step depends only on where the last ended.
         An event that the reader never reaches, such as one in another reading
         frame, raises a ValueError.
+
+        In a few codon tables, such as 27, a codon can be a stop codon or an
+        amino acid. It is read as the amino acid with a warning, or with to_stop
+        raises a TranslationError. Use a Recode event to say which it is.
         """
         letters = _normalise(str(sequence))
         recodes: dict[int, Recode] = {}
@@ -200,10 +211,12 @@ class GeneticCode:
             if isinstance(event, Recode):
                 valid = 0 <= event.start < event.end <= len(letters)
                 _check_residue(event.residue)
-                repeated = recodes.setdefault(event.start, event) is not event
+                repeated = event.start in recodes
+                recodes[event.start] = event
             else:
                 valid = 0 <= event.start <= len(letters) >= event.end >= 0
-                repeated = jumps.setdefault(event.start, event) is not event
+                repeated = event.start in jumps
+                jumps[event.start] = event
             if not valid:
                 raise ValueError(f"{event} is outside the sequence")
             if repeated:
@@ -211,6 +224,7 @@ class GeneticCode:
         codons = []
         position = 0
         stopped = False
+        dual_coding = None
         while True:
             if position in jumps:
                 position = jumps.pop(position).end
@@ -224,9 +238,15 @@ class GeneticCode:
                     codon = Codon(position, end, self.extra[extra])
                 elif position + 3 <= len(letters):
                     end = position + 3
-                    codon = Codon(
-                        position, end, self._read_table(letters[position:end])
-                    )
+                    triplet = letters[position:end]
+                    if triplet in self._dual_coding:
+                        dual_coding = f"'{triplet}' at position {position}"
+                        if to_stop:
+                            raise CodonTable.TranslationError(
+                                f"Codon {dual_coding} can be a stop codon or an"
+                                " amino acid"
+                            )
+                    codon = Codon(position, end, self._read_table(triplet))
                 else:
                     break
             if to_stop and codon.residue == "*":
@@ -237,6 +257,12 @@ class GeneticCode:
         unused: list[Recode | Jump] = [*recodes.values(), *jumps.values()]
         if unused:
             raise ValueError(f"{unused[0]} was not used, as no codon starts there")
+        if dual_coding:
+            warnings.warn(
+                f"Codon {dual_coding} can be a stop codon, but was read as an amino"
+                " acid",
+                BiopythonWarning,
+            )
         if position < len(letters) and not stopped:
             warnings.warn(
                 f"The last {len(letters) - position} letters are not a whole codon",
@@ -271,6 +297,9 @@ class GeneticCode:
 
         An open reading frame is weak evidence, above all in a short gene. If
         there is more than one reading, compare the proteins to related ones.
+
+        Ambiguous letters such as N raise a TranslationError, as they could hide
+        a stop codon or an extra codon.
         """
         letters = _normalise(str(sequence))
         choices = self._list_choices(letters)
@@ -340,18 +369,27 @@ class GeneticCode:
         Each comes with whether it is an extra codon. Stop codons are left out
         unless they end at the last letter, where nothing else can be.
         """
+        unknown = set(letters) - set("ACGT")
+        if unknown:
+            raise CodonTable.TranslationError(
+                f"Cannot search a sequence with the letter '{min(unknown)}'"
+            )
         choices = []
         for position in range(len(letters)):
             here = [
                 (Codon(position, position + len(extra), self.extra[extra]), True)
                 for extra in self._longest_first
-                if _could_be(letters[position : position + len(extra)], extra)
+                if letters.startswith(extra, position)
             ]
             end = position + 3
             triplet = letters[position:end]
             # An extra codon of three letters replaces the one in the table
             if len(triplet) == 3 and triplet not in self.extra:
-                here.append((Codon(position, end, self._read_table(triplet)), False))
+                if end == len(letters) and triplet in self._stop_codons:
+                    residue = "*"
+                else:
+                    residue = self._read_table(triplet)
+                here.append((Codon(position, end, residue), False))
             choices.append(
                 [
                     (codon, is_extra)
@@ -364,5 +402,5 @@ class GeneticCode:
 
 def _check_residue(residue: str) -> None:
     """Raise a ValueError if this is not one letter or "*" (PRIVATE)."""
-    if len(residue) != 1 or not (residue.isalpha() or residue == "*"):
+    if len(residue) != 1 or residue not in ascii_letters + "*":
         raise ValueError(f"Residue {residue!r} is not one letter, or '*' for a stop")
