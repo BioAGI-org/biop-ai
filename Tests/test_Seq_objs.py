@@ -878,6 +878,7 @@ class StringMethodTests(unittest.TestCase):
             "ATGT": CodonTable(
                 forward_table=forward, start_codons=["ATGT"], stop_codons=["TAG"]
             ),
+            "": CodonTable(forward_table=forward, stop_codons=["TAG", ""]),
             "TA": AmbiguousCodonTable(
                 CodonTable(forward_table=forward, stop_codons=["TA"]),
                 IUPACData.ambiguous_dna_letters,
@@ -907,17 +908,10 @@ class StringMethodTests(unittest.TestCase):
             def __getitem__(self, codon):
                 return self.table[codon]
 
-        ambiguous = ambiguous_generic_by_id[1].forward_table
-        for forward_table in (special_table.forward_table, ambiguous):
-            table = CodonTable(
-                forward_table=Wrapper(forward_table), stop_codons=["TAG"]
-            )
-            self.assertEqual(Seq("ATGTCTAAATAG").translate(table=table), "MSK*")
-
-    def test_translate_empty_stop_codon(self):
-        """An empty string is a harmless way to say there is no stop codon."""
-        table = CodonTable(forward_table=special_table.forward_table, stop_codons=[""])
-        self.assertEqual(Seq("ATGTCTAAA").translate(table=table), "MSK")
+        table = CodonTable(
+            forward_table=Wrapper(special_table.forward_table), stop_codons=["TAG"]
+        )
+        self.assertEqual(Seq("ATGTCTAAATAG").translate(table=table), "MSK*")
 
     def test_translate_to_stop_at_any_codon(self):
         """Check to_stop stops at the first stop codon wherever it falls."""

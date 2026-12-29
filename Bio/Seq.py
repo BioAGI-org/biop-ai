@@ -3160,14 +3160,12 @@ def _check_triplet_codons(codon_table: CodonTable.CodonTable) -> None:
     while isinstance(codon_table, CodonTable.AmbiguousCodonTable):
         codon_table = codon_table._codon_table
     forward_table = codon_table.forward_table
-    while isinstance(forward_table, CodonTable.AmbiguousForwardTable):
-        forward_table = forward_table.forward_table
     codons = [*codon_table.start_codons, *codon_table.stop_codons]
     # Translation only looks codons up, so a custom table need not list them
     if isinstance(forward_table, Mapping):
         codons += forward_table
     for codon in codons:
-        if codon and len(codon) != 3:
+        if len(codon) != 3:
             raise ValueError(
                 f"Codon '{codon}' in the codon table is {len(codon)} letters"
                 " long, but only codons of three letters can be translated"
