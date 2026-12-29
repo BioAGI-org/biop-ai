@@ -16,7 +16,9 @@ import support
 
 from Bio import BiopythonWarning
 from Bio import SeqIO
+from Bio.Data import IUPACData
 from Bio.Data.CodonTable import ambiguous_generic_by_id
+from Bio.Data.CodonTable import AmbiguousCodonTable
 from Bio.Data.CodonTable import CodonTable
 from Bio.Data.CodonTable import TranslationError
 from Bio.Data.IUPACData import ambiguous_dna_values
@@ -873,6 +875,16 @@ class StringMethodTests(unittest.TestCase):
             ),
             "CT": CodonTable(forward_table={**forward, "CT": "T"}, stop_codons=["TAG"]),
             "TAGA": CodonTable(forward_table=forward, stop_codons=["TAG", "TAGA"]),
+            "ATGT": CodonTable(
+                forward_table=forward, start_codons=["ATGT"], stop_codons=["TAG"]
+            ),
+            "TA": AmbiguousCodonTable(
+                CodonTable(forward_table=forward, stop_codons=["TA"]),
+                IUPACData.ambiguous_dna_letters,
+                IUPACData.ambiguous_dna_values,
+                IUPACData.extended_protein_letters,
+                IUPACData.extended_protein_values,
+            ),
         }
         for codon, table in tables.items():
             with self.subTest(codon=codon):
