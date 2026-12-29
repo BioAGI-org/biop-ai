@@ -287,6 +287,11 @@ def _apply_transl_except(
     for index in sorted(residues):
         codon = sequence[3 * index : 3 * index + 3]
         if residues[index] == "*":
+            if cds and index != last:
+                raise CodonTable.TranslationError(
+                    f"Codon '{codon}' is a stop codon before the end, as given by"
+                    " a transl_except qualifier"
+                )
             new = stop_codons[0]
         elif cds and index == last:
             raise CodonTable.TranslationError(
@@ -774,7 +779,8 @@ class SeqFeature:
 
         protein = feat_seq.translate(
             table=codon_table,
-            stop_symbol=stop_symbol,
+            # One letter for each codon, until the residues are set
+            stop_symbol="*" if residues else stop_symbol,
             to_stop=to_stop,
             cds=cds,
             gap=gap,
@@ -794,8 +800,8 @@ class SeqFeature:
         for index, residue in residues.items():
             # The protein is shorter if translation ended at a stop codon
             if index < len(letters):
-                letters[index] = stop_symbol if residue == "*" else residue
-        return "".join(letters)
+                letters[index] = residue
+        return "".join(letters).replace("*", stop_symbol)
 
     def _get_transl_except(self, start_offset: int) -> dict[int, str]:
         """Return the transl_except qualifiers as {codon index: residue} (PRIVATE).
@@ -806,14 +812,13 @@ class SeqFeature:
         values = self.qualifiers["transl_except"]
         if isinstance(values, str):
             values = [values]
-        # Where each base of the parent is in the feature. A base can be there
-        # twice, as in the overlapping join of a -1 ribosomal frameshift.
-        indices: dict[tuple[str | None, int], list[int]] = {}
-        length = 0
-        for part in self.location.parts:
-            for position in part:
-                indices.setdefault((part.ref, position), []).append(length)
-                length += 1
+        bases = self._list_bases(self.location)
+        # Match whole codons, as one base can be in the feature twice, such as in
+        # the overlapping join of a -1 ribosomal frameshift.
+        codons = {
+            tuple(bases[start : start + 3]): index
+            for index, start in enumerate(range(start_offset, len(bases), 3))
+        }
         residues = {}
         for value in values:
             match = _re_transl_except.match(value)
@@ -827,39 +832,36 @@ class SeqFeature:
                 continue
             try:
                 location = Location.fromstring(match.group(1))
-            except LocationParserError:
+            except ValueError:  # includes LocationParserError
                 warnings.warn(
                     f"Ignoring transl_except qualifier {value!r}, as its position"
                     " could not be parsed",
                     BiopythonParserWarning,
                 )
                 continue
-            bases = {(part.ref, base) for part in location.parts for base in part}
-            for start in sorted(i for base in bases for i in indices.get(base, ())):
-                codon, phase = divmod(start - start_offset, 3)
-                end = start + len(bases)
-                if (
-                    codon >= 0
-                    and phase == 0
-                    and all(
-                        any(i in indices.get(base, ()) for base in bases)
-                        for i in range(start, end)
-                    )
-                    and (
-                        len(bases) == 3
-                        # A stop codon completed by the poly(A) tail
-                        or (len(bases) < 3 and residue == "*" and end == length)
-                    )
-                ):
-                    residues[codon] = residue
-                    break
-            else:
+            # Check the length first, as a bad position can span a chromosome
+            codon = tuple(self._list_bases(location)) if len(location) <= 3 else ()
+            # Only a stop codon can be partial, when completed by the poly(A) tail
+            if codon not in codons or (len(codon) < 3 and residue != "*"):
                 warnings.warn(
                     f"Ignoring transl_except qualifier {value!r}, as it does not"
                     " match a codon of the feature",
                     BiopythonWarning,
                 )
+                continue
+            residues[codons[codon]] = residue
         return residues
+
+    @staticmethod
+    def _list_bases(
+        location: "SimpleLocation | CompoundLocation",
+    ) -> list[tuple[str | None, int, int]]:
+        """Return the reference, position and strand of each base (PRIVATE)."""
+        return [
+            (part.ref, position, part.strand or 1)
+            for part in location.parts
+            for position in part
+        ]
 
     def __bool__(self) -> bool:
         """Boolean value of an instance of this class (True).

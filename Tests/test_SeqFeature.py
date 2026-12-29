@@ -471,6 +471,21 @@ class TestSeqFeature(unittest.TestCase):
         with self.assertRaisesRegex(TranslationError, "Final codon 'TGA'"):
             f.translate(seq)
 
+    def test_transl_except_with_other_stop_codons(self):
+        """A stop codon before it does not move an exception."""
+        seq = Seq.Seq("ATGTAATGATAA")
+        f = self._cds(SimpleLocation(0, 12, 1), "(pos:7..9,aa:Sec)")
+        for stop in ("*", "STOP", ""):
+            with self.subTest(stop=stop):
+                protein = f.translate(seq, cds=False, stop_symbol=stop)
+                self.assertEqual(protein, f"M{stop}U{stop}")
+
+    def test_transl_except_stop_codon_before_the_end(self):
+        """This is not a complete CDS, even if the codon can be an amino acid."""
+        f = self._cds(SimpleLocation(0, 9, 1), "(pos:4..6,aa:TERM)", transl_table="27")
+        with self.assertRaisesRegex(TranslationError, "before the end"):
+            f.translate(Seq.Seq("ATGAAATGA"))
+
     def test_transl_except_ignored_with_warning(self):
         """Positions off the feature or its frame, and bad values, are ignored."""
         seq = Seq.Seq("ATGTGAAAATGA")
@@ -482,6 +497,10 @@ class TestSeqFeature(unittest.TestCase):
             "(pos:X22222:4..6,aa:Sec)",  # in another record
             "(pos:4..6,aa:Foo)",
             "(pos:foo,aa:Sec)",
+            "(pos:8..4,aa:Sec)",
+            "(pos:complement(4..6,aa:Sec)",
+            "(pos:complement(4..6),aa:Sec)",  # on the other strand
+            "(pos:join(4,4,5..6),aa:Sec)",
             "Sec",
         ):
             with self.subTest(value=value):
