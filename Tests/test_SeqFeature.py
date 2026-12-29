@@ -19,6 +19,7 @@ import support
 
 import Bio
 from Bio import BiopythonParserWarning
+from Bio import BiopythonWarning
 from Bio import SeqFeature as SeqFeatureModule
 from Bio import Seq
 from Bio import SeqIO
@@ -370,6 +371,127 @@ class TestSeqFeature(unittest.TestCase):
         f.qualifiers["transl_table"] = [11]
         with self.assertRaises(TranslationError):
             f.translate(seq)
+
+    def _cds(self, location, *exceptions, **qualifiers):
+        """Return a CDS feature with the given transl_except qualifiers."""
+        qualifiers = {key: [value] for key, value in qualifiers.items()}
+        qualifiers["transl_except"] = list(exceptions)
+        return SeqFeature(location, type="CDS", qualifiers=qualifiers)
+
+    def test_transl_except_real_selenoprotein(self):
+        """The translation matches the one in the GenBank record."""
+        path = support.DATA / "GenBank" / "selenoprotein.gb"
+        record = SeqIO.read(path, "genbank")
+        (cds,) = (f for f in record.features if f.type == "CDS")
+        self.assertIn("transl_except", cds.qualifiers)
+        expected = cds.qualifiers["translation"][0]
+        self.assertIn("U", expected)
+        self.assertEqual(cds.translate(record.seq), expected)
+        self.assertEqual(cds.translate(record).seq, expected)
+        with self.assertRaisesRegex(TranslationError, "Extra in frame stop codon"):
+            cds.translate(record.seq, apply_exceptions=False)
+
+    def test_transl_except_residues(self):
+        """Only the codon named changes, whatever the residue."""
+        seq = Seq.Seq("ATGTGAAAATGA")
+        for name, letter in (
+            ("Sec", "U"),
+            ("Pyl", "O"),
+            ("Trp", "W"),
+            ("OTHER", "X"),
+            ("sec", "U"),
+        ):
+            with self.subTest(name=name):
+                f = self._cds(SimpleLocation(0, 12, 1), f"(pos:4..6,aa:{name})")
+                self.assertEqual(f.translate(seq), f"M{letter}K")
+                self.assertEqual(f.translate(seq, cds=False), f"M{letter}K*")
+                self.assertEqual(
+                    f.translate(seq, cds=False, to_stop=True), f"M{letter}K"
+                )
+
+    def test_transl_except_sense_and_start_codons(self):
+        """A codon which is not a stop codon can have an exception too."""
+        seq = Seq.Seq("ACGCTGAAATAA")
+        f = self._cds(
+            SimpleLocation(0, 12, 1), "(pos:1..3,aa:Met)", "(pos:4..6,aa:Ser)"
+        )
+        self.assertEqual(f.translate(seq), "MSK")
+        self.assertEqual(f.translate(seq, cds=False), "MSK*")
+
+    def test_transl_except_reverse_strand_and_exons(self):
+        """Positions are those of the parent, even across a splice junction."""
+        mrna = Seq.Seq("ATGTGAAAATGA")
+        gene = mrna[:4] + "GTCCAG" + mrna[4:]
+        joined = CompoundLocation([SimpleLocation(0, 4, 1), SimpleLocation(10, 18, 1)])
+        f = self._cds(joined, "(pos:join(4,11..12),aa:Sec)")
+        self.assertEqual(f.translate(gene), "MUK")
+        reverse = CompoundLocation(
+            [SimpleLocation(14, 18, -1), SimpleLocation(0, 8, -1)]
+        )
+        f = self._cds(reverse, "(pos:complement(join(7..8,15)),aa:Sec)")
+        self.assertEqual(f.translate(gene.reverse_complement()), "MUK")
+
+    def test_transl_except_partial_stop_codon(self):
+        """A stop codon can be completed by the poly(A) tail."""
+        for tail, position in (("T", "7"), ("TA", "7..8")):
+            with self.subTest(tail=tail):
+                seq = Seq.Seq("ATGAAA" + tail)
+                f = self._cds(
+                    SimpleLocation(0, len(seq), 1),
+                    f"(pos:{position},aa:TERM)",
+                    transl_table="2",
+                )
+                self.assertEqual(f.translate(seq), "MK")
+                self.assertEqual(f.translate(seq, cds=False), "MK*")
+                self.assertEqual(f.translate(seq, cds=False, stop_symbol="@"), "MK@")
+                record = SeqRecord.SeqRecord(
+                    seq, letter_annotations={"q": [1] * len(seq)}
+                )
+                self.assertEqual(f.translate(record).seq, "MK")
+                self.assertEqual(len(record), len(seq))  # not changed
+
+    def test_transl_except_frameshift(self):
+        """A base read twice, by a -1 frameshift, does not confuse the frame."""
+        seq = Seq.Seq("ATGAAATGAAATAA")
+        location = CompoundLocation([SimpleLocation(0, 6, 1), SimpleLocation(5, 14, 1)])
+        self.assertEqual(location.extract(seq), "ATGAAAATGAAATAA")
+        f = self._cds(location, "(pos:6..8,aa:Sec)")
+        self.assertEqual(f.translate(seq), "MKUK")
+
+    def test_transl_except_codon_start(self):
+        seq = Seq.Seq("CATGTGAAAA")
+        f = self._cds(SimpleLocation(0, 10, 1), "(pos:5..7,aa:Sec)", codon_start="2")
+        self.assertEqual(f.translate(seq, cds=False), "MUK")
+
+    def test_transl_except_at_final_codon(self):
+        """If the last codon is an amino acid the CDS is not complete."""
+        f = self._cds(SimpleLocation(0, 9, 1), "(pos:7..9,aa:Sec)")
+        seq = Seq.Seq("ATGAAATGA")
+        self.assertEqual(f.translate(seq, cds=False), "MKU")
+        with self.assertRaisesRegex(TranslationError, "Final codon 'TGA'"):
+            f.translate(seq)
+
+    def test_transl_except_ignored_with_warning(self):
+        """Positions off the feature or its frame, and bad values, are ignored."""
+        seq = Seq.Seq("ATGTGAAAATGA")
+        for value in (
+            "(pos:104..106,aa:Sec)",  # not in the feature
+            "(pos:5..7,aa:Sec)",  # out of frame
+            "(pos:4..5,aa:TERM)",  # partial, but not at the end
+            "(pos:4..9,aa:Sec)",  # two codons
+            "(pos:X22222:4..6,aa:Sec)",  # in another record
+            "(pos:4..6,aa:Foo)",
+            "(pos:foo,aa:Sec)",
+            "Sec",
+        ):
+            with self.subTest(value=value):
+                f = self._cds(SimpleLocation(0, 12, 1), value)
+                with self.assertWarnsRegex(BiopythonWarning, "Ignoring transl_except"):
+                    self.assertEqual(f.translate(seq, cds=False), "M*K*")
+
+    def test_transl_except_undefined_sequence(self):
+        f = self._cds(SimpleLocation(0, 12, 1), "(pos:4..6,aa:Sec)")
+        self.assertEqual(len(f.translate(Seq.Seq(None, 12), cds=False)), 4)
 
     def _assert_qualifiers_isolated(self, derive):
         """Editing a derived record's qualifier list must not reach the parent."""

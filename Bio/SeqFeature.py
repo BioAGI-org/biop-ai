@@ -76,10 +76,13 @@ from typing import TYPE_CHECKING
 from typing import TypeVar
 
 from Bio import BiopythonParserWarning
+from Bio import BiopythonWarning
 from Bio.Data import CodonTable
+from Bio.Data import IUPACData
 from Bio.Seq import MutableSeq
 from Bio.Seq import reverse_complement
 from Bio.Seq import Seq
+from Bio.Seq import UndefinedSequenceError
 
 if TYPE_CHECKING:
     from Bio.SeqRecord import SeqRecord
@@ -239,6 +242,64 @@ def _copy_qualifier_value(value: Any) -> Any:
 
 class LocationParserError(ValueError):
     """Could not parse a feature location string."""
+
+
+# e.g. (pos:1002..1004,aa:Sec) or (pos:complement(join(5..6,9)),aa:TERM)
+_re_transl_except = re.compile(r"\s*\(\s*pos:(.+),\s*aa:\s*(\w+)\s*\)\s*$", re.I)
+_transl_except_residues = {
+    name.upper(): letter
+    for name, letter in IUPACData.protein_letters_3to1_extended.items()
+}
+_transl_except_residues.update({"TERM": "*", "OTHER": "X"})
+
+
+def _apply_transl_except(
+    sequence: str,
+    residues: dict[int, str],
+    table: str | int | CodonTable.CodonTable,
+    cds: bool,
+) -> str:
+    """Return a coding sequence without its exceptional codons (PRIVATE).
+
+    Each codon in residues is replaced by one the codon table can translate, of
+    the same kind (a start codon, a stop codon, or any other). This leaves the
+    checks and the to_stop argument of the translate method to work as usual.
+    The caller must then correct those amino acids in the protein.
+    """
+    codon_table: CodonTable.CodonTable
+    if isinstance(table, CodonTable.CodonTable):
+        codon_table = table
+    else:
+        try:
+            codon_table = CodonTable.ambiguous_generic_by_id[int(table)]
+        except ValueError:
+            try:
+                codon_table = CodonTable.ambiguous_generic_by_name[table]
+            except KeyError:
+                return sequence  # let the translate method raise the error
+    forward_table = codon_table.forward_table
+    if isinstance(forward_table, CodonTable.AmbiguousForwardTable):
+        forward_table = forward_table.forward_table
+    stop_codons = codon_table.stop_codons
+    last = (len(sequence) - 1) // 3
+    pieces = []
+    done = 0
+    for index in sorted(residues):
+        codon = sequence[3 * index : 3 * index + 3]
+        if residues[index] == "*":
+            new = stop_codons[0]
+        elif cds and index == last:
+            raise CodonTable.TranslationError(
+                f"Final codon '{codon}' is not a stop codon, as a transl_except"
+                " qualifier gives it an amino acid"
+            )
+        elif cds and index == 0:
+            new = codon_table.start_codons[0]
+        else:
+            new = next(c for c in forward_table if c not in stop_codons)
+        pieces += [sequence[done : 3 * index], new]
+        done = 3 * index + 3
+    return "".join(pieces) + sequence[done:]
 
 
 class SeqFeature:
@@ -566,6 +627,7 @@ class SeqFeature:
         to_stop: bool = False,
         cds: bool | None = None,
         gap: str | None = None,
+        apply_exceptions: bool = True,
     ) -> Seq: ...
 
     @overload
@@ -578,6 +640,7 @@ class SeqFeature:
         to_stop: bool = False,
         cds: bool | None = None,
         gap: str | None = None,
+        apply_exceptions: bool = True,
     ) -> "SeqRecord": ...
 
     def translate(
@@ -589,6 +652,7 @@ class SeqFeature:
         to_stop: bool = False,
         cds: bool | None = None,
         gap: str | None = None,
+        apply_exceptions: bool = True,
     ) -> "Seq | SeqRecord":
         """Get a translation of the feature's sequence.
 
@@ -617,6 +681,12 @@ class SeqFeature:
            uses python's 0-based numbering whereas the codon_start
            qualifier in files from NCBI use 1-based numbering.
            Will override a codon_start qualifier
+         - apply_exceptions - Should any transl_except qualifiers be applied?
+           Each gives the amino acid (or stop) at one codon which does not
+           follow the codon table. Defaults to True. Their positions are those
+           of the original record, and are not updated if you slice or reverse
+           complement a SeqRecord. One which does not match a codon of the
+           feature is ignored with a warning.
 
         >>> from Bio.Seq import Seq
         >>> from Bio.SeqFeature import SeqFeature, SimpleLocation
@@ -644,6 +714,18 @@ class SeqFeature:
         >>> f.qualifiers['codon_start'] = [2]
         >>> f.translate(seq, cds=False)
         Seq('VTLTDNVSD')
+
+        Here the first TGA codon is read as selenocysteine (U), while the
+        second is a stop codon. The codon table cannot say this, so GenBank
+        and EMBL files use a transl_except qualifier:
+
+        >>> seq = Seq("ATGTGAAAATGA")
+        >>> f = SeqFeature(SimpleLocation(0, 12, 1), type="CDS")
+        >>> f.qualifiers["transl_except"] = ["(pos:4..6,aa:Sec)"]
+        >>> f.translate(seq)
+        Seq('MUK')
+        >>> f.translate(seq, cds=False, apply_exceptions=False)
+        Seq('M*K*')
         """
         # see if this feature should be translated in a different
         # frame using the "codon_start" qualifier
@@ -667,13 +749,117 @@ class SeqFeature:
         if cds is None:
             cds = self.type == "CDS"
 
-        return feat_seq.translate(
+        residues: dict[int, str] = {}
+        if apply_exceptions and "transl_except" in self.qualifiers:
+            residues = self._get_transl_except(start_offset)
+        if residues:
+            nucleotides: Seq | MutableSeq
+            if isinstance(feat_seq, (Seq, MutableSeq)):
+                nucleotides = feat_seq
+            else:
+                nucleotides = feat_seq.seq
+            try:
+                edited = _apply_transl_except(
+                    str(nucleotides), residues, codon_table, cds
+                )
+            except UndefinedSequenceError:
+                residues = {}  # only the length of the protein is known
+            else:
+                if isinstance(feat_seq, (Seq, MutableSeq)):
+                    feat_seq = Seq(edited)
+                else:
+                    # The length may change, and translation drops these anyway
+                    feat_seq.letter_annotations = {}
+                    feat_seq.seq = Seq(edited)
+
+        protein = feat_seq.translate(
             table=codon_table,
             stop_symbol=stop_symbol,
             to_stop=to_stop,
             cds=cds,
             gap=gap,
         )
+        if residues:
+            if isinstance(protein, (Seq, MutableSeq)):
+                return Seq(self._set_residues(str(protein), residues, stop_symbol))
+            protein.seq = Seq(
+                self._set_residues(str(protein.seq), residues, stop_symbol)
+            )
+        return protein
+
+    @staticmethod
+    def _set_residues(protein: str, residues: dict[int, str], stop_symbol: str) -> str:
+        """Return the protein with the residues given by transl_except (PRIVATE)."""
+        letters = list(protein)
+        for index, residue in residues.items():
+            # The protein is shorter if translation ended at a stop codon
+            if index < len(letters):
+                letters[index] = stop_symbol if residue == "*" else residue
+        return "".join(letters)
+
+    def _get_transl_except(self, start_offset: int) -> dict[int, str]:
+        """Return the transl_except qualifiers as {codon index: residue} (PRIVATE).
+
+        The residue is a one letter code, with "*" for a stop codon. Codons are
+        counted from start_offset, in the order they are translated.
+        """
+        values = self.qualifiers["transl_except"]
+        if isinstance(values, str):
+            values = [values]
+        # Where each base of the parent is in the feature. A base can be there
+        # twice, as in the overlapping join of a -1 ribosomal frameshift.
+        indices: dict[tuple[str | None, int], list[int]] = {}
+        length = 0
+        for part in self.location.parts:
+            for position in part:
+                indices.setdefault((part.ref, position), []).append(length)
+                length += 1
+        residues = {}
+        for value in values:
+            match = _re_transl_except.match(value)
+            residue = match and _transl_except_residues.get(match.group(2).upper())
+            if not match or not residue:
+                warnings.warn(
+                    f"Ignoring transl_except qualifier {value!r}, as it could not"
+                    " be parsed",
+                    BiopythonParserWarning,
+                )
+                continue
+            try:
+                location = Location.fromstring(match.group(1))
+            except LocationParserError:
+                warnings.warn(
+                    f"Ignoring transl_except qualifier {value!r}, as its position"
+                    " could not be parsed",
+                    BiopythonParserWarning,
+                )
+                continue
+            bases = {(part.ref, base) for part in location.parts for base in part}
+            for start in sorted(i for base in bases for i in indices.get(base, ())):
+                codon, phase = divmod(start - start_offset, 3)
+                end = start + len(bases)
+                if (
+                    codon >= 0
+                    and phase == 0
+                    and all(
+                        any(i in indices.get(base, ()) for base in bases)
+                        for i in range(start, end)
+                    )
+                    and (
+                        len(bases) == 3
+                        # A stop codon completed by the poly(A) tail
+                        or (len(bases) < 3 and residue == "*" and end == length)
+                    )
+                ):
+                    residues[codon] = residue
+                    break
+            else:
+                warnings.warn(
+                    f"Ignoring transl_except qualifier {value!r}, as it does not"
+                    " match a codon of the feature",
+                    BiopythonWarning,
+                )
+        return residues
 
     def __bool__(self) -> bool:
         """Boolean value of an instance of this class (True).
