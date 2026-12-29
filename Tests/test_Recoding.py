@@ -417,7 +417,7 @@ class TraceTests(unittest.TestCase):
                         run.append(k + strand * len(run))
                     runs.append((n, run))
             spots = to_product(query, both)
-            self.assertEqual(len(spots), len(runs))
+            self.assertCountEqual([list(spot) for spot in spots], [r for _, r in runs])
             letters = str(query.extract("", references=sources))
             for (n, _), spot in zip(runs, spots):
                 self.assertIn((n, list(spot)), runs)
