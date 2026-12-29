@@ -259,7 +259,7 @@ class TestBinaryWriting(unittest.TestCase):
             self.assertEqual(count, 1)
 
     def test_multilevel_index(self):
-        """Five leaves with fanout two require two internal index levels."""
+        """Every record is found when the index needs several uneven levels."""
         starts = [0, 6, 12, 18, 24]
         for compress in (True, False):
             with self.subTest(compress=compress), tempfile.TemporaryFile() as out:
@@ -278,6 +278,9 @@ class TestBinaryWriting(unittest.TestCase):
                     # The interval crosses the boundary between the two subtrees.
                     hits = reader.search(self.target.id, 21, 25)
                     self.assertEqual([a.coordinates[0, 0] for a in hits], [18, 24])
+                    for start in starts:
+                        hits = reader.search(self.target.id, start, start + 1)
+                        self.assertEqual([a.coordinates[0, 0] for a in hits], [start])
 
     def test_block_size(self):
         """bigMaf passes blockSize on; one would never finish the index."""

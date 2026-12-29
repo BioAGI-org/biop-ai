@@ -228,6 +228,10 @@ with the same results.
 
 ``Bio.PDB.ResidueDepth.min_dist`` is faster, with the same results.
 
+Writing a bigBed, bigMaf or bigPsl file no longer fails when its search index
+needs several uneven levels, as with five records, ``blockSize=2`` and
+``itemsPerSlot=1``.
+
 17 December 2026: biop-ai 1.89
 ==============================
 
