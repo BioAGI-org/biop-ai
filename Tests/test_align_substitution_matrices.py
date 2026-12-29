@@ -602,6 +602,10 @@ class TestNumpyFunctions(unittest.TestCase):
                     result = function(array, keepdims=True)
                     self.assertIs(type(result), np.ndarray)
                     self.assertEqual(result.shape, array.shape)
+        for name in ("argmax", "argmin"):
+            with self.subTest(name=name):
+                out = substitution_matrices.Array("A", dims=2, dtype=np.intp)
+                self.assertIs(getattr(matrix, name)(out=out, keepdims=True), out)
         self.check_labelled(lambda m: np.sum(m, axis=0), matrix)
         self.check_labelled(lambda m: np.median(m, axis=0), matrix)
         self.check_labelled(lambda m: m / m.sum(axis=1, keepdims=True), matrix)

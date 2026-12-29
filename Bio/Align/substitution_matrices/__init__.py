@@ -87,7 +87,7 @@ def _wrap_method(name):
         result = method(self, *args, **kwargs)
         if self.alphabet is None:
             return result
-        if kwargs.get("keepdims"):
+        if kwargs.get("keepdims") and kwargs.get("out") is None:
             return _as_plain(result)
         return _drop_label(result)
 
