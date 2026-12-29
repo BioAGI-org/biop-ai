@@ -949,6 +949,44 @@ class TestAlign_no_alignments(unittest.TestCase):
                 Align.parse(BytesIO(bytes(bad)), "bigbed")
 
 
+class TestZoomIndex(unittest.TestCase):
+    def test_shared_summary_bounds(self):
+        """Each zoom index entry must cover all summaries in its data block."""
+        target = SeqRecord(Seq(None, length=1000), id="chr1")
+        query = SeqRecord(Seq(None, length=10), id="query")
+        records = (
+            Align.Alignment([target, query], np.array([[i, i + 10], [0, 10]]))
+            for i in range(0, 320, 20)
+        )
+        with tempfile.TemporaryFile() as stream:
+            Align.write(
+                records,
+                stream,
+                "bigbed",
+                targets=[target],
+                itemsPerSlot=4,
+                compress=False,
+            )
+            stream.seek(0)
+            data = stream.read()
+
+        # The first zoom header points to an R tree with a single leaf node.
+        (index,) = struct.unpack_from("=Q", data, 80)
+        leaf, count = struct.unpack_from("=BxH", data, index + 48)
+        self.assertEqual(leaf, 1)
+        self.assertGreater(count, 0)
+        for i in range(count):
+            start_chrom, start, end_chrom, end, offset, size = struct.unpack_from(
+                "=IIIIQQ", data, index + 52 + 32 * i
+            )
+            summaries = list(
+                struct.iter_unpack("=IIIIffff", data[offset : offset + size])
+            )
+            self.assertGreater(len(summaries), 1)
+            self.assertEqual((start_chrom, start), summaries[0][:2])
+            self.assertEqual((end_chrom, end), (summaries[-1][0], summaries[-1][2]))
+
+
 class TestAlign_no_zoom_levels(unittest.TestCase):
     """Searching a bigBed file without zoom levels."""
 

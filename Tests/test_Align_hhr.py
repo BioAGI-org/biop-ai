@@ -72,7 +72,6 @@ class _HhrTestMixin:
             self.assertIn("Confidence", alignment.column_annotations)
             for key in (
                 "Probab",
-                "E-value",
                 "Score",
                 "Identities",
                 "Similarity",
@@ -122,7 +121,9 @@ class _HhrTestMixin:
 
     def check_hit_content(self, alignment, hit):
         """Read the expected labels and tracks directly from this fixture hit."""
-        title, *lines = hit.splitlines()
+        title, summary, *lines = hit.splitlines()
+        evalue = re.search(r"\bE-value=(\S+)", summary)[1]
+        self.assertEqual(alignment.annotations["E-value"], float(evalue))
         name, description = title.rstrip().split(None, 1)
         self.assertEqual(alignment.target.annotations["hmm_name"], name)
         self.assertEqual(alignment.target.annotations["hmm_description"], description)
