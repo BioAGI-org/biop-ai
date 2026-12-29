@@ -55,11 +55,11 @@ def _nucleic_type(names):
     A hybrid chain is called whichever it has more standard nucleotides of,
     or DNA if there are as many of each. "T" is how files older than PDB format
     version 3 name thymidine. They name the other deoxynucleotides like RNA, so
-    any "T" makes the chain DNA. The names of modified nucleotides do not say
+    a chain with more "T" than "U" is DNA. The names of modified nucleotides do not say
     which sugar they have, so if there is nothing else, go by the bases: RNA
     if there is any uracil, else DNA.
     """
-    if "T" in names:
+    if names.count("T") > names.count("U"):
         return "DNA"
     dna = sum(name in _dna_names for name in names)
     rna = sum(name in _rna_names for name in names)
@@ -239,7 +239,9 @@ class PdbSeqresIterator(SequenceIterator):
 
         Each chain is read as a protein, DNA or RNA, whichever it has most
         residues of, and record.annotations["molecule_type"] says which. A
-        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides. If
+        every nucleotide is a modified one, the type is a guess: RNA if there
+        is any uracil, else DNA.
         Unrecognised residues become "X" in a protein, and "N" in DNA or RNA.
 
         See: http://www.wwpdb.org/documentation/format23/sect3.html
@@ -407,7 +409,10 @@ class PdbAtomIterator(SequenceIterator):
 
         In a protein, unrecognised residues and any nucleotides are left out.
         In a nucleic acid, unrecognised nucleotides are read as "N" if they are
-        bonded to a neighbour. Ligands and any amino acids are left out.
+        bonded to a neighbour. Ligands and any amino acids are left out. So is
+        a modified nucleotide with neither neighbour in the structure, as it
+        cannot be told from a ligand. If every nucleotide is a modified one,
+        the type is a guess: RNA if there is any uracil, else DNA.
 
         In addition to information from the PDB header (which is the same for
         all records), the following chain specific information is placed in the
@@ -523,7 +528,9 @@ class CifSeqresIterator(SequenceIterator):
 
         Each chain is read as a protein, DNA or RNA, whichever it has most
         residues of, and record.annotations["molecule_type"] says which. A
-        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides.
+        DNA/RNA hybrid is called DNA unless it has more RNA nucleotides. If
+        every nucleotide is a modified one, the type is a guess: RNA if there
+        is any uracil, else DNA.
         Unrecognised residues become "X" in a protein, and "N" in DNA or RNA.
 
         See:
@@ -706,7 +713,10 @@ class CifAtomIterator(SequenceIterator):
 
         In a protein, unrecognised residues and any nucleotides are left out.
         In a nucleic acid, unrecognised nucleotides are read as "N" if they are
-        bonded to a neighbour. Ligands and any amino acids are left out.
+        bonded to a neighbour. Ligands and any amino acids are left out. So is
+        a modified nucleotide with neither neighbour in the structure, as it
+        cannot be told from a ligand. If every nucleotide is a modified one,
+        the type is a guess: RNA if there is any uracil, else DNA.
 
         In addition to information from the PDB header (which is the same for
         all records), the following chain specific information is placed in the
