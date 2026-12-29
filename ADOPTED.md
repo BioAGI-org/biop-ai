@@ -103,6 +103,7 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+
 ### [#5477](https://github.com/biopython/biopython/pull/5477) — Amir Livneh (amirlivneh)
 
 A restriction site that spans the origin of a circular sequence left the list
@@ -112,7 +113,9 @@ The cuts are now sorted. The licence box is ticked.
 **Taken:** `f119b5bd7`, cherry-picked with `-x`.
 
 **Added by the fork:** four expectations in the fork's own tests held the
-unsorted order and are updated. The set of cut positions is unchanged.
+unsorted order and are updated. Each cut on a circle is now wrapped by itself,
+as the loop missed some for enzymes that cut twice, and cuts on a linear
+sequence are sorted too.
 
 **Left behind:** nothing. On circles shorter than an enzyme's reach (about 15
 bases) some cuts are still out of range, as before.

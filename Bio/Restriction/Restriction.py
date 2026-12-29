@@ -729,17 +729,13 @@ class AbstractCut(RestrictionType):
             hi = length if ovhg >= 0 else length + ovhg
             cls.results = [cut for cut in cls.results if lo < cut <= hi]
         else:
-            for index, location in enumerate(cls.results):
-                if location < 1:
-                    cls.results[index] += length
-                else:
-                    break
-            for index, location in enumerate(cls.results[::-1]):
-                if location > length:
-                    cls.results[-(index + 1)] -= length
-                else:
-                    break
-            cls.results.sort()
+            # Each cut is moved by itself, as an enzyme which cuts twice gives
+            # them out of order
+            cls.results = [
+                cut + length if cut < 1 else cut - length if cut > length else cut
+                for cut in cls.results
+            ]
+        cls.results.sort()
 
     @classmethod
     def all_suppliers(cls):
