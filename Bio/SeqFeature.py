@@ -1151,8 +1151,9 @@ class Location(ABC):
             strand = None
 
         # Determine if we have a simple location or a compound location
-        if text.startswith(("join(", "order(", "bond(")) and text[-1] != ")":
-            raise LocationParserError(f"closing bracket missing in '{text}'")
+        if text.startswith(("join(", "order(", "bond(")):
+            if text.count("(") != text.count(")"):
+                raise LocationParserError(f"unbalanced brackets in '{text}'")
         if text.startswith("join("):
             operator = "join"
             parts = _split(text[5:-1])[1::2]

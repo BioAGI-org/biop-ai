@@ -486,6 +486,19 @@ class TestSeqFeature(unittest.TestCase):
         with self.assertRaisesRegex(TranslationError, "before the end"):
             f.translate(Seq.Seq("ATGAAATGA"))
 
+    def test_location_with_missing_bracket(self):
+        """The last digit must not be taken for the missing bracket."""
+        for text in (
+            "join(4..60",
+            "join(complement(4..60)",
+            "order(1..3,5..60",
+            "bond(4,60",
+            "complement(join(1..3,5..60)",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(LocationParserError):
+                    Location.fromstring(text)
+
     def test_transl_except_ignored_with_warning(self):
         """Positions off the feature or its frame, and bad values, are ignored."""
         seq = Seq.Seq("ATGTGAAAATGA")
@@ -499,7 +512,6 @@ class TestSeqFeature(unittest.TestCase):
             "(pos:foo,aa:Sec)",
             "(pos:8..4,aa:Sec)",
             "(pos:complement(4..6,aa:Sec)",
-            "(pos:join(4..60,aa:Sec)",  # not 4..6
             "(pos:complement(4..6),aa:Sec)",  # on the other strand
             "(pos:join(4,4,5..6),aa:Sec)",
             "Sec",
