@@ -149,12 +149,16 @@ class GeneticCode:
             if not codon or set(codon) - set("ACGT"):
                 raise ValueError(f"Extra codon {codon!r} is not made of A, C, G and T")
             _check_residue(residue)
-        # Read-only, as it was checked above and is sorted here
-        self.extra = MappingProxyType(residues)
-        self._longest_first = sorted(self.extra, key=len, reverse=True)
+        self._extra = MappingProxyType(residues)
+        self._longest_first = sorted(residues, key=len, reverse=True)
         self._stop_codons = frozenset(table.stop_codons)
         # Some tables have codons that can be a stop codon or an amino acid
         self._dual_coding = {c for c in self._stop_codons if c in table.forward_table}
+
+    @property
+    def extra(self) -> Mapping[str, str]:
+        """The extra codons and their residues, in DNA letters. Read-only."""
+        return self._extra
 
     @classmethod
     def from_table(

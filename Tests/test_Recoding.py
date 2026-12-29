@@ -174,6 +174,8 @@ class DecodeTests(unittest.TestCase):
         code = GeneticCode.from_table(1, extra={"AGGA": "S"})
         with self.assertRaises(TypeError):
             code.extra["TGA"] = "W"
+        with self.assertRaises(AttributeError):
+            code.extra = {"TGA": "W"}
 
     def test_codon_that_can_be_a_stop_or_an_amino_acid(self):
         """In table 27 this is TGA, which can be tryptophan."""
