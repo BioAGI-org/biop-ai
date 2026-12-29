@@ -16,7 +16,9 @@ import support
 
 from Bio import BiopythonWarning
 from Bio import SeqIO
+from Bio.Data import IUPACData
 from Bio.Data.CodonTable import ambiguous_generic_by_id
+from Bio.Data.CodonTable import AmbiguousCodonTable
 from Bio.Data.CodonTable import CodonTable
 from Bio.Data.CodonTable import TranslationError
 from Bio.Data.IUPACData import ambiguous_dna_values
@@ -863,6 +865,53 @@ class StringMethodTests(unittest.TestCase):
         # Invalid codon still raises TranslationError
         with self.assertRaises(TranslationError):
             Seq("ATGTA?TTT").translate()
+
+    def test_translate_rejects_codons_not_of_three_letters(self):
+        """A codon which would never be used is an error, not a wrong protein."""
+        forward = special_table.forward_table
+        tables = {
+            "TCTA": CodonTable(
+                forward_table={**forward, "TCTA": "P"}, stop_codons=["TAG"]
+            ),
+            "CT": CodonTable(forward_table={**forward, "CT": "T"}, stop_codons=["TAG"]),
+            "TAGA": CodonTable(forward_table=forward, stop_codons=["TAG", "TAGA"]),
+            "ATGT": CodonTable(
+                forward_table=forward, start_codons=["ATGT"], stop_codons=["TAG"]
+            ),
+            "": CodonTable(forward_table=forward, stop_codons=["TAG", ""]),
+            "TA": AmbiguousCodonTable(
+                CodonTable(forward_table=forward, stop_codons=["TA"]),
+                IUPACData.ambiguous_dna_letters,
+                IUPACData.ambiguous_dna_values,
+                IUPACData.extended_protein_letters,
+                IUPACData.extended_protein_values,
+            ),
+        }
+        for codon, table in tables.items():
+            with self.subTest(codon=codon):
+                message = f"Codon '{codon}' in the codon table"
+                with self.assertRaisesRegex(ValueError, message):
+                    Seq("ATGTCTAAA").translate(table=table)
+                with self.assertRaisesRegex(ValueError, message):
+                    translate("ATGTCTAAA" * 20, table=table)
+
+    def test_translate_forward_table_which_cannot_be_listed(self):
+        """A custom forward table needs only to look codons up."""
+
+        class Wrapper:
+            def __init__(self, table):
+                self.table = table
+
+            def __contains__(self, codon):
+                return codon in self.table
+
+            def __getitem__(self, codon):
+                return self.table[codon]
+
+        table = CodonTable(
+            forward_table=Wrapper(special_table.forward_table), stop_codons=["TAG"]
+        )
+        self.assertEqual(Seq("ATGTCTAAATAG").translate(table=table), "MSK*")
 
     def test_translate_to_stop_at_any_codon(self):
         """Check to_stop stops at the first stop codon wherever it falls."""
