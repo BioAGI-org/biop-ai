@@ -698,10 +698,11 @@ def to_source(
      - location - a location in the product.
      - recipe - the location which makes the product when extracted. Its parts
        can be in any order, on either strand, and in several records, each named
-       by its ref.
+       by its ref. Each must be within its source, which is not checked.
 
     The result gives the same letters from the sources as location does from the
-    product. Here the product is three letters from the end of one record, and
+    product, if all are in DNA letters, as extract does not keep the U of RNA on
+    the reverse strand. A strand of None is taken as forward. Here the product is three letters from the end of one record, and
     then four from the reverse strand of another:
 
     >>> from Bio.Recoding import to_source

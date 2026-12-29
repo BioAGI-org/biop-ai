@@ -417,6 +417,17 @@ class TraceTests(unittest.TestCase):
         places = to_product(piece, recipe)
         self.assertEqual([(p.start, p.end) for p in places], [(0, 4), (4, 8)])
 
+    def test_order_of_places(self):
+        """Places are in the order of the location, not of the product."""
+        recipe = CompoundLocation([SimpleLocation(4, 6, 1), SimpleLocation(1, 3, 1)])
+        for strand, expected in (
+            (1, ["[2:4](+)", "[0:2](+)"]),
+            (-1, ["[0:2](-)", "[2:4](-)"]),
+        ):
+            with self.subTest(strand=strand):
+                places = to_product(SimpleLocation(0, 6, strand), recipe)
+                self.assertEqual([str(place) for place in places], expected)
+
     def test_not_in_the_product(self):
         recipe = SimpleLocation(5, 10, 1, ref="A")
         for start, end in ((0, 6), (5, 8), (2, 2)):
