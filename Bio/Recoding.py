@@ -47,6 +47,7 @@ This module is experimental, so it may change without a deprecation period.
 """
 
 import heapq
+import random
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -55,8 +56,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from itertools import count
+from itertools import islice
 from string import ascii_letters
 from types import MappingProxyType
+from typing import Any
 from typing import NamedTuple
 from typing import TYPE_CHECKING
 
@@ -407,7 +410,8 @@ class GeneticCode:
         self,
         sequence: str | Seq | MutableSeq,
         protein: str | Seq | MutableSeq,
-        jumps: Mapping[int, float] | None = None,
+        jumps: Iterable[int] = (),
+        jump_score: float = -47,
         extra_score: float = 0,
         substitution_matrix: "str | Array" = "BLASTP",
         open_gap_score: float = -12,
@@ -418,12 +422,19 @@ class GeneticCode:
         Arguments:
          - sequence - the DNA or RNA of one complete gene, as for find_readings.
          - protein - a related protein, such as the same one in another species.
-         - jumps - which jumps to try between any two codons, as a dictionary of
-           lengths to scores. For example, {1: -20, -1: -20} tries +1 and -1
-           frameshifts everywhere. By default none are tried. The codon after a
-           jump back must end further on than the one before it.
+         - jumps - the lengths of jumps to try between any two codons. For
+           example, (1, -1) tries +1 and -1 frameshifts everywhere. By default
+           none are tried. The codon after a jump back must end further on than
+           the one before it.
+         - jump_score - a score to add for each jump. The default is for an
+           event at one codon in 3 million. This is how often genes with a
+           programmed frameshift are annotated in ten genomes from E. coli to
+           human, leaving out transposons.
          - extra_score - a score to add for each extra codon used. Make it
            negative to use them only if they improve the alignment that much.
+           For an event with a chance of p at each such codon, use about
+           log(p) / 0.32. In E. coli, 1 in 400 TGA codons at the end of a gene or
+           in one is selenocysteine, which gives -19.
          - substitution_matrix - a name for Bio.Align.substitution_matrices.load
            or an Array. The default, which BLAST uses, scores selenocysteine
            as cysteine. Residues that are not in the matrix are scored as X.
@@ -440,7 +451,7 @@ class GeneticCode:
 
         >>> from Bio.Recoding import GeneticCode
         >>> ranked = GeneticCode(1).rank_readings(
-        ...     "ATGTGGTGCTCCTGATGCCCCGCACCCATAA", "MWCSDAPHP", jumps={1: -20, -1: -20}
+        ...     "ATGTGGTGCTCCTGATGCCCCGCACCCATAA", "MWCSDAPHP", jumps=(1, -1)
         ... )
         >>> score, reading = next(ranked)
         >>> reading.protein
@@ -450,7 +461,7 @@ class GeneticCode:
         to the first, the protein does not say which is right. A frameshift can often
         be moved a codon or two with little change, for example. And the first
         reading is the best even if the proteins are not related, so compare
-        the score to that of an ordinary reading, or of a shuffled protein.
+        the score to those from shuffled_scores.
 
         To find the first reading, time and memory grow with the length of the
         sequence times that of the protein. With both frameshifts, a gene of
@@ -460,29 +471,36 @@ class GeneticCode:
         import numpy as np
 
         letters = _normalise(str(sequence))
-        jumps = dict(jumps or {})
+        jumps = set(jumps)
         if 0 in jumps:
             raise ValueError("A jump cannot have a length of zero")
         choices = self._list_choices(letters)
         # The codons that could be read next from each position, with a score
         steps: list[list[tuple[Codon, float]]] = []
+        reachable = {0}
         for position in range(len(letters)):
+            if position not in reachable:
+                steps.append([])
+                continue
             here = [(codon, extra_score * extra) for codon, extra in choices[position]]
             if position:
-                for length, score in jumps.items():
+                for length in jumps:
                     if 0 <= position + length < len(letters):
                         here += [
-                            (codon, score + extra_score * extra)
+                            (codon, jump_score + extra_score * extra)
                             for codon, extra in choices[position + length]
                             # A jump back must not go on for ever
                             if codon.end > position
                         ]
             steps.append(here)
+            reachable.update(codon.end for codon, _ in here)
         protein = str(protein).upper().removesuffix("*")
-        if not protein or "*" in protein:
-            raise ValueError("The protein is empty, or has a stop codon in it")
-        if not np.isfinite(extend_gap_score):
-            raise ValueError("extend_gap_score must be a finite number")
+        if not protein or set(protein) - set(ascii_letters):
+            raise ValueError("The protein is empty, or has characters but letters")
+        if not np.isfinite(
+            [jump_score, extra_score, open_gap_score, extend_gap_score]
+        ).all():
+            raise ValueError("The scores must be finite numbers")
         score_residue = _load_scores(protein, substitution_matrix)
         size = len(protein) + 1
         ramp = extend_gap_score * np.arange(size)
@@ -576,6 +594,44 @@ class GeneticCode:
                             new_gap,
                         ),
                     )
+
+    def shuffled_scores(
+        self,
+        sequence: str | Seq | MutableSeq,
+        protein: str | Seq | MutableSeq,
+        count: int = 100,
+        seed: int | None = None,
+        **options: Any,
+    ) -> list[float]:
+        """Return the best score for each of many shuffled copies of a protein.
+
+        Arguments:
+         - sequence, protein - as for rank_readings.
+         - count - how many shuffled copies to try.
+         - seed - a number, to get the same shuffled copies each time.
+         - options - any others of rank_readings. Use the same ones.
+
+        The shuffled proteins have the right residues in the wrong order, so
+        they show what score the gene can get by chance, given all the ways there
+        are to read it. If the related protein does no better than some of these,
+        it is no evidence for the reading.
+
+        >>> from Bio.Recoding import GeneticCode
+        >>> code = GeneticCode(1)
+        >>> gene, protein = "ATGTGGTGCTCCTGATGCCCCGCACCCATAA", "MWCSDAPHP"
+        >>> score, reading = next(code.rank_readings(gene, protein, jumps=(1, -1)))
+        >>> chance = code.shuffled_scores(gene, protein, seed=1, jumps=(1, -1))
+        >>> len(chance), score > max(chance)
+        (100, True)
+        """
+        rng = random.Random(seed)
+        residues = list(str(protein).upper().removesuffix("*"))
+        scores = []
+        for _ in range(count):
+            rng.shuffle(residues)
+            ranked = self.rank_readings(sequence, "".join(residues), **options)
+            scores += [score for score, _ in islice(ranked, 1)]
+        return scores
 
     def _list_choices(self, letters: str) -> list[list[tuple[Codon, bool]]]:
         """List the codons that could be read at each position (PRIVATE).

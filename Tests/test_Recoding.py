@@ -14,6 +14,8 @@ import support
 from Bio import BiopythonExperimentalWarning
 from Bio import BiopythonWarning
 from Bio import SeqIO
+from Bio.Align import PairwiseAligner
+from Bio.Align.substitution_matrices import Array
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
 
@@ -311,10 +313,6 @@ class RankReadingsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            from Bio.Align import PairwiseAligner
-        except ImportError:
-            raise unittest.SkipTest("This needs NumPy") from None
         cls.aligner = PairwiseAligner(scoring="blastp")
         path = support.DATA / "GenBank" / "recoded_genes.gb"
         record = next(SeqIO.parse(path, "genbank"))
@@ -322,15 +320,15 @@ class RankReadingsTests(unittest.TestCase):
         cls.published = record.features[0].qualifiers["translation"][0]
 
     def brute_force(self, code, sequence, jumps):
-        """Return the score for every reading, with and without jumps."""
+        """Return the number of jumps in every reading."""
         found = {}
 
-        def extend(position, codons, bonus):
+        def extend(position, codons, count):
             if codons and codons[-1].residue == "*":
                 if position == len(sequence):
-                    found[tuple(codons)] = bonus
+                    found[tuple(codons)] = count
                 return
-            for length, score in {0: 0, **(jumps if codons else {})}.items():
+            for length in (0, *(jumps if codons else ())):
                 start = position + length
                 if not 0 <= start < len(sequence):
                     continue
@@ -349,19 +347,25 @@ class RankReadingsTests(unittest.TestCase):
                     if residue == "*" and end != len(sequence):
                         continue
                     codon = Codon(start, end, residue)
-                    extend(end, [*codons, codon], bonus + score)
+                    extend(end, [*codons, codon], count + (length != 0))
 
         extend(0, [], 0)
         return found
 
     def check(self, code, sequence, protein, jumps):
         expected = {
-            codons: bonus
+            codons: -5 * count
+            - 3
+            * sum(
+                code.extra.get(sequence[c.start : c.end]) == c.residue for c in codons
+            )
             + self.aligner.score("".join(c.residue for c in codons[:-1]), protein)
-            for codons, bonus in self.brute_force(code, sequence, jumps).items()
+            for codons, count in self.brute_force(code, sequence, jumps).items()
             if len(codons) > 1
         }
-        ranked = list(code.rank_readings(sequence, protein, jumps))
+        ranked = list(
+            code.rank_readings(sequence, protein, jumps, jump_score=-5, extra_score=-3)
+        )
         scores = [score for score, _ in ranked]
         self.assertEqual(scores, sorted(scores, reverse=True))
         self.assertEqual({r.codons: score for score, r in ranked}, expected)
@@ -375,9 +379,9 @@ class RankReadingsTests(unittest.TestCase):
         for extra in ({"AGGA": "S"}, {"CT": "T"}, {"AGGA": "S", "TGG": "Q"}):
             code = GeneticCode(1, extra)
             for jumps, length in (
-                ({}, 10),
-                ({1: -4, -1: -7}, 3),
-                ({5: -3, -2: -4}, 3),
+                ((), 10),
+                ((1, -1), 3),
+                ((5, -2), 3),
             ):
                 count = 0
                 for _ in range(30):
@@ -389,7 +393,7 @@ class RankReadingsTests(unittest.TestCase):
     def test_find_real_frameshift(self):
         """The fly protein, 29% identical, shows where the human ribosome slips."""
         ranked = GeneticCode(1).rank_readings(
-            self.antizyme, self.fly_antizyme, jumps={1: -20, -1: -20}
+            self.antizyme, self.fly_antizyme, jumps=(1, -1)
         )
         first, second = itertools.islice(ranked, 2)
         self.assertEqual(first.reading.jumps, (Jump(204, 205),))
@@ -413,6 +417,18 @@ class RankReadingsTests(unittest.TestCase):
                 ranked = code.rank_readings("ATGAGGAAATAA", "MSK", extra_score=score)
                 self.assertEqual(next(ranked).reading.protein, protein + "*")
 
+    def test_shuffled_scores(self):
+        """Fly antizyme scores far better than its shuffled copies."""
+        code = GeneticCode(1)
+        args = (self.antizyme, self.fly_antizyme)
+        first = next(code.rank_readings(*args, jumps=(1, -1)))
+        chance = code.shuffled_scores(*args, count=20, seed=1, jumps=(1, -1))
+        self.assertEqual(len(chance), 20)
+        self.assertGreater(first.score, max(chance) + 50)
+        again = code.shuffled_scores(*args, count=20, seed=1, jumps=(1, -1))
+        self.assertEqual(again, chance)
+        self.assertEqual(code.shuffled_scores(*args, count=5), [])  # no reading
+
     def test_selenocysteine_is_scored_as_cysteine(self):
         code = GeneticCode(1, extra={"TGA": "U"})
         for protein in ("MCK", "MUK", "muk*"):
@@ -424,15 +440,14 @@ class RankReadingsTests(unittest.TestCase):
     def test_unused_short_codon(self):
         """It does not stop a jump back before a longer codon."""
         code = GeneticCode(1, extra={"C": "A"})
-        first = next(code.rank_readings("ATGTTTAA", "MF", jumps={-1: -20}))
+        first = next(code.rank_readings("ATGTTTAA", "MF", jumps=(-1,)))
         self.assertEqual(first.reading.protein, "MF*")
         self.assertEqual(first.reading.jumps, (Jump(6, 5),))
 
     def test_substitution_matrix(self):
         """This matrix has no J or U, which only matters if they are used."""
-        from Bio.Align.substitution_matrices import Array
-
-        code = GeneticCode(1, extra={"GTA": "U"})  # not in a complete reading
+        # Neither of these is in a complete reading
+        code = GeneticCode(1, extra={"GTA": "U", "TG": "U"})
         (ranked,) = code.rank_readings("ATGTAA", "M", substitution_matrix="DAYHOFF")
         self.assertAlmostEqual(ranked.score, 0.6)
         matrix = Array(("AA", "M", "C"), dims=2)
@@ -443,9 +458,11 @@ class RankReadingsTests(unittest.TestCase):
     def test_bad_arguments(self):
         code = GeneticCode(1)
         for protein, jumps in (
-            ("", {}),
-            ("M*K", {}),
-            ("MK", {0: -5}),
+            ("", ()),
+            ("M*K", ()),
+            ("M-K", ()),
+            (">id\nMK", ()),
+            ("MK", (0,)),
         ):
             with self.subTest(protein=protein, jumps=jumps):
                 with self.assertRaises(ValueError):
