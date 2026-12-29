@@ -8,6 +8,7 @@
 import os
 import re
 import unittest
+from copy import deepcopy
 
 import support
 from memory_growth import requires_growth_measurement
@@ -185,6 +186,18 @@ TTT	0.886
         cai = CodonAdaptationIndex(["ATGGCATAA"])
         optimized = cai.optimize("AUGGCNUAA", seq_type="RNA", strict=False)
         self.assertEqual(optimized, Seq("ATGGCATAA"))
+
+    def test_codon_optimization_after_copying_the_index(self):
+        """A copy has its own table, and still accepts ambiguity codes."""
+        cai = deepcopy(CodonAdaptationIndex(["ATGGCATAA"]))
+        self.assertEqual(cai.optimize("ATGGCNTAA", strict=False), "ATGGCATAA")
+
+    def test_codon_optimization_with_edited_table(self):
+        """The table of the index is used, not a built-in one with its number."""
+        table = deepcopy(unambiguous_dna_by_id[1])
+        table.forward_table["AAA"] = "N"
+        cai = CodonAdaptationIndex(["AAAAAG"], table=table)
+        self.assertEqual(cai.optimize("AAA", strict=False), "AAA")
 
     def test_codon_optimization_with_ambiguous_alternative_codon(self):
         """Accept degenerate codons with an alternative genetic code too."""
