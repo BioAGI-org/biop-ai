@@ -79,6 +79,7 @@ a ``ValueError`` when the header gives a zero or negative number of sequences
 or columns. It used to drop the data without an error when the number of
 sequences was not positive, and ignore a number of columns that was not
 positive. The other PHYLIP parsers in ``Bio.AlignIO`` already did this.
+
 ``Bio.Align.substitution_matrices.Array`` accepts an ``alphabet`` together with
 a dictionary, which sets the letters and their order. A one-dimensional array
 can now be made from a dictionary with single letters or 1-tuples as keys,
