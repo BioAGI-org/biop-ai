@@ -1,0 +1,305 @@
+# This file is part of the Biopython distribution and governed by your
+# choice of the "Biopython License Agreement" or the "BSD 3-Clause License".
+# Please see the LICENSE file that should have been included as part of this
+# package.
+"""Tests for Bio.Recoding."""
+
+import itertools
+import random
+import unittest
+import warnings
+
+import support
+
+from Bio import BiopythonExperimentalWarning
+from Bio import BiopythonWarning
+from Bio import SeqIO
+from Bio.Data import CodonTable
+from Bio.Seq import Seq
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", BiopythonExperimentalWarning)
+    from Bio.Recoding import Codon
+    from Bio.Recoding import GeneticCode
+    from Bio.Recoding import Jump
+    from Bio.Recoding import Recode
+
+
+class RealGenes(unittest.TestCase):
+    """Genes which need recoding, checked against the published proteins."""
+
+    @classmethod
+    def setUpClass(cls):
+        path = support.DATA / "GenBank" / "recoded_genes.gb"
+        cls.genes = {}
+        for record in SeqIO.parse(path, "genbank"):
+            (cds,) = record.features
+            cls.genes[cds.qualifiers["gene"][0]] = (
+                record.seq,
+                cds.qualifiers["translation"][0],
+            )
+
+    def test_jumps(self):
+        for gene, table, jump in (
+            ("OAZ1", 1, Jump(204, 205)),  # human antizyme, +1 frameshift
+            ("prfB", 11, Jump(75, 76)),  # E. coli release factor 2, +1
+            ("dnaX", 11, Jump(1284, 1283)),  # E. coli DNA polymerase III, -1
+            ("60", 11, Jump(138, 188)),  # phage T4 topoisomerase, skips 50 bases
+        ):
+            with self.subTest(gene=gene):
+                sequence, protein = self.genes[gene]
+                code = GeneticCode(table)
+                self.assertEqual(
+                    code.decode(sequence, [jump], to_stop=True).protein, protein
+                )
+                with warnings.catch_warnings():
+                    # In dnaX the normal frame has no stop codon in this record
+                    warnings.simplefilter("ignore", BiopythonWarning)
+                    plain = code.decode(sequence, to_stop=True).protein
+                self.assertNotEqual(plain, protein)
+
+    def test_frameshift_found_as_a_four_base_codon(self):
+        """Of five places where TCCT could be read, only the real one fits."""
+        sequence, protein = self.genes["OAZ1"]
+        self.assertEqual(sequence.count("TCCT"), 5)
+        code = GeneticCode(1, extra={"TCCT": "S"})
+        (reading,) = code.find_readings(sequence)
+        self.assertEqual(reading.protein, protein + "*")
+        self.assertIn(Codon(201, 205, "S"), reading.codons)
+
+
+class DecodeTests(unittest.TestCase):
+    def test_same_as_translate(self):
+        """With no extra codons or events this is the usual translation."""
+        rng = random.Random(0)
+        for table in CodonTable.unambiguous_dna_by_id:
+            code = GeneticCode(table)
+            for letters in ("ACGT", "ACGU", "acgt", "ACGTN", "ACGTRYSWKMBDHVN"):
+                with self.subTest(table=table, letters=letters):
+                    sequence = Seq("".join(rng.choices(letters, k=600)))
+                    with warnings.catch_warnings():
+                        # Tables where a codon is both a stop and an amino acid
+                        warnings.simplefilter("ignore", BiopythonWarning)
+                        expected = sequence.translate(table=table)
+                        actual = code.decode(sequence).protein
+                    self.assertEqual(actual, expected)
+
+    def test_extra_codons(self):
+        for extra, sequence, protein in (
+            ({"AGGA": "S"}, "ATGAGGAAAATAA", "MSK*"),
+            ({"AGGA": "S"}, "ATGAGGCAATAA", "MRQ*"),  # AGG but not AGGA
+            ({"AGGA": "S"}, "ATGAGG", "MR"),  # too few letters are left
+            ({"CT": "T"}, "ATGCTAAATAA", "MTK*"),  # wins over CTA in the table
+            ({"CT": "T", "CTAA": "P"}, "ATGCTAAATCTTAA", "MPIL"),
+            ({"TGA": "W"}, "ATGTGATAA", "MW*"),
+            ({"AAAA": "*"}, "ATGAAAA", "M*"),
+            ({"agga": "S"}, "augAGGAuaa", "MS*"),
+            ({"AGGU": "S"}, "ATGAGGTTAA", "MS*"),
+        ):
+            with self.subTest(extra=extra, sequence=sequence):
+                if protein == "MPIL":
+                    with self.assertWarnsRegex(BiopythonWarning, "last 1 letters"):
+                        reading = GeneticCode(1, extra).decode(sequence)
+                else:
+                    reading = GeneticCode(1, extra).decode(sequence)
+                self.assertEqual(reading.protein, protein)
+
+    def test_ambiguous_letter_in_an_extra_codon(self):
+        """The length of the codon is not known, so nor is the frame after it."""
+        code = GeneticCode(1, extra={"AGGA": "S"})
+        with self.assertRaisesRegex(CodonTable.TranslationError, "Cannot tell"):
+            code.decode("ATGAGGNAATAA")
+        self.assertEqual(code.decode("ATGAGGYAATAA").protein, "MRX*")
+
+    def test_events(self):
+        code = GeneticCode(1, extra={"AGGA": "S"})
+        for events, sequence, protein in (
+            ([Recode(3, 6, "U")], "ATGTGATGA", "MU*"),  # only the first TGA
+            ([Recode(3, 6, "R")], "ATGAGGAAATAA", "MRK*"),  # not AGGA
+            ([Recode(6, 7, "*")], "ATGAAAT", "MK*"),  # completed by poly(A)
+            ([Jump(3, 4)], "ATGCAAATAA", "MK*"),
+            ([Jump(6, 5)], "ATGAAATGA", "MKM"),
+            ([Jump(0, 2)], "CCATGTAA", "M*"),
+            ([Jump(3, 0)], "ATGTAA", "MM*"),  # happens once
+            ([Jump(3, 4), Recode(4, 7, "U")], "ATGCTGATAA", "MU*"),
+        ):
+            with self.subTest(events=events):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", BiopythonWarning)
+                    self.assertEqual(code.decode(sequence, events).protein, protein)
+
+    def test_bad_events(self):
+        code = GeneticCode(1)
+        for events, message in (
+            ([Recode(4, 7, "U")], "was not used"),  # in another frame
+            ([Jump(4, 5)], "was not used"),
+            ([Recode(3, 3, "U")], "does not fit"),
+            ([Recode(9, 12, "U")], "does not fit"),
+            ([Jump(-1, 3)], "does not fit"),
+            ([Jump(3, 10)], "does not fit"),
+            ([Jump(3, 4), Jump(3, 5)], "same place"),
+            ([Recode(3, 6, "Sec")], "not one letter"),
+            ([Recode(3, 6, "\u00e9")], "not one letter"),
+            ([Jump(3, 4)] * 2, "same place"),
+            ([Recode(3, 6, "U")] * 2, "same place"),
+        ):
+            with self.subTest(events=events):
+                with self.assertRaisesRegex(ValueError, message):
+                    code.decode("ATGTGATAA", events)
+        with self.assertRaisesRegex(TypeError, "Expected a Recode or Jump"):
+            code.decode("ATGTGATAA", [Codon(3, 6, "U")])
+        with self.assertRaisesRegex(ValueError, "was not used"):
+            code.decode("ATGTAATGA", [Recode(6, 9, "U")], to_stop=True)
+
+    def test_bad_input(self):
+        for extra in (
+            {"": "S"},
+            {"AGN": "S"},
+            {"AGGA": "Ser"},
+            {"AGGA": ""},
+            {"TGA": "U", "UGA": "W"},
+        ):
+            with self.subTest(extra=extra):
+                with self.assertRaises(ValueError):
+                    GeneticCode(1, extra)
+        with self.assertRaisesRegex(CodonTable.TranslationError, "invalid"):
+            GeneticCode(1).decode("ATGA?ATAA")
+
+    def test_codons_cover_the_sequence(self):
+        code = GeneticCode(1, extra={"AGGA": "S"})
+        self.assertEqual(
+            code.decode("ATGAGGATAA").codons,
+            (Codon(0, 3, "M"), Codon(3, 7, "S"), Codon(7, 10, "*")),
+        )
+
+    def test_extra_is_read_only(self):
+        code = GeneticCode(1, extra={"AGGA": "S"})
+        with self.assertRaises(TypeError):
+            code.extra["TGA"] = "W"
+        with self.assertRaises(AttributeError):
+            code.extra = {"TGA": "W"}
+
+    def test_codon_that_can_be_a_stop_or_an_amino_acid(self):
+        """In table 27 this is TGA, which can be tryptophan."""
+        code = GeneticCode(27)
+        with self.assertWarnsRegex(BiopythonWarning, "'TGA' at position 3"):
+            self.assertEqual(code.decode("ATGTGA").protein, "MW")
+        with self.assertRaisesRegex(CodonTable.TranslationError, "stop codon or an"):
+            code.decode("ATGTGA", to_stop=True)
+        with self.assertRaisesRegex(CodonTable.TranslationError, "'TGR'"):
+            code.decode("ATGTGR", to_stop=True)
+        self.assertEqual(code.decode("ATGNNN", to_stop=True).protein, "MX")
+        events = [Recode(3, 6, "*")]
+        self.assertEqual(code.decode("ATGTGA", events, to_stop=True).protein, "M")
+        (reading,) = code.find_readings("ATGTGATGA")
+        self.assertEqual(reading.protein, "MW*")
+        self.assertEqual(code.count_readings("ATGTGATGA"), 1)
+
+    def test_to_stop(self):
+        code = GeneticCode(1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(code.decode("ATGTAACC", to_stop=True).protein, "M")
+
+
+class FindReadingsTests(unittest.TestCase):
+    def brute_force(self, code, sequence):
+        """Read a sequence with every combination of choices."""
+        found = []
+
+        def extend(position, codons):
+            if position == len(sequence):
+                protein = "".join(codon.residue for codon in codons)
+                if protein.find("*") == len(protein) - 1:
+                    found.append(tuple(codons))
+                return
+            choices = {
+                (len(codon), residue)
+                for codon, residue in code.extra.items()
+                if sequence.startswith(codon, position)
+            }
+            triplet = sequence[position : position + 3]
+            if len(triplet) == 3:
+                choices.add((3, str(Seq(triplet).translate())))
+            for length, residue in choices:
+                end = position + length
+                extend(end, [*codons, Codon(position, end, residue)])
+
+        extend(0, [])
+        return found
+
+    def is_extra(self, letters, codon):
+        """Check if the standard codon table does not give this residue."""
+        return len(letters) != 3 or Seq(letters).translate() != codon.residue
+
+    def test_extra_meaning_for_a_codon_in_the_table(self):
+        """Both meanings are tried, wherever the codon is."""
+        code = GeneticCode(1, extra={"TGA": "U"})
+        (reading,) = code.find_readings("ATGTGATGA")
+        self.assertEqual(reading.protein, "MU*")
+        code = GeneticCode(1, extra={"AGG": "S"})
+        proteins = [str(r.protein) for r in code.find_readings("ATGAGGTAA")]
+        self.assertEqual(proteins, ["MR*", "MS*"])
+        self.assertEqual(code.count_readings("ATGAGGTAA"), 2)
+        # If they are the same there is only one reading
+        code = GeneticCode(1, extra={"AGG": "R"})
+        self.assertEqual(code.count_readings("ATGAGGTAA"), 1)
+        # and it does not count as using an extra codon
+        code = GeneticCode(1, extra={"AAA": "K", "ACA": "T", "AAAACA": "Q"})
+        proteins = [str(r.protein) for r in code.find_readings("AAAACATAA")]
+        self.assertEqual(proteins, ["KT*", "Q*"])
+
+    def test_against_brute_force(self):
+        rng = random.Random(1)
+        several = 0
+        for extra in (
+            {"AGGA": "S"},
+            {"CT": "T"},
+            {"AGGA": "S", "CT": "T", "TAA": "Q", "ACCCA": "*"},
+        ):
+            code = GeneticCode(1, extra)
+            for _ in range(200):
+                parts = ["AGGA", "CT", "GCA", "ACC", "TGA", "TAA", "G", "C"]
+                sequence = "".join(rng.choices(parts, k=9)) + "TGA"
+                expected = self.brute_force(code, sequence)
+                readings = [r.codons for r in code.find_readings(sequence)]
+                self.assertEqual(len(readings), len(set(readings)))
+                self.assertEqual(set(readings), set(expected))
+                self.assertEqual(code.count_readings(sequence), len(expected))
+                used = [
+                    sum(self.is_extra(sequence[c.start : c.end], c) for c in codons)
+                    for codons in readings
+                ]
+                self.assertEqual(used, sorted(used))
+                several += len(expected) > 1
+        self.assertGreater(several, 20)
+
+    def test_no_reading(self):
+        code = GeneticCode(1, extra={"AGGA": "S"})
+        for sequence in ("", "ATG", "ATGTAATAA", "ATGCTAA"):
+            with self.subTest(sequence=sequence):
+                self.assertEqual(list(code.find_readings(sequence)), [])
+                self.assertEqual(code.count_readings(sequence), 0)
+
+    def test_ambiguous_letters(self):
+        code = GeneticCode(1, extra={"TAA": "Q", "TAG": "Q"})
+        for sequence in ("ATGTAR", "ATGTANTGA"):
+            with self.subTest(sequence=sequence):
+                with self.assertRaisesRegex(CodonTable.TranslationError, "search"):
+                    list(code.find_readings(sequence))
+                with self.assertRaisesRegex(CodonTable.TranslationError, "search"):
+                    code.count_readings(sequence)
+
+    def test_many_readings(self):
+        """The first few come quickly, however many there are."""
+        code = GeneticCode(1, extra={"AGGAGG": "S"})
+        sequence = "ATG" + "AGGAGGCCC" * 300 + "TAA"
+        self.assertEqual(code.count_readings(sequence), 2**300)
+        first, second = itertools.islice(code.find_readings(sequence), 2)
+        self.assertEqual(first.protein, "M" + "RRP" * 300 + "*")
+        self.assertEqual(second.protein.count("S"), 1)
+
+
+if __name__ == "__main__":
+    runner = unittest.TextTestRunner(verbosity=2)
+    unittest.main(testRunner=runner)

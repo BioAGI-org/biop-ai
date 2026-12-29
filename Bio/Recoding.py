@@ -1,0 +1,420 @@
+# Copyright 2026 by Dan Bolser.  All rights reserved.
+#
+# This file is part of the Biopython distribution and governed by your
+# choice of the "Biopython License Agreement" or the "BSD 3-Clause License".
+# Please see the LICENSE file that should have been included as part of this
+# package.
+"""Translate genes that a table of three-letter codons cannot describe.
+
+The translate method of a Seq object reads three letters at a time, and gives
+each codon one meaning. Some genes need more than that:
+
+ - codons of two or four letters, read by unusual or engineered tRNAs
+ - one codon with its own meaning at one place, such as selenocysteine at TGA
+ - ribosomes that slip by a letter (a programmed frameshift) or skip many
+
+This module reads such genes when you know the rules, and records which letters
+gave each residue:
+
+>>> from Bio.Recoding import GeneticCode, Jump, Recode
+>>> code = GeneticCode(1, extra={"AGGA": "S"})
+>>> reading = code.decode("ATGAGGAAAATAA")
+>>> reading.protein
+Seq('MSK*')
+>>> reading.codons[1]
+Codon(start=3, end=7, residue='S')
+
+Exceptions at one place are given as events. Positions count from zero, as in
+Python slices. Here the second codon is selenocysteine, and then the ribosome
+slips forward over one letter:
+
+>>> code = GeneticCode(1)
+>>> code.decode("ATGTGACAAATAA", [Recode(3, 6, "U"), Jump(6, 7)]).protein
+Seq('MUK*')
+
+If you know the code but not where its extra codons are used, find_readings
+looks for every way to read the sequence as one complete gene. In this one the
+AGGA must be read as four letters, or the reader misses the stop codon:
+
+>>> code = GeneticCode(1, extra={"AGGA": "S"})
+>>> [str(reading.protein) for reading in code.find_readings("ATGAGGACTAAACTAA")]
+['MSLN*']
+
+This module is experimental, so it may change without a deprecation period.
+"""
+
+import heapq
+import warnings
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Mapping
+from dataclasses import dataclass
+from itertools import count
+from string import ascii_letters
+from types import MappingProxyType
+from typing import NamedTuple
+
+from Bio import BiopythonExperimentalWarning
+from Bio import BiopythonWarning
+from Bio.Data import CodonTable
+from Bio.Data import IUPACData
+from Bio.Seq import MutableSeq
+from Bio.Seq import Seq
+
+warnings.warn(
+    "Bio.Recoding is an experimental module which may undergo significant changes"
+    " prior to its future official release.",
+    BiopythonExperimentalWarning,
+)
+
+
+class Codon(NamedTuple):
+    """The letters from start to end of a sequence, read as one residue."""
+
+    start: int
+    end: int
+    residue: str
+
+
+class Recode(NamedTuple):
+    """Read the letters from start to end as this residue ("*" for a stop)."""
+
+    start: int
+    end: int
+    residue: str
+
+
+class Jump(NamedTuple):
+    """On reaching start, carry on reading from end.
+
+    This is a +1 frameshift if end is start + 1, a -1 frameshift if it is
+    start - 1, and a bypass if it is further on. It happens once.
+    """
+
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One way to read a sequence, as the codons in the order they are read."""
+
+    codons: tuple[Codon, ...]
+
+    @property
+    def protein(self) -> Seq:
+        """The protein sequence, with "*" for a stop codon."""
+        return Seq("".join(codon.residue for codon in self.codons))
+
+
+def _normalise(sequence: str) -> str:
+    """Return a sequence in upper case DNA letters (PRIVATE)."""
+    return sequence.upper().replace("U", "T")
+
+
+def _could_be(letters: str, codon: str) -> bool:
+    """Check if these letters, maybe ambiguous, could be the codon (PRIVATE)."""
+    values = IUPACData.ambiguous_dna_values
+    return len(letters) == len(codon) and all(
+        base in values.get(letter, "")
+        for letter, base in zip(letters, codon, strict=True)
+    )
+
+
+class GeneticCode:
+    """An NCBI codon table with extra codons, which can be of any length.
+
+    In decode an extra codon always wins over the codon table. If more than one
+    matches, the longest wins. For example, if AGGA is an extra codon then AGG is
+    only read from the table when the next letter is not an A.
+
+    >>> from Bio.Recoding import GeneticCode
+    >>> GeneticCode(4).decode("ATGTGATAA").protein
+    Seq('MW*')
+    >>> GeneticCode(1, extra={"AGGA": "S"}).decode("ATGAGGATAA").protein
+    Seq('MS*')
+    """
+
+    def __init__(
+        self, table: int | str = 1, extra: Mapping[str, str] | None = None
+    ) -> None:
+        """Initialize the class.
+
+        Arguments:
+         - table - the number or name of an NCBI codon table.
+         - extra - a dictionary of codons, of any length, to residues. Use "*"
+           for a stop codon. DNA or RNA letters can be used. A codon of three
+           letters changes the meaning of that codon.
+
+        """
+        if isinstance(table, int):
+            self._table = CodonTable.ambiguous_dna_by_id[table]
+        else:
+            self._table = CodonTable.ambiguous_dna_by_name[table]
+        residues: dict[str, str] = {}
+        for codon, residue in (extra or {}).items():
+            codon = _normalise(codon)
+            if residues.setdefault(codon, residue) != residue:
+                raise ValueError(f"Extra codon {codon!r} is given two residues")
+            if not codon or set(codon) - set("ACGT"):
+                raise ValueError(f"Extra codon {codon!r} is not made of A, C, G and T")
+            _check_residue(residue)
+        self._extra = MappingProxyType(residues)
+        self._longest_first = sorted(residues, key=len, reverse=True)
+        self._stop_codons = frozenset(self._table.stop_codons)
+        # Some tables have codons that can be a stop codon or an amino acid
+        self._dual_coding = [
+            codon
+            for codon in sorted(self._stop_codons)
+            if set(codon) <= set("ACGT") and codon in self._table.forward_table
+        ]
+
+    @property
+    def extra(self) -> Mapping[str, str]:
+        """The extra codons and their residues, in DNA letters. Read-only."""
+        return self._extra
+
+    def _read_table(self, letters: str) -> str:
+        """Return the residue for three letters from the codon table (PRIVATE)."""
+        try:
+            return self._table.forward_table[letters]
+        except KeyError:
+            if letters in self._stop_codons:
+                return "*"
+        except CodonTable.TranslationError:
+            pass  # such as TAN, which could be a stop codon or an amino acid
+        if set(letters) - set(IUPACData.ambiguous_dna_letters):
+            raise CodonTable.TranslationError(f"Codon '{letters}' is invalid")
+        return "X"
+
+    def decode(
+        self,
+        sequence: str | Seq | MutableSeq,
+        events: Iterable[Recode | Jump] = (),
+        to_stop: bool = False,
+    ) -> Reading:
+        """Read a sequence from its first letter, by known rules.
+
+        Arguments:
+         - sequence - the DNA or RNA to read.
+         - events - Recode and Jump objects, for what happens at one place only.
+           These win over the extra codons and the codon table.
+         - to_stop - stop at the first stop codon, and leave it out? If not (the
+           default) reading carries on to the end of the sequence.
+
+        There is one answer, as each step depends only on where the last ended.
+        An event that the reader never reaches, such as one in another reading
+        frame, raises a ValueError.
+
+        In a few codon tables, such as 27, a codon can be a stop codon or an
+        amino acid. It is read as the amino acid with a warning, or with to_stop
+        raises a TranslationError. Use a Recode event to say which it is.
+        """
+        letters = _normalise(str(sequence))
+        recodes: dict[int, Recode] = {}
+        jumps: dict[int, Jump] = {}
+        for event in events:
+            if isinstance(event, Recode):
+                valid = 0 <= event.start < event.end <= len(letters)
+                _check_residue(event.residue)
+                repeated = event.start in recodes
+                recodes[event.start] = event
+            elif isinstance(event, Jump):
+                valid = 0 <= event.start <= len(letters) >= event.end >= 0
+                repeated = event.start in jumps
+                jumps[event.start] = event
+            else:
+                raise TypeError(f"Expected a Recode or Jump, not {event!r}")
+            if not valid:
+                raise ValueError(f"{event} does not fit in the sequence")
+            if repeated:
+                raise ValueError(f"{event} starts at the same place as another")
+        codons = []
+        position = 0
+        stopped = False
+        dual_coding = None
+        while True:
+            if position in jumps:
+                position = jumps.pop(position).end
+                continue
+            if position in recodes:
+                codon = Codon(*recodes.pop(position))
+            else:
+                extra = self._find_extra(letters, position)
+                if extra:
+                    end = position + len(extra)
+                    codon = Codon(position, end, self.extra[extra])
+                elif position + 3 <= len(letters):
+                    end = position + 3
+                    triplet = letters[position:end]
+                    residue = self._read_table(triplet)
+                    # An X already says that the codon is not known
+                    if residue != "X" and any(
+                        _could_be(triplet, codon) for codon in self._dual_coding
+                    ):
+                        place = f"'{triplet}' at position {position}"
+                        dual_coding = dual_coding or place
+                        if to_stop:
+                            raise CodonTable.TranslationError(
+                                f"Codon {place} can be a stop codon or an amino acid"
+                            )
+                    codon = Codon(position, end, residue)
+                else:
+                    break
+            if to_stop and codon.residue == "*":
+                stopped = True
+                break
+            codons.append(codon)
+            position = codon.end
+        unused: list[Recode | Jump] = [*recodes.values(), *jumps.values()]
+        if unused:
+            raise ValueError(f"{unused[0]} was not used, as no codon starts there")
+        if dual_coding:
+            warnings.warn(
+                f"Codon {dual_coding} can be a stop codon, but was read as an amino"
+                " acid",
+                BiopythonWarning,
+            )
+        if position < len(letters) and not stopped:
+            warnings.warn(
+                f"The last {len(letters) - position} letters are not a whole codon",
+                BiopythonWarning,
+            )
+        return Reading(tuple(codons))
+
+    def _find_extra(self, letters: str, position: int) -> str | None:
+        """Return the extra codon to read at this position, if any (PRIVATE)."""
+        for codon in self._longest_first:
+            found = letters[position : position + len(codon)]
+            if found == codon:
+                return codon
+            if _could_be(found, codon):
+                raise CodonTable.TranslationError(
+                    f"Cannot tell if '{found}' at position {position} is the codon"
+                    f" '{codon}'"
+                )
+        return None
+
+    def find_readings(self, sequence: str | Seq | MutableSeq) -> Iterator[Reading]:
+        """Find every way to read a sequence as one complete gene.
+
+        Reading starts at the first letter, and must end with a stop codon at
+        the last letter, with no stop codon before it. At each extra codon both
+        that and the codon table are tried, so unlike in decode an extra codon
+        need not be used every time it could be.
+
+        The readings are found as you ask for them, those which use the fewest
+        extra codons first. There can be a great many, so use itertools.islice
+        to take a few, or count_readings to count them all quickly.
+
+        An open reading frame is weak evidence, above all in a short gene. If
+        there is more than one reading, compare the proteins to related ones.
+
+        Ambiguous letters such as N raise a TranslationError, as they could hide
+        a stop codon or an extra codon.
+        """
+        letters = _normalise(str(sequence))
+        choices = self._list_choices(letters)
+        # The fewest extra codons needed from each position to the end, if the
+        # end can be reached at all. Each step then only takes a way that leads
+        # there, so there is no backtracking.
+        fewest: dict[int, int] = {len(letters): 0}
+        for position in reversed(range(len(letters))):
+            costs = [
+                fewest[codon.end] + is_extra
+                for codon, is_extra in choices[position]
+                if codon.end in fewest
+            ]
+            if costs:
+                fewest[position] = min(costs)
+        if not letters or 0 not in fewest:
+            return
+        # Take the reading with the lowest total first, and of those with equal
+        # totals the newest, which is the one nearest to the end.
+        order = count(0, -1)
+        # Each path is its last codon and the path before that
+        heap: list[tuple[int, int, int, int, tuple | None]]
+        heap = [(fewest[0], next(order), 0, 0, None)]
+        while heap:
+            _, _, used, position, path = heapq.heappop(heap)
+            if position == len(letters):
+                codons = []
+                while path:
+                    codon, path = path
+                    codons.append(codon)
+                yield Reading(tuple(reversed(codons)))
+                continue
+            for codon, is_extra in choices[position]:
+                if codon.end in fewest:
+                    total = used + is_extra + fewest[codon.end]
+                    heapq.heappush(
+                        heap,
+                        (
+                            total,
+                            next(order),
+                            used + is_extra,
+                            codon.end,
+                            (codon, path),
+                        ),
+                    )
+
+    def count_readings(self, sequence: str | Seq | MutableSeq) -> int:
+        """Count the readings that find_readings would give, without listing them.
+
+        >>> from Bio.Recoding import GeneticCode
+        >>> code = GeneticCode(1, extra={"AGGAGG": "S"})
+        >>> code.count_readings("ATG" + "AGGAGGCCC" * 100 + "TAA") == 2**100
+        True
+        """
+        letters = _normalise(str(sequence))
+        if not letters:
+            return 0
+        choices = self._list_choices(letters)
+        ways = [0] * len(letters) + [1]
+        for position in reversed(range(len(letters))):
+            ways[position] = sum(ways[codon.end] for codon, _ in choices[position])
+        return ways[0]
+
+    def _list_choices(self, letters: str) -> list[list[tuple[Codon, bool]]]:
+        """List the codons that could be read at each position (PRIVATE).
+
+        Each comes with whether it is an extra codon. Stop codons are left out
+        unless they end at the last letter, where nothing else can be.
+        """
+        unknown = set(letters) - set("ACGT")
+        if unknown:
+            raise CodonTable.TranslationError(
+                f"Cannot search a sequence with the letter '{min(unknown)}'"
+            )
+        choices = []
+        for position in range(len(letters)):
+            here = [
+                (Codon(position, position + len(extra), self.extra[extra]), True)
+                for extra in self._longest_first
+                if letters.startswith(extra, position)
+            ]
+            end = position + 3
+            triplet = letters[position:end]
+            if len(triplet) == 3:
+                if end == len(letters) and triplet in self._stop_codons:
+                    residue = "*"
+                else:
+                    residue = self._read_table(triplet)
+                codon = Codon(position, end, residue)
+                # The same reading must not be found twice
+                here = [choice for choice in here if choice[0] != codon]
+                here.append((codon, False))
+            choices.append(
+                [
+                    (codon, is_extra)
+                    for codon, is_extra in here
+                    if (codon.residue == "*") == (codon.end == len(letters))
+                ]
+            )
+        return choices
+
+
+def _check_residue(residue: str) -> None:
+    """Raise a ValueError if this is not one letter or "*" (PRIVATE)."""
+    if len(residue) != 1 or residue not in ascii_letters + "*":
+        raise ValueError(f"Residue {residue!r} is not one letter, or '*' for a stop")
