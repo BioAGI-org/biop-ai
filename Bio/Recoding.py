@@ -17,7 +17,7 @@ This module reads such genes when you know the rules, and records which letters
 gave each residue:
 
 >>> from Bio.Recoding import GeneticCode, Jump, Recode
->>> code = GeneticCode.from_table(1, extra={"AGGA": "S"})
+>>> code = GeneticCode(1, extra={"AGGA": "S"})
 >>> reading = code.decode("ATGAGGAAAATAA")
 >>> reading.protein
 Seq('MSK*')
@@ -28,7 +28,7 @@ Exceptions at one place are given as events. Positions count from zero, as in
 Python slices. Here the second codon is selenocysteine, and then the ribosome
 slips forward over one letter:
 
->>> code = GeneticCode.from_table(1)
+>>> code = GeneticCode(1)
 >>> code.decode("ATGTGACAAATAA", [Recode(3, 6, "U"), Jump(6, 7)]).protein
 Seq('MUK*')
 
@@ -36,7 +36,7 @@ If you know the code but not where its extra codons are used, find_readings
 looks for every way to read the sequence as one complete gene. In this one the
 AGGA must be read as four letters, or the reader misses the stop codon:
 
->>> code = GeneticCode.from_table(1, extra={"AGGA": "S"})
+>>> code = GeneticCode(1, extra={"AGGA": "S"})
 >>> [str(reading.protein) for reading in code.find_readings("ATGAGGACTAAACTAA")]
 ['MSLN*']
 
@@ -122,25 +122,35 @@ def _could_be(letters: str, codon: str) -> bool:
 
 
 class GeneticCode:
-    """A codon table with extra codons, which can be of any length.
+    """An NCBI codon table with extra codons, which can be of any length.
 
-    An extra codon always wins over the codon table. If more than one matches,
-    the longest wins. For example, if AGGA is an extra codon then AGG is only
-    read from the table when the next letter is not an A.
+    In decode an extra codon always wins over the codon table. If more than one
+    matches, the longest wins. For example, if AGGA is an extra codon then AGG is
+    only read from the table when the next letter is not an A.
+
+    >>> from Bio.Recoding import GeneticCode
+    >>> GeneticCode(4).decode("ATGTGATAA").protein
+    Seq('MW*')
+    >>> GeneticCode(1, extra={"AGGA": "S"}).decode("ATGAGGATAA").protein
+    Seq('MS*')
     """
 
     def __init__(
-        self, table: CodonTable.CodonTable, extra: Mapping[str, str] | None = None
+        self, table: int | str = 1, extra: Mapping[str, str] | None = None
     ) -> None:
-        """Initialize from a CodonTable object. See also from_table.
+        """Initialize the class.
 
         Arguments:
-         - table - a CodonTable object for DNA or for both DNA and RNA.
+         - table - the number or name of an NCBI codon table.
          - extra - a dictionary of codons, of any length, to residues. Use "*"
-           for a stop codon. DNA or RNA letters can be used.
+           for a stop codon. DNA or RNA letters can be used. A codon of three
+           letters changes the meaning of that codon.
 
         """
-        self.table = table
+        if isinstance(table, int):
+            self.table = CodonTable.ambiguous_dna_by_id[table]
+        else:
+            self.table = CodonTable.ambiguous_dna_by_name[table]
         residues: dict[str, str] = {}
         for codon, residue in (extra or {}).items():
             codon = _normalise(codon)
@@ -151,28 +161,18 @@ class GeneticCode:
             _check_residue(residue)
         self._extra = MappingProxyType(residues)
         self._longest_first = sorted(residues, key=len, reverse=True)
-        self._stop_codons = frozenset(table.stop_codons)
+        self._stop_codons = frozenset(self.table.stop_codons)
         # Some tables have codons that can be a stop codon or an amino acid
-        self._dual_coding = {c for c in self._stop_codons if c in table.forward_table}
+        self._dual_coding = [
+            codon
+            for codon in sorted(self._stop_codons)
+            if set(codon) <= set("ACGT") and codon in self.table.forward_table
+        ]
 
     @property
     def extra(self) -> Mapping[str, str]:
         """The extra codons and their residues, in DNA letters. Read-only."""
         return self._extra
-
-    @classmethod
-    def from_table(
-        cls, table: int | str, extra: Mapping[str, str] | None = None
-    ) -> "GeneticCode":
-        """Create from an NCBI codon table, by number or name.
-
-        >>> from Bio.Recoding import GeneticCode
-        >>> GeneticCode.from_table(4).decode("ATGTGATAA").protein
-        Seq('MW*')
-        """
-        if isinstance(table, int):
-            return cls(CodonTable.ambiguous_dna_by_id[table], extra)
-        return cls(CodonTable.ambiguous_dna_by_name[table], extra)
 
     def _read_table(self, letters: str) -> str:
         """Return the residue for three letters from the codon table (PRIVATE)."""
@@ -219,12 +219,14 @@ class GeneticCode:
                 _check_residue(event.residue)
                 repeated = event.start in recodes
                 recodes[event.start] = event
-            else:
+            elif isinstance(event, Jump):
                 valid = 0 <= event.start <= len(letters) >= event.end >= 0
                 repeated = event.start in jumps
                 jumps[event.start] = event
+            else:
+                raise TypeError(f"Expected a Recode or Jump, not {event!r}")
             if not valid:
-                raise ValueError(f"{event} is outside the sequence")
+                raise ValueError(f"{event} does not fit in the sequence")
             if repeated:
                 raise ValueError(f"{event} starts at the same place as another")
         codons = []
@@ -250,11 +252,11 @@ class GeneticCode:
                     if residue != "X" and any(
                         _could_be(triplet, codon) for codon in self._dual_coding
                     ):
-                        dual_coding = f"'{triplet}' at position {position}"
+                        place = f"'{triplet}' at position {position}"
+                        dual_coding = dual_coding or place
                         if to_stop:
                             raise CodonTable.TranslationError(
-                                f"Codon {dual_coding} can be a stop codon or an"
-                                " amino acid"
+                                f"Codon {place} can be a stop codon or an amino acid"
                             )
                     codon = Codon(position, end, residue)
                 else:
@@ -360,7 +362,7 @@ class GeneticCode:
         """Count the readings that find_readings would give, without listing them.
 
         >>> from Bio.Recoding import GeneticCode
-        >>> code = GeneticCode.from_table(1, extra={"AGGAGG": "S"})
+        >>> code = GeneticCode(1, extra={"AGGAGG": "S"})
         >>> code.count_readings("ATG" + "AGGAGGCCC" * 100 + "TAA") == 2**100
         True
         """
@@ -393,13 +395,14 @@ class GeneticCode:
             ]
             end = position + 3
             triplet = letters[position:end]
-            # An extra codon of three letters replaces the one in the table
-            if len(triplet) == 3 and triplet not in self.extra:
+            if len(triplet) == 3:
                 if end == len(letters) and triplet in self._stop_codons:
                     residue = "*"
                 else:
                     residue = self._read_table(triplet)
-                here.append((Codon(position, end, residue), False))
+                # The same reading must not be found twice
+                if self.extra.get(triplet) != residue:
+                    here.append((Codon(position, end, residue), False))
             choices.append(
                 [
                     (codon, is_extra)
