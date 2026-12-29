@@ -235,6 +235,24 @@ needs several uneven levels, as with five records, ``blockSize=2`` and
 Reading a MAF or bigMaf file no longer raises an ``IndexError`` if a row on the
 reverse strand holds only gaps. The row keeps its position in the source.
 
+The tabular, SAM, Exonerate and Stockholm parsers in ``Bio.Align`` were
+refactored. Valid files give the same results, except that some which used to
+fail are now read:
+
+- Tabular: a query with no hits, and so no ``Fields`` line, or with ``": "`` in
+  its description, is read. A file with no closing ``processed`` line, or no
+  ``Fields`` line before the first hit, raises ``ValueError``.
+- SAM: an unmapped read with ``*`` for its sequence is read as a query of
+  length zero; writing unmapped reads is still not supported. For an alignment
+  with no aligned query letters, the writer takes the strand from ``flag``
+  (forward if there is none), and writes ``*`` if there is no CIGAR string,
+  sequence or quality. Such alignments used to fail, or be written as reverse
+  strand with an empty sequence field.
+- Exonerate: a strand other than ``+``, ``-`` or ``.`` raises ``ValueError``,
+  and cigar coordinates of a protein target no longer overflow for lengths
+  near ``sys.maxsize``.
+- Stockholm: an alignment without ``column_annotations`` can be written.
+
 17 December 2026: biop-ai 1.89
 ==============================
 

@@ -755,6 +755,36 @@ class Exonerate_none(unittest.TestCase):
 
 
 class Exonerate_cigar_errors(unittest.TestCase):
+    def test_large_translated_match(self):
+        """Rounding up a translated span must not overflow the coordinate type."""
+        length = np.iinfo(np.intp).max
+        target_length = (length + 2) // 3
+        text = (
+            "Command line: [exonerate]\nHostname: [localhost]\n"
+            f"cigar: q 0 {length} + t 0 {target_length} . 1 M {length}\n"
+            "-- completed exonerate analysis\n"
+        )
+        alignment = Align.read(io.StringIO(text), "exonerate")
+        self.assertEqual(alignment.coordinates[:, -1].tolist(), [target_length, length])
+
+    def test_unknown_strand(self):
+        """The strand is '+', '-', or '.' in both the cigar and vulgar formats."""
+        for line in (
+            "cigar: q 0 4 ? t 0 4 + 1 M 4",
+            "cigar: q 0 4 + t 0 4 ? 1 M 4",
+            "vulgar: q 0 4 ? t 0 4 + 1 M 4 4",
+            "vulgar: q 0 4 + t 0 4 ? 1 M 4 4",
+        ):
+            text = (
+                "Command line: [exonerate]\nHostname: [localhost]\n"
+                f"{line}\n-- completed exonerate analysis\n"
+            )
+            with (
+                self.subTest(line=line),
+                self.assertRaisesRegex(ValueError, "Unexpected strand '\\?'"),
+            ):
+                Align.read(io.StringIO(text), "exonerate")
+
     def test_unexpected_steps(self):
         """The cigar writer names the step sizes it cannot write as 'M'."""
         alignment = Align.Alignment(
