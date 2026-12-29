@@ -842,7 +842,9 @@ class SeqFeature:
                 continue
             # Check the length first, as a bad position can span a chromosome
             codon = (
-                tuple(self._list_bases(location, length)) if len(location) <= 3 else ()
+                tuple(self._list_bases(location, int(location.end)))
+                if len(location) <= 3
+                else ()
             )
             # Only a stop codon can be partial, when completed by the poly(A) tail
             if codon not in codons or (len(codon) < 3 and residue != "*"):

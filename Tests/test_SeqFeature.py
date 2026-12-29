@@ -508,6 +508,10 @@ class TestSeqFeature(unittest.TestCase):
         f = self._cds(SimpleLocation(0, 15, 1), "(pos:13..15,aa:Sec)")
         with self.assertWarnsRegex(BiopythonWarning, "does not match a codon"):
             self.assertEqual(f.translate(seq, cds=False), "M*K*")
+        # A whole codon is not a partial stop codon, though the sequence ends in it
+        f = self._cds(SimpleLocation(0, 9, 1), "(pos:7..9,aa:TERM)")
+        with self.assertWarnsRegex(BiopythonWarning, "does not match a codon"):
+            self.assertEqual(f.translate(seq[:6] + "T", cds=False), "M*")
 
     def test_transl_except_ignored_with_warning(self):
         """Positions off the feature or its frame, and bad values, are ignored."""
