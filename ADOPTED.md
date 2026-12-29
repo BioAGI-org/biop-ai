@@ -103,6 +103,7 @@ Upstream merged #5492 on 2026-12-26 (`a8186738b`), and this one's author
 withdrew it there. #5492 puts the same check in the same place and raises the
 same `ValueError`, with another message, which misspells "temperature". At the
 next sync, keep this fork's message and tests.
+
 ### [#5456](https://github.com/biopython/biopython/pull/5456) — Joshua Pinckard (JoshuaPinckard)
 
 `substitution_matrices.Array` refused an explicit `alphabet` with dictionary
