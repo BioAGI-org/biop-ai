@@ -141,14 +141,16 @@ class GeneticCode:
 
         """
         self.table = table
-        # Read-only, as it is checked and sorted here
-        self.extra = MappingProxyType(
-            {_normalise(k): v for k, v in (extra or {}).items()}
-        )
-        for codon, residue in self.extra.items():
+        residues: dict[str, str] = {}
+        for codon, residue in (extra or {}).items():
+            codon = _normalise(codon)
+            if residues.setdefault(codon, residue) != residue:
+                raise ValueError(f"Extra codon {codon!r} is given two residues")
             if not codon or set(codon) - set("ACGT"):
                 raise ValueError(f"Extra codon {codon!r} is not made of A, C, G and T")
             _check_residue(residue)
+        # Read-only, as it was checked above and is sorted here
+        self.extra = MappingProxyType(residues)
         self._longest_first = sorted(self.extra, key=len, reverse=True)
         self._stop_codons = frozenset(table.stop_codons)
         # Some tables have codons that can be a stop codon or an amino acid
@@ -239,14 +241,18 @@ class GeneticCode:
                 elif position + 3 <= len(letters):
                     end = position + 3
                     triplet = letters[position:end]
-                    if triplet in self._dual_coding:
+                    residue = self._read_table(triplet)
+                    # An X already says that the codon is not known
+                    if residue != "X" and any(
+                        _could_be(triplet, codon) for codon in self._dual_coding
+                    ):
                         dual_coding = f"'{triplet}' at position {position}"
                         if to_stop:
                             raise CodonTable.TranslationError(
                                 f"Codon {dual_coding} can be a stop codon or an"
                                 " amino acid"
                             )
-                    codon = Codon(position, end, self._read_table(triplet))
+                    codon = Codon(position, end, residue)
                 else:
                     break
             if to_stop and codon.residue == "*":

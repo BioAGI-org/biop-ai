@@ -150,7 +150,13 @@ class DecodeTests(unittest.TestCase):
             code.decode("ATGTAATGA", [Recode(6, 9, "U")], to_stop=True)
 
     def test_bad_input(self):
-        for extra in ({"": "S"}, {"AGN": "S"}, {"AGGA": "Ser"}, {"AGGA": ""}):
+        for extra in (
+            {"": "S"},
+            {"AGN": "S"},
+            {"AGGA": "Ser"},
+            {"AGGA": ""},
+            {"TGA": "U", "UGA": "W"},
+        ):
             with self.subTest(extra=extra):
                 with self.assertRaises(ValueError):
                     GeneticCode.from_table(1, extra)
@@ -176,6 +182,9 @@ class DecodeTests(unittest.TestCase):
             self.assertEqual(code.decode("ATGTGA").protein, "MW")
         with self.assertRaisesRegex(CodonTable.TranslationError, "stop codon or an"):
             code.decode("ATGTGA", to_stop=True)
+        with self.assertRaisesRegex(CodonTable.TranslationError, "'TGR'"):
+            code.decode("ATGTGR", to_stop=True)
+        self.assertEqual(code.decode("ATGNNN", to_stop=True).protein, "MX")
         events = [Recode(3, 6, "*")]
         self.assertEqual(code.decode("ATGTGA", events, to_stop=True).protein, "M")
         (reading,) = code.find_readings("ATGTGATGA")
