@@ -189,6 +189,29 @@ class ModTest(unittest.TestCase):
                 f"{key}: {self.bml._options[key]!r} vs {target_options[key]!r}",
             )
 
+    def testModelOptionsRoundTrip(self):
+        """Keep the next option on its own line for custom models."""
+        for model, model_options in (
+            (9, "[1 (TC CT AG GA)]"),
+            (10, "[5 (AC CA) (AG GA) (AT TA) (CG GC) (CT TC)]"),
+        ):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
+                ctl_file = os.path.join(tmp, "baseml.ctl")
+                bml = baseml.Baseml(
+                    alignment=self.align_file,
+                    tree=self.tree_file,
+                    out_file=os.path.join(tmp, "result.out"),
+                    working_dir=tmp,
+                )
+                bml.ctl_file = ctl_file
+                bml.set_options(model=model, model_options=model_options, fix_kappa=0)
+                bml.write_ctl_file()
+                read_back = baseml.Baseml()
+                read_back.read_ctl_file(ctl_file)
+                self.assertEqual(read_back.get_option("model"), model)
+                self.assertEqual(read_back.get_option("model_options"), model_options)
+                self.assertEqual(read_back.get_option("fix_kappa"), 0)
+
     def testCtlFileExistsOnRead(self):
         self.assertRaises(IOError, self.bml.read_ctl_file, ctl_file="nonexistent")
 
