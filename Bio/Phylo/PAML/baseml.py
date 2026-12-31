@@ -95,7 +95,7 @@ class Baseml(Paml):
                 if option[0] == "model" and option[1] in [9, 10]:
                     if self._options["model_options"] is not None:
                         ctl_handle.write(
-                            f"model = {option[1]}  {self._options['model_options']}"
+                            f"model = {option[1]}  {self._options['model_options']}\n"
                         )
                         continue
                 ctl_handle.write(f"{option[0]} = {option[1]}\n")
